@@ -19,8 +19,9 @@ class PropertyUserControllerTest {
             String action =
                     method.getName().equals("synchronize")
                             ? "sync"
-                            : method.getName().equals("identities")
-                                            && method.getParameterCount() > 0
+                            : Set.of("template", "importMarkings").contains(method.getName())
+                                            || (method.getName().equals("identities")
+                                            && method.getParameterCount() > 0)
                                     ? "save"
                                     : "query";
             var definition =

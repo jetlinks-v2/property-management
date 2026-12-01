@@ -6,6 +6,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.property.base.service.ArchiveExcelService;
+import org.jetlinks.pro.property.base.service.PropertyMarkingImportService;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.annotation.Authorize;
@@ -30,6 +35,8 @@ import java.util.Set;
 @Tag(name = "物业用户管理")
 @RequiredArgsConstructor
 public class PropertyUserController {
+    private final PropertyMarkingImportService markings;
+    private final ArchiveExcelService excel;
     private final PropertyUserService users;
     private final UserSyncJob job;
     private final UserSyncService sync;
@@ -68,6 +75,18 @@ public class PropertyUserController {
     public Mono<PropertyUserEntity> identities(
             @PathVariable String id, @Valid @RequestBody IdentityUpdate request) {
         return users.updateIdentities(id, request.identities(), request.version());
+    }
+
+    @GetMapping("/template.xlsx")
+    @ResourceAction(id = "save", name = "标注身份")
+    public Mono<Void> template(ServerHttpResponse response) {
+        return markings.userTemplate().flatMap(document -> excel.write(document, response));
+    }
+
+    @PostMapping(value = "/_import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResourceAction(id = "save", name = "标注身份")
+    public Mono<PropertyMarkingImportService.ImportResult> importMarkings(@RequestPart("file") FilePart file) {
+        return markings.importUsers(file);
     }
 
     @PostMapping("/_sync")

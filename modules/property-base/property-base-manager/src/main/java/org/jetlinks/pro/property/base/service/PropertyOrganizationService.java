@@ -45,16 +45,29 @@ public class PropertyOrganizationService {
         return assertAccess(id, CrudAssetPermission.read).then(active(id));
     }
 
+    Mono<Void> validateTypeUpdate(String id, OrganizationType type, long version) {
+        return assertAccess(id, CrudAssetPermission.save).then(typeTarget(id, type))
+                .flatMap(row -> row.getVersion() == version ? Mono.empty()
+                        : Mono.error(new BusinessException.NoStackTrace("error.property_org_version_conflict", 409)));
+    }
+
+    private Mono<PropertyOrganizationEntity> typeTarget(String id, OrganizationType type) {
+        return active(id).flatMap(old -> {
+            if (old.getOrganizationType() == type) return Mono.just(old);
+            if (old.getProjectSealFileId() != null)
+                return Mono.error(ArchiveScope.error("seal_remove_before_type", 409));
+            return bindings.createQuery().where("organizationId", id).and("deleted", false).count()
+                    .flatMap(count -> count == 0 ? Mono.just(old)
+                            : Mono.error(ArchiveScope.error("organization_in_use", 409)));
+        });
+    }
+
     @Transactional
     public Mono<PropertyOrganizationEntity> updateType(
             String id, OrganizationType type, long version) {
         return assertAccess(id, CrudAssetPermission.save)
                 .then(lock(id))
-                .then(active(id))
-                .flatMap(old -> old.getOrganizationType() == type ? Mono.just(old)
-                    : old.getProjectSealFileId() != null ? Mono.error(ArchiveScope.error("seal_remove_before_type", 409)) : bindings.createQuery()
-                        .where("organizationId", id).and("deleted", false).count()
-                        .flatMap(count -> count == 0 ? Mono.just(old) : Mono.error(ArchiveScope.error("organization_in_use", 409))))
+                .then(typeTarget(id, type))
                 .then(authenticated())
                 .flatMap(
                         auth -> {

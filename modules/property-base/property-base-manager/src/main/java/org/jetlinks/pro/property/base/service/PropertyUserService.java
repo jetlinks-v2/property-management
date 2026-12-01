@@ -18,6 +18,7 @@ import org.jetlinks.pro.property.base.user.UserIdentity;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
@@ -47,6 +48,14 @@ public class PropertyUserService {
                         page ->
                                 QueryHelper.transformPageResult(
                                         Mono.just(page), this::withOrganizations));
+    }
+
+    Flux<PropertyUserEntity> identityImportCandidates() {
+        return scope.query(QueryParamEntity.newQuery().orderByAsc("username").orderByAsc("id").getParam())
+                .flatMapMany(query -> {
+                    query.setPaging(false);
+                    return users.createQuery().setParam(query).and("status", 1).fetch();
+                });
     }
 
     /** Excel 用户参考沿用统一资产范围；显式拒绝超限，不能截断可选用户。 */
@@ -163,6 +172,19 @@ public class PropertyUserService {
                 .flatMap(user -> withOrganizations(List.of(user)).map(list -> list.get(0)));
     }
 
+    Mono<Void> validateIdentityUpdate(String id, long version) {
+        return authenticated().then(identityTarget(id)).flatMap(user ->
+                user.getVersion() == version ? Mono.empty()
+                        : Mono.error(new BusinessException.NoStackTrace("error.property_user_version_conflict", 409)));
+    }
+
+    private Mono<PropertyUserEntity> identityTarget(String id) {
+        return AssetsHolder.assertPermission(USER, id, CrudAssetPermission.save)
+                .then(active(id))
+                .filter(user -> user.getStatus() == 1)
+                .switchIfEmpty(Mono.error(new BusinessException.NoStackTrace("error.property_user_disabled", 409)));
+    }
+
     public Mono<PropertyUserEntity> updateIdentities(
             String id, Set<UserIdentity> identities, long version) {
         if (identities == null
@@ -174,15 +196,9 @@ public class PropertyUserService {
         return authenticated()
                 .flatMap(
                         auth ->
-                                AssetsHolder.assertPermission(USER, id, CrudAssetPermission.save)
-                                        .then(active(id))
+                                identityTarget(id)
                                         .flatMap(
                                                 user -> {
-                                                    if (user.getStatus() != 1)
-                                                        return Mono.error(
-                                                                new BusinessException.NoStackTrace(
-                                                                        "error.property_user_disabled",
-                                                                        409));
                                                     return users.createUpdate()
                                                             .set(
                                                                     "owner",

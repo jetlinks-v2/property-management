@@ -49,6 +49,7 @@ class UserPersistenceTest {
     @Autowired ReactiveRepository<UserSyncStateEntity, String> states;
     @Autowired ReactiveRepository<PropertyOrganizationEntity, String> tree;
     @Autowired PropertyUserService service;
+    @Autowired PropertyMarkingImportService markings;
     @Autowired UserSyncService sync;
     @Autowired UserSyncWriter writer;
     @Autowired SaasUserSource source;
@@ -68,6 +69,126 @@ class UserPersistenceTest {
                 .map(id -> { var row = new PropertyUserEntity(); row.setId(id); return row; }),
                 org.jetlinks.pro.assets.AssetType.of("user"), PropertyUserEntity::getId,
                 org.jetlinks.pro.assets.crud.CrudAssetPermission.read).map(PropertyUserEntity::getId));
+    }
+
+    @Test
+    void organizationWorkbookUsesVisiblePathsAndUpdatesOnlyTheSelectedRows() throws Exception {
+        var parent = new PropertyOrganizationEntity();
+        parent.setId("division");
+        parent.setName("茶园");
+        parent.setVersion(0L);
+        parent.setDeleted(false);
+        var child = new PropertyOrganizationEntity();
+        child.setId("site");
+        child.setParentId("division");
+        child.setName("5G园区");
+        child.setVersion(0L);
+        child.setDeleted(false);
+        tree.insertBatch(List.of(parent, child)).block(WAIT);
+
+        var context = access(Set.of());
+        var holder = context.get(AssetsHolder.class);
+        when(holder.filter(any(Flux.class), eq(PropertyOrganizationService.ORGANIZATION), any(),
+                any(org.jetlinks.pro.assets.AssetPermission[].class))).thenAnswer(call -> {
+                    var permission = call.getArgument(3);
+                    if (permission == org.jetlinks.pro.assets.crud.CrudAssetPermission.save)
+                        return call.<Flux<Map<String, Object>>>getArgument(0)
+                                .filter(row -> row.get("organizationId").equals("site"));
+                    return call.getArgument(0);
+                });
+        when(holder.assertPermission(eq("organization"), anyCollection(), any()))
+                .thenAnswer(call -> Set.of("site").containsAll(call.<Collection<String>>getArgument(1))
+                        ? Mono.empty() : Mono.error(new AccessDenyException.NoStackTrace()));
+        var template = markings.organizationTemplate().contextWrite(context).block(WAIT);
+        assertEquals(1, template.data().rows().size());
+        assertEquals("茶园 / 5G园区", template.data().rows().get(0).get("organizationPath"));
+        assertEquals(List.of("项目", "外协单位"), template.options().get("newOrganizationType"));
+        var file = mock(org.springframework.http.codec.multipart.FilePart.class);
+        when(file.filename()).thenReturn("organizations.xlsx");
+        try (var book = readWorkbook(template)) {
+            var sheet = book.getSheetAt(0);
+            int field = template.data().columns().indexOf("newOrganizationType");
+            sheet.getRow(1).getCell(field, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
+                    .setCellValue("外协单位");
+            int idColumn = template.data().columns().indexOf("organizationId");
+            sheet.getRow(1).createCell(idColumn).setCellValue("division");
+            setWorkbook(file, book);
+            StepVerifier.create(markings.importOrganizations(file).contextWrite(context))
+                    .expectErrorSatisfies(error -> {
+                        var business = assertInstanceOf(BusinessException.class, error);
+                        assertEquals(403, business.getStatus());
+                        assertEquals(2, business.getArgs()[0]);
+                    })
+                    .verify(WAIT);
+            sheet.getRow(1).createCell(idColumn).setCellValue("site");
+            setWorkbook(file, book);
+            assertEquals(1, markings.importOrganizations(file).contextWrite(context).block(WAIT).count());
+        }
+        assertEquals(org.jetlinks.pro.property.base.organization.OrganizationType.external,
+                tree.findById("site").block(WAIT).getOrganizationType());
+        assertNull(tree.findById("division").block(WAIT).getOrganizationType());
+    }
+
+    @Test
+    void identityWorkbookPrefillsAuthorizedUsersAndRollsBackStaleRows() throws Exception {
+        snapshot(user("a"), user("b"), user("hidden"));
+        sync.synchronize().block(WAIT);
+        var context = access(Set.of("a", "b"));
+        var template = markings.userTemplate().contextWrite(context).block(WAIT);
+        assertEquals(List.of("a", "b"),
+                template.data().rows().stream().map(row -> row.get("identityUserId")).toList());
+        var file = mock(org.springframework.http.codec.multipart.FilePart.class);
+        when(file.filename()).thenReturn("identities.xlsx");
+        try (var book = readWorkbook(template)) {
+            var sheet = book.getSheetAt(0);
+            var column = template.data().columns().indexOf("newIdentity");
+            assertTrue(sheet.getDataValidations().stream().anyMatch(validation ->
+                    validation.getRegions().getCellRangeAddresses()[0].getFirstColumn() == column));
+            sheet.getRow(1).getCell(column, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
+                    .setCellValue("客户和员工");
+            sheet.getRow(2).getCell(column, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
+                    .setCellValue("员工");
+            int versionColumn = template.data().columns().indexOf("version");
+            sheet.getRow(2).createCell(versionColumn).setCellValue("9");
+            setWorkbook(file, book);
+            StepVerifier.create(markings.importUsers(file).contextWrite(context))
+                    .expectErrorSatisfies(error -> {
+                        var business = assertInstanceOf(BusinessException.class, error);
+                        assertEquals(409, business.getStatus());
+                        assertEquals(3, business.getArgs()[0]);
+                    })
+                    .verify(WAIT);
+            verify(context.get(AssetsHolder.class), times(1))
+                    .assertPermission(eq("user"), argThat(ids -> ids.contains("a")), any());
+            assertEquals(0L, users.findById("a").block(WAIT).getVersion());
+
+            sheet.getRow(2).getCell(column).setBlank();
+            setWorkbook(file, book);
+            assertEquals(1, markings.importUsers(file).contextWrite(context).block(WAIT).count());
+        }
+        assertEquals(List.of(UserIdentity.owner, UserIdentity.employee),
+                users.findById("a").block(WAIT).getIdentities());
+        assertEquals(0L, users.findById("b").block(WAIT).getVersion());
+        assertEquals(0L, users.findById("hidden").block(WAIT).getVersion());
+    }
+
+    private static org.apache.poi.ss.usermodel.Workbook readWorkbook(
+            org.jetlinks.pro.property.base.excel.ArchiveExcel.Document document) throws java.io.IOException {
+        var buffer = org.springframework.core.io.buffer.DataBufferUtils
+                .join(org.jetlinks.pro.property.base.excel.ArchiveExcel.write(document)).block(WAIT);
+        assertNotNull(buffer);
+        var bytes = new byte[buffer.readableByteCount()];
+        buffer.read(bytes);
+        org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
+        return org.apache.poi.ss.usermodel.WorkbookFactory.create(new java.io.ByteArrayInputStream(bytes));
+    }
+
+    private static void setWorkbook(org.springframework.http.codec.multipart.FilePart file,
+                                    org.apache.poi.ss.usermodel.Workbook workbook) throws java.io.IOException {
+        var bytes = new java.io.ByteArrayOutputStream();
+        workbook.write(bytes);
+        when(file.content()).thenReturn(Flux.defer(() -> Flux.just(
+                org.springframework.core.io.buffer.DefaultDataBufferFactory.sharedInstance.wrap(bytes.toByteArray()))));
     }
 
     @Test
@@ -468,6 +589,7 @@ class UserPersistenceTest {
         OrganizationPersistenceTest.Config.class,
         PropertyUserService.class,
         PropertyUserScope.class,
+        PropertyMarkingImportService.class,
         UserSyncWriter.class,
         UserSyncService.class,
         UserOrganizationTerm.class

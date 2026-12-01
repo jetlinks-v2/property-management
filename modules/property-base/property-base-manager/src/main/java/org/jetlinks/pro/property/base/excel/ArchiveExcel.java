@@ -60,6 +60,14 @@ public final class ArchiveExcel {
         HEADERS.put("personName", "姓名");
         HEADERS.put("companyName", "企业名称");
         HEADERS.put("username", "用户账号");
+        HEADERS.put("organizationId", "组织标识（请勿修改）");
+        HEADERS.put("organizationPath", "组织路径");
+        HEADERS.put("currentOrganizationType", "当前组织类型");
+        HEADERS.put("newOrganizationType", "待设置组织类型");
+        HEADERS.put("identityUserId", "用户标识（请勿修改）");
+        HEADERS.put("identityUserName", "用户姓名");
+        HEADERS.put("currentIdentity", "当前物业身份");
+        HEADERS.put("newIdentity", "待设置物业身份");
         HEADERS.put("spaceId", "空间标识（请勿修改）");
         HEADERS.put("spaceName", "空间名称（只读）");
         HEADERS.put("fullName", "完整空间路径（只读）");
