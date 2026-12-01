@@ -7,6 +7,11 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.property.base.service.ArchiveExcelService;
+import org.jetlinks.pro.property.base.service.PropertyMarkingImportService;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.hswebframework.web.authorization.annotation.Authorize;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.ResourceAction;
@@ -29,6 +34,8 @@ import java.util.List;
 @RequiredArgsConstructor
 @Tag(name = "物业组织类型配置")
 public class PropertyOrganizationController {
+    private final PropertyMarkingImportService markings;
+    private final ArchiveExcelService excel;
     private final PropertyOrganizationService organizations;
     private final OrganizationSyncService sync;
     private final org.jetlinks.pro.property.base.service.PropertyProjectSealService seals;
@@ -85,6 +92,18 @@ public class PropertyOrganizationController {
     public Mono<PropertyOrganizationEntity> updateType(
             @PathVariable String id, @Valid @RequestBody TypeUpdate request) {
         return organizations.updateType(id, request.organizationType(), request.version());
+    }
+
+    @GetMapping("/template.xlsx")
+    @ResourceAction(id = "save", name = "标注类型")
+    public Mono<Void> template(ServerHttpResponse response) {
+        return markings.organizationTemplate().flatMap(document -> excel.write(document, response));
+    }
+
+    @PostMapping(value = "/_import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResourceAction(id = "save", name = "标注类型")
+    public Mono<PropertyMarkingImportService.ImportResult> importMarkings(@RequestPart("file") FilePart file) {
+        return markings.importOrganizations(file);
     }
 
     @PostMapping("/_sync")

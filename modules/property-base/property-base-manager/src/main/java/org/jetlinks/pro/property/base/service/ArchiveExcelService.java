@@ -308,6 +308,10 @@ public class ArchiveExcelService {
     }
 
     private Mono<List<Map<String, Object>>> readFile(FilePart file, String type) {
+        return readFile(file, ArchiveImportSchema.columns(type));
+    }
+
+    static Mono<List<Map<String, Object>>> readFile(FilePart file, List<String> columns) {
         return Mono.defer(
                 () -> {
                     if (file == null
@@ -334,8 +338,7 @@ public class ArchiveExcelService {
                                                             () ->
                                                                     ArchiveExcel.read(
                                                                             bytes,
-                                                                            ArchiveImportSchema
-                                                                                    .columns(type)))
+                                                                            columns))
                                                     .subscribeOn(Schedulers.boundedElastic()));
                 });
     }
