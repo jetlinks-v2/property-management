@@ -1,8 +1,19 @@
 package org.jetlinks.pro.property;
 
 import io.r2dbc.spi.ConnectionFactory;
+import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.simple.SimpleAuthentication;
+import org.hswebframework.web.authorization.simple.SimpleDimension;
+import org.hswebframework.web.authorization.simple.SimpleUser;
+import org.jetlinks.pro.assets.AssetBindManager;
+import org.jetlinks.pro.assets.AssetManager;
+import org.jetlinks.pro.assets.AssetType;
+import org.jetlinks.pro.assets.AssetsHolder;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
+import org.jetlinks.pro.assets.impl.DynamicCustomDimensionAssetsHolder;
 import org.jetlinks.pro.assets.impl.supports.OrgIncludeChildrenAssetsAccessSupport;
 import org.jetlinks.pro.assets.impl.supports.OrgIncludeParentAssetsAccessSupport;
+import org.jetlinks.pro.authorize.OrgDimensionType;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.command.QueryPropertyUsersCommand;
 import org.jetlinks.pro.property.base.command.QueryPropertyDictionaryOptionsCommand;
@@ -17,12 +28,17 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.testcontainers.containers.GenericContainer;
+import reactor.core.publisher.Flux;
+import reactor.util.context.Context;
 
 import java.security.KeyPairGenerator;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -66,6 +82,8 @@ class PropertyManagementStartupTest {
     @Autowired ApplicationContext context;
     @Autowired DatabaseClient database;
     @Autowired WebTestClient web;
+    @Autowired AssetManager assetManager;
+    @Autowired AssetBindManager assetBindings;
 
     @Test
     void eightModulesUseOneDatabaseAndPublishTheirOriginalProtectedApis() {
@@ -96,5 +114,40 @@ class PropertyManagementStartupTest {
             assertNotNull(CommandSupportManagerProviders.getCommandSupport(service)
                     .block(Duration.ofSeconds(10)), service);
         }
+    }
+
+    @Test
+    void unifiedSpacePermissionUsesPersistedOrganizationBindings() {
+        database.sql("""
+                insert into s_dimension_assets_bind
+                    (id, target_type, target_id, target_key, asset_type, asset_id, relation, permission, update_time)
+                values
+                    ('ownership-room-a', 'org', 'ownership-project-a', md5('org|ownership-project-a'), 'space', 'ownership-room-a', 'owner', :owner, 0),
+                    ('ownership-room-b', 'org', 'ownership-project-b', md5('org|ownership-project-b'), 'space', 'ownership-room-b', 'owner', :owner, 0),
+                    ('ownership-read-only', 'org', 'ownership-project-a', md5('org|ownership-project-a'), 'space', 'ownership-read-only', 'share', :read, 0)
+                """)
+                .bind("owner", CrudAssetPermission.all_mask)
+                .bind("read", CrudAssetPermission.read.getMask())
+                .fetch().rowsUpdated().block(Duration.ofSeconds(5));
+
+        var user = new SimpleUser();
+        user.setId("ownership-employee");
+        var organization = SimpleDimension.of("ownership-project-a", "甲", OrgDimensionType.org, Map.of());
+        var authentication = new SimpleAuthentication();
+        authentication.setUser(user);
+        authentication.setDimensions(List.of(organization));
+        authentication.setPermissions(List.of());
+        var holder = new DynamicCustomDimensionAssetsHolder(
+                assetManager, assetBindings, "space", type -> Flux.just(organization));
+        var context = Context.of(Authentication.class, authentication, AssetsHolder.class, holder);
+        var spaces = Flux.just("ownership-room-a", "ownership-room-b", "ownership-read-only");
+        var spaceType = AssetType.of("space");
+
+        assertEquals(Set.of("ownership-room-a", "ownership-read-only"),
+                AssetsHolder.filterAssets(spaces, spaceType, id -> id, CrudAssetPermission.read)
+                        .collect(Collectors.toSet()).contextWrite(context).block(Duration.ofSeconds(5)));
+        assertEquals(Set.of("ownership-room-a"),
+                AssetsHolder.filterAssets(spaces, spaceType, id -> id, CrudAssetPermission.save)
+                        .collect(Collectors.toSet()).contextWrite(context).block(Duration.ofSeconds(5)));
     }
 }
