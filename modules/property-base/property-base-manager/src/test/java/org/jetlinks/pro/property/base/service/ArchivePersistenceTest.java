@@ -460,6 +460,32 @@ class ArchivePersistenceTest {
     }
 
     @Test
+    void bindingRequiresAssetVisibilityWithoutGeneralSavePermission() {
+        bindings.deleteById(List.of("single", "tower", "other")).block(WAIT);
+        var projectReader = access(Set.of("single"), Set.of("project"), Set.of(CrudAssetPermission.read));
+        var otherProjectReader = access(Set.of("single"), Set.of("other-project"), Set.of(CrudAssetPermission.read));
+
+        StepVerifier.create(spaceService.bind("single", "other-project", 0).contextWrite(projectReader))
+                .expectError(AccessDenyException.class)
+                .verify(WAIT);
+        StepVerifier.create(spaceService.bind("tower", "project", 0).contextWrite(projectReader))
+                .expectError(AccessDenyException.class)
+                .verify(WAIT);
+        assertEquals("project",
+                spaceService.bind("single", "project", 0).contextWrite(projectReader).block(WAIT)
+                        .getOrganizationId());
+        StepVerifier.create(spaceService.bind("single", "other-project", 1).contextWrite(otherProjectReader))
+                .expectError(AccessDenyException.class)
+                .verify(WAIT);
+        StepVerifier.create(spaceService.bind("single", null, 1).contextWrite(otherProjectReader))
+                .expectError(AccessDenyException.class)
+                .verify(WAIT);
+        assertEquals("project", bindings.findById("single").block(WAIT).getOrganizationId());
+        assertNull(spaceService.bind("single", null, 1).contextWrite(projectReader).block(WAIT)
+                .getOrganizationId());
+    }
+
+    @Test
     void rootBindingUsesCasRejectsInvalidOrganizationAndChecksBothAssetBoundaries() {
         // 此测试验证单根 CAS；移除其他测试为多种房屋层级准备的旧关联。
         bindings.deleteById("tower").block(WAIT);
@@ -1203,8 +1229,13 @@ class ArchivePersistenceTest {
         return access(SPACE_IDS, ORG_IDS);
     }
 
-    @SuppressWarnings("unchecked")
     private static Context access(Set<String> allowedSpaces, Set<String> allowedOrganizations) {
+        return access(allowedSpaces, allowedOrganizations, EnumSet.allOf(CrudAssetPermission.class));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Context access(Set<String> allowedSpaces, Set<String> allowedOrganizations,
+                                  Set<CrudAssetPermission> permissions) {
         var holder = mock(AssetsHolder.class);
         when(holder.assertPermission(anyString(), anyCollection(), any()))
                 .thenAnswer(
@@ -1217,7 +1248,7 @@ class ArchivePersistenceTest {
                                             : "organization".equals(type)
                                                     ? allowedOrganizations
                                                     : Set.of();
-                            return allowed.containsAll(ids)
+                            return allowed.containsAll(ids) && permissions.contains(call.getArgument(2))
                                     ? Mono.empty()
                                     : Mono.error(new AccessDenyException.NoStackTrace());
                         });

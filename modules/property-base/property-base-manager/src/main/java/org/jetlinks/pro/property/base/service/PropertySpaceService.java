@@ -166,14 +166,18 @@ public class PropertySpaceService {
     @Transactional
     public Mono<SpaceView> bind(String rootId, String organizationId, long version) {
         if (version < 0) return Mono.error(error("version_required", 400));
+        // 入口的绑定空间动作授权关系变更，资产读取权限限定可操作的空间和项目。
         return scope.authenticated()
                 .flatMap(
                         auth ->
                                 AssetsHolder.assertPermission(
                                                 ArchiveScope.SPACE,
                                                 rootId,
-                                                CrudAssetPermission.save)
+                                                CrudAssetPermission.read)
                                         .then(binding(rootId))
+                                        // 首次读和加锁后的版本必须一致，确保校验的原项目就是实际被移除的项目。
+                                        .filter(old -> old.getVersion() == version)
+                                        .switchIfEmpty(Mono.error(error("version_conflict", 409)))
                                         .flatMap(
                                                 old ->
                                                         lockOrganizations(
@@ -202,7 +206,7 @@ public class PropertySpaceService {
                                 AssetsHolder.assertPermission(
                                                 ArchiveScope.ORGANIZATION,
                                                 id,
-                                                CrudAssetPermission.save)
+                                                 CrudAssetPermission.read)
                                         .then(scope.lock(id)))
                 .then();
     }
