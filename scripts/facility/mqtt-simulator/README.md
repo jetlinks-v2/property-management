@@ -12,9 +12,7 @@
 网络组件指定节点 `all-in-one-service:8200`，模拟器通过 Docker 网络访问该节点。
 宿主机1883是平台消息通道，不能作为这里的设备上报端口。
 
-设施端读取历史还需要 Cloud 装配 `property-facility-energy-core` 和
-`property-facility-energy-cloud-support`，详见 `deploy/facility-energy/README.md`。
-本次已补入本地容器的 `BOOT-INF/lib`；重建或更换该容器时需将这两个制品重新装配进镜像。
+设施端通过平台事件总线接收实时读数，「立即采集」通过设备服务的公开命令查询历史。接入要求见 `deploy/facility-energy/README.md`。
 10台设备已开启能源采集，配置累计量、增量、余额、状态映射，电表另映射功率。
 
 本地配置放在 Git 忽略的 `.agent-runtime/facility-mqtt/config.json`，结构为：

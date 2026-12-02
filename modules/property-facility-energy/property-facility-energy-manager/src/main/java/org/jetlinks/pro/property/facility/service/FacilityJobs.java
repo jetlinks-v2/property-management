@@ -33,7 +33,7 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
   private final FacilityExecution execution;
   private final FacilitySync sync;
   private final FacilityPlans planManager;
-  private final FacilityTelemetry telemetry;
+  private final FacilityTelemetryReports telemetryReports;
   private final FacilityAlerts alerts;
   private final FacilityNotifications notifications;
   private final FacilityTaskMessages taskMessages;
@@ -42,20 +42,19 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
     "property-facility-energy"
   );
   private final AtomicBoolean polling = new AtomicBoolean(), planning = new AtomicBoolean(), evaluatingRules = new AtomicBoolean();
-  private final AtomicBoolean collecting = new AtomicBoolean();
+  private final AtomicBoolean refreshingSubscriptions = new AtomicBoolean();
   private final AtomicLong failures = new AtomicLong(),
-    synced = new AtomicLong(),
-    collected = new AtomicLong();
+    synced = new AtomicLong();
   private volatile boolean running;
   private volatile long completed;
-  private Disposable task, telemetryTask, planTask, ruleTask, messageTask, meterTask;
+  private Disposable task, telemetrySubscriptionTask, telemetryLeaseTask, planTask, ruleTask, messageTask, meterTask;
   private ObjectName objectName;
 
   public Mono<Void> poll() {
-    return Mono.when(pollPlans(), pollBackground(), pollTelemetry(), pollRules(), taskMessages.poll());
+    return Mono.when(pollPlans(), pollBackground(), refreshTelemetrySubscriptions(), pollRules(), taskMessages.poll());
   }
 
-  /** 周期生单不等待能源历史补采；独立互斥，慢采集期间仍按时检查到期计划。 */
+  /** 周期生单使用独立互斥，订阅更新期间仍按时检查到期计划。 */
   public Mono<Void> pollPlans() {
     return Mono.defer(() -> {
       if (!planning.compareAndSet(false, true)) return Mono.empty();
@@ -69,7 +68,7 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
     });
   }
 
-  /** 预警与通知不等待历史补采；独立互斥保持规则轮询及时运行。 */
+  /** 预警与通知使用独立互斥，保持规则轮询及时运行。 */
   public Mono<Void> pollRules() {
     return Mono.defer(() -> {
       if (!evaluatingRules.compareAndSet(false, true)) return Mono.empty();
@@ -108,21 +107,25 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
     });
   }
 
-  private Mono<Void> pollTelemetry() {
+  private Mono<Void> refreshTelemetrySubscriptions() {
     return Mono.defer(() -> {
-      if (!collecting.compareAndSet(false, true)) return Mono.empty();
-      // Stream all enabled mappings with bounded demand, independently of device sync.
+      if (!telemetryReports.isRealtimeAvailable() || !refreshingSubscriptions.compareAndSet(false, true)) {
+        return Mono.empty();
+      }
+      var subscribed = new HashSet<String>();
+      // 只核对已启用仪表的订阅资格，历史读数查询由用户手动触发。
       return mappings.createQuery().where("enabled", true).and("deleted", false).fetch().limitRate(32)
         .concatMap(row ->
           execution
-            .asOwner(row, () -> telemetry.collectCurrent(row))
+            .asOwner(row, () -> telemetryReports.refresh(row))
             .filter(Boolean.TRUE::equals)
-            .doOnNext(v -> collected.incrementAndGet())
-            .onErrorResume(e -> failure("telemetry", row.getId(), e))
+            .doOnNext(v -> subscribed.add(row.getId()))
+            .onErrorResume(e -> failure("telemetry-subscription", row.getId(), e))
         )
         .then()
-        .doFinally(s -> collecting.set(false))
-        .as(MonoTracer.create("/property/facility-energy/jobs/energy-collection"));
+        .doOnSuccess(ignored -> telemetryReports.reconcile(subscribed))
+        .doFinally(s -> refreshingSubscriptions.set(false))
+        .as(MonoTracer.create("/property/facility-energy/jobs/energy-subscriptions"));
     });
   }
 
@@ -139,15 +142,19 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
 
   public synchronized void start() {
     if (running) return;
+    telemetryReports.start();
     task = scheduler.interval(
       "facility-jobs",
       Mono.defer(this::pollBackground),
       Duration.ofSeconds(30),
       true
     );
-    telemetryTask = scheduler.interval(
-      "facility-energy-collection", Mono.defer(this::pollTelemetry), Duration.ofMinutes(5), true
-    );
+    if (telemetryReports.isRealtimeAvailable()) {
+      telemetrySubscriptionTask = scheduler.interval("facility-energy-report-subscriptions",
+        Mono.defer(this::refreshTelemetrySubscriptions), Duration.ofMinutes(5), true);
+      telemetryLeaseTask = scheduler.interval("facility-energy-report-lease",
+        Mono.fromRunnable(telemetryReports::expire), Duration.ofMinutes(1), false);
+    }
     planTask = scheduler.interval(
       "facility-plan-jobs", Mono.defer(this::pollPlans), Duration.ofSeconds(30), true
     );
@@ -173,7 +180,9 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
   public synchronized void stop() {
     running = false;
     if (task != null) task.dispose();
-    if (telemetryTask != null) telemetryTask.dispose();
+    if (telemetrySubscriptionTask != null) telemetrySubscriptionTask.dispose();
+    if (telemetryLeaseTask != null) telemetryLeaseTask.dispose();
+    telemetryReports.stop();
     if (planTask != null) planTask.dispose();
     if (ruleTask != null) ruleTask.dispose();
     if (messageTask != null) messageTask.dispose();
@@ -191,7 +200,7 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
   }
 
   public boolean isPolling() {
-    return polling.get() || collecting.get() || planning.get() || evaluatingRules.get();
+    return polling.get() || refreshingSubscriptions.get() || planning.get() || evaluatingRules.get();
   }
 
   public long getLastCompletedTime() {
@@ -207,11 +216,10 @@ public class FacilityJobs implements SmartLifecycle, FacilityJobsMBean {
   }
 
   public long getCollectionCount() {
-    return collected.get();
+    return telemetryReports.collectedCount();
   }
 
-  /** Legacy JMX attribute retained for dashboards after removing the energy subscription. */
-  public int getActiveSubscriptions() { return 0; }
+  public int getActiveSubscriptions() { return telemetryReports.activeSubscriptions(); }
 
   public boolean isMeterPreparing() { return meterMonths.isRunning(); }
   public long getMeterLastCompletedTime() { return meterMonths.getCompleted(); }

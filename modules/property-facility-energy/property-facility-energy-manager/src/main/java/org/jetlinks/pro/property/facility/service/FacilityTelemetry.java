@@ -2,6 +2,7 @@ package org.jetlinks.pro.property.facility.service;
 
 import java.time.Duration;
 import lombok.RequiredArgsConstructor;
+import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.property.facility.entity.*;
 import org.springframework.stereotype.Service;
@@ -20,11 +21,11 @@ public class FacilityTelemetry {
   private final MappingStore mappings;
 
   public Mono<Void> collect(MappingEntity mapping) {
-    return collectCurrent(mapping).filter(Boolean.TRUE::equals)
-      .switchIfEmpty(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException())).then();
+    return devices.read(mapping.getDeviceId()).flatMap(devices::requireBound)
+      .flatMap(device -> recordResult(mapping, collectIncrement(mapping, device)));
   }
 
-  /** 补采单个缺失时段时不跨过常规采集尚未完成的时间段。 */
+  /** 指定时段的补采不移动按游标采集的进度。 */
   public Mono<Void> collect(MappingEntity mapping, long from, long until) {
     return Mono.defer(() -> {
       FacilityScope.require(from >= mapping.getCreateTime() && from < until
@@ -32,14 +33,6 @@ public class FacilityTelemetry {
       return devices.read(mapping.getDeviceId()).flatMap(devices::requireBound).flatMap(device ->
         recordResult(mapping, collectHistory(mapping, device, from, until)));
     });
-  }
-
-  /** 解绑是正常暂停，不推进游标。 */
-  public Mono<Boolean> collectCurrent(MappingEntity mapping) {
-    return devices.read(mapping.getDeviceId()).flatMap(device ->
-      devices.isBound(device).flatMap(bound -> bound
-        ? recordResult(mapping, collectIncrement(mapping, device)).thenReturn(true)
-        : Mono.just(false)));
   }
 
   private Mono<Void> collectIncrement(MappingEntity mapping, DeviceEntity device) {
@@ -53,7 +46,7 @@ public class FacilityTelemetry {
       var update = mappings.createUpdate().set("lastCollectedTime", until)
         .where("id", mapping.getId()).and("version", mapping.getVersion())
         .and("enabled", true).and("deleted", false);
-      // Manual and scheduled runs can overlap. An older result cannot overwrite a newer cursor.
+      // 并行点击时，旧请求不能覆盖已推进的采集游标。
       if (previous == null) update.isNull("lastCollectedTime"); else update.and("lastCollectedTime", previous);
       return update.execute();
     })).then();
@@ -62,7 +55,7 @@ public class FacilityTelemetry {
   private Mono<Void> recordResult(MappingEntity mapping, Mono<Void> collection) {
     return collection.then(recordCollection(mapping, null))
       .onErrorResume(error ->
-        error instanceof org.hswebframework.web.authorization.exception.AccessDenyException
+        error instanceof AccessDenyException
           ? Mono.error(error) : recordCollection(mapping, error).then(Mono.error(error))
       )
       .as(MonoTracer.create("/property/facility-energy/energy/collection"));

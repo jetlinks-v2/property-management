@@ -15,12 +15,13 @@
 - PC：相邻 `saas-runtime-ui/modules/facility-energy-ui/dist`，模块名 `facility-energy-ui`。
 - H5／APP：在 `cloud.jetlinks.mobile/modules/facility-energy-wx-ui` 维护，由统一移动端外壳构建和部署，参见该仓库 `docker-h5/`。摄像头、离线资源缓存需安全上下文。
 - 必须先具备 Cloud SaaS 网关／运行端、设备公开 SDK、通知服务、共享物业基础服务、PostgreSQL、Redis，以及可信的 RPC token、JWT 公钥和集群发现连接。
-- Cloud 设备所属进程须装配 `property-facility-energy-cloud-support` 及 `property-facility-energy-core`，扫描 `org.jetlinks.pro.property.facility.cloud`。它公开 `propertyFacilityCloudService:history/QueryFacilityPropertyPage`，在原认证、租户与资产上下文中调用本地 Cloud 公开设备命令，不读取设备表。当前 Cloud 2.20 的历史查询命令工厂生成的子类 ID 与处理器 ID 不一致，不能直接经原 RPC 工厂查询；此适配器显式保留公开命令 ID、分页条件与响应类型。适配器不得打入设施业务服务。
+- 「立即采集」通过 Cloud 设备服务 `deviceService:device` 的公开命令 `QueryPropertyEach` 补查当前仪表的历史属性，沿用调用人的租户、应用及设备资产范围。每次从历史游标继续补查，最多向前推进一小时，也可通过采集接口指定缺失时段。历史游标仅在补采成功后更新；升级后可随 Cloud 下次部署移除旧历史适配器。
+- 实时读数复用平台 EventBus，订阅已绑定、已启用采集且当前配置人仍有权限的设备属性上报。Cloud 与物业的总线命名空间需一致，`facility.telemetry.event-namespace` 表示设备上报所在命名空间，默认 `_default`。后台定期维护订阅资格，历史补采由用户触发。实时读数与历史补采用同一来源键去重。
 - Cloud 通知所有者须包含 `notify-manager` 的应用范围上下文修复：`NotificationCommandSupport.assertTargetAssetPermission` 使用当前 `AssetsHolder.currentReactive()` 校验收件人，保留已激活应用范围，不从单独的认证对象重建。修复不绕过收件人资产校验，也不增加发送人权限；部署到通知命令实际所在进程。未包含此修复的旧包可能返回 `asset_scope_context_missing`，仅更新设施服务无法解决。
 - 统一服务内的基础模块须包含本版 `property-base-core` 客户只读契约与 `PropertyCustomerCommandSupport`；基础 manager 由统一启动工程装配，设施业务仍通过公开命令读取基础资料。
-- 设施附件由 `property-facility-energy-file-support` 提供，须与同版本设施 core 装配在实际持有 `FileManager` 的 Cloud 文件进程，扫描 `org.jetlinks.pro.property.facility.file` 并启用 Spring AOP。该适配器提供 `propertyFacilityCloudService:files/AssertFacilityFiles` 公开命令与 `/file/facility/upload?projectId=...` 上传入口；不装进设施或基础档案服务。设备与文件进程分开部署时，分别安装历史适配器和文件适配器，避免把命令注册到错误进程。
+- 设施附件由 `property-facility-energy-file-support` 提供，须与同版本设施 core 装配在实际持有 `FileManager` 的 Cloud 文件进程，扫描 `org.jetlinks.pro.property.facility.file` 并启用 Spring AOP。该适配器提供 `propertyFacilityCloudService:files/AssertFacilityFiles` 公开命令与 `/file/facility/upload?projectId=...` 上传入口；不装进设施或基础档案服务。
 
-后端统一构建、Docker 与本机启动步骤见[根目录说明](../../README.md)，不再发布设施独立服务。Cloud 历史与文件适配器仍分别构建并安装到实际提供设备历史和文件能力的 SaaS 进程。
+后端统一构建、Docker 与本机启动步骤见[根目录说明](../../README.md)，不再发布设施独立服务。
 
 统一服务使用 `route/property-management.json` 发布 `/property/facility-energy/**` 及其他业务路由；前端继续经过 SaaS 网关，保留原认证、租户与应用资产范围。切换时停止旧实例并更新服务身份及订阅，不保留重复调度。
 

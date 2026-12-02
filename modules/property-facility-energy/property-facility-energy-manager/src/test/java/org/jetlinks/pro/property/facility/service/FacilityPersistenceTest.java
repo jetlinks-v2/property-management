@@ -558,7 +558,6 @@ class FacilityPersistenceTest {
     var deviceAccess = mock(FacilityDevices.class);
     when(deviceAccess.read(device.getId())).thenReturn(Mono.just(device));
     when(deviceAccess.requireBound(device)).thenReturn(Mono.just(device));
-    when(deviceAccess.isBound(device)).thenReturn(Mono.just(true));
     var telemetry = new FacilityTelemetry(cloud, mock(FacilityReadings.class), deviceAccess, mappings);
     when(cloud.history(anyString(), anyString(), anyLong(), anyLong()))
       .thenReturn(Flux.empty());
@@ -590,13 +589,13 @@ class FacilityPersistenceTest {
     StepVerifier.create(telemetry.collect(recovered, missingFrom, missingUntil)).verifyComplete();
     verify(cloud).history(device.getCloudDeviceId(), "total", missingFrom, missingUntil);
     assertEquals(recovered.getLastCollectedTime(), mappings.findById(mapping.getId()).block().getLastCollectedTime());
-    when(deviceAccess.isBound(device)).thenReturn(Mono.just(false));
-    StepVerifier.create(telemetry.collectCurrent(recovered)).expectNext(false).verifyComplete();
+    when(deviceAccess.requireBound(device))
+      .thenReturn(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException()));
     StepVerifier.create(telemetry.collect(recovered))
       .expectError(org.hswebframework.web.authorization.exception.AccessDenyException.class).verify();
     assertEquals(recovered.getLastCollectedTime(), mappings.findById(mapping.getId()).block().getLastCollectedTime());
     assertTrue(mappings.findById(mapping.getId()).block().getEnabled());
-    when(deviceAccess.isBound(device)).thenReturn(Mono.just(true));
+    when(deviceAccess.requireBound(device)).thenReturn(Mono.just(device));
     StepVerifier.create(telemetry.collect(recovered)).verifyComplete();
     mappings.createUpdate().set("version", recovered.getVersion() + 1)
       .set("collectionError", "CurrentConfigurationFailure")

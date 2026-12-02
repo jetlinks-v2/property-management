@@ -9,7 +9,6 @@ import org.jetlinks.core.things.ThingMetadata;
 import org.jetlinks.pro.assets.*;
 import org.jetlinks.pro.assets.impl.terms.*;
 import org.jetlinks.pro.command.CommandServices;
-import org.jetlinks.pro.property.facility.command.QueryFacilityPropertyPageCommand;
 import org.jetlinks.sdk.server.SdkServices;
 import org.jetlinks.sdk.server.commons.cmd.QueryPagerCommand;
 import org.jetlinks.sdk.server.device.*;
@@ -22,6 +21,7 @@ import reactor.core.publisher.*;
 @RequiredArgsConstructor
 public class FacilityCloud {
 
+  private static final int MAX_HISTORY_SAMPLES = 50_000;
   private final FacilityScope scope;
 
   public Mono<PagerResult<DeviceInfo>> page(
@@ -107,61 +107,23 @@ public class FacilityCloud {
     long from,
     long to
   ) {
-    return Flux.defer(() ->
-        historyPage(cloudId, property, from, to, 0).flatMapMany(first -> {
-          FacilityScope.require(first.getTotal() <= 50000, "too_many");
-          int pages = (int) ((first.getTotal() + 199) / 200);
-          return Flux.range(1, Math.max(0, pages - 1))
-            .concatMap(p ->
-              historyPage(cloudId, property, from, to, p).doOnNext(next ->
-                FacilityScope.require(
-                  next.getTotal() == first.getTotal(),
-                  "source_changed"
-                )
-              )
-            )
-            .startWith(first)
-            .flatMapIterable(PagerResult::getData)
-            .collectList()
-            .doOnNext(rows ->
-              FacilityScope.require(
-                rows.size() == first.getTotal(),
-                "source_incomplete"
-              )
-            )
-            .flatMapMany(Flux::fromIterable);
-        })
-    );
-  }
-
-  Mono<PagerResult<DeviceProperty>> historyPage(
-    String id,
-    String property,
-    long from,
-    long to,
-    int page
-  ) {
-    return CommandServices.getReactive(QueryFacilityPropertyPageCommand.SERVICE_ID)
-      .flatMap(s -> s.execute(historyCommand(id, property, from, to, page)))
-      .switchIfEmpty(Mono.error(new IllegalStateException("Device history query returned no page")))
-      .as(MonoTracer.create("/property/facility-energy/energy/source-page"));
-  }
-
-  static QueryFacilityPropertyPageCommand historyCommand(
-    String id, String property, long from, long to, int page
-  ) {
-    var cmd = new QueryFacilityPropertyPageCommand();
-    cmd.setDeviceId(id);
-    cmd.setProperty(property);
-    cmd.setQuery(
-      QueryParamEntity.newQuery()
-        .gte("timestamp", from)
-        .lt("timestamp", to)
-        .orderByAsc("timestamp")
-        .doPaging(page, 200)
-        .getParam()
-    );
-    return cmd;
+    // 使用设备服务的公开流式命令，避免依赖 Cloud 2.20 的历史分页命令子类工厂。
+    return support()
+      .switchIfEmpty(Mono.error(new IllegalStateException("Device command support is unavailable")))
+      .flatMapMany(service -> service.execute(new QueryPropertyEachCommand()
+        .withDeviceId(cloudId).withProperties(List.of(property))
+        // QueryCommand 的查询参数必须与设备参数一起进入跨服务载荷。
+        .with(QueryParamEntity.newQuery()
+          .gte("timestamp", from)
+          .lt("timestamp", to)
+          .orderByAsc("timestamp")
+          .noPaging()
+          .getParam())))
+      .take(MAX_HISTORY_SAMPLES + 1L)
+      .collectList()
+      .doOnNext(rows -> FacilityScope.require(rows.size() <= MAX_HISTORY_SAMPLES, "too_many"))
+      .as(MonoTracer.create("/property/facility-energy/energy/source-history"))
+      .flatMapMany(Flux::fromIterable);
   }
 
   Mono<org.jetlinks.core.command.CommandSupport> support() {

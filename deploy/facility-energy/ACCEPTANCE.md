@@ -7,12 +7,12 @@
 以下命令供具备相应条件的开发或 CI 环境使用，不代表当前目标环境已执行或已通过。当前交付按用户要求在远程测试环境使用 10 台设备和少量用户验证；本机仅构建。
 
 ```sh
-mvn -pl :property-facility-energy-service,:property-facility-energy-cloud-support,:property-facility-energy-file-support -am verify
+mvn -pl :property-management-service,:property-facility-energy-file-support -am verify
 ```
 
 后端行为测试使用 PostgreSQL Testcontainers（需要本机 Docker），覆盖并发接单、单双工单、整改后再次提交、转派后离线冲突、客户区间隔离、跨项目迁移、显式 SQL NULL、导入事务回滚、主用量指标去重、累计／增量计算、倍率、倒退恢复、计划执行单位、告警升级恢复、即将逾期、状态异常、读数异常、通知原子性、延迟余额通知复核及短信回执匹配。应用成员撤权回归验证：即使旧请求范围、租户应用资产及设备权限仍存在，非成员也不能进入设施应用或恢复后台任务／订阅。
 
-Cloud 历史适配器测试通过真实命令工厂执行，校验固定命令 ID、设备与属性、分页、时间条件、排序、响应转换及认证上下文，权限拒绝原样传播。部署时将 core 与 cloud-support 装入 Cloud 设备进程，设施业务服务仅包含 core 与 manager；实际能源验收必须覆盖 MQTT 上报、Cloud 历史查询、标准化入库、重复采集和汇总全链路。
+能源验收须覆盖 MQTT 上报后自动入库、订阅撤权、点击「立即采集」查询历史、重复读数去重和汇总。核对后台任务只更新订阅授权，历史查询命令仅由用户操作触发。
 
 文件适配器使用真实 AssetsHolder 与 Spring 文件 SPI 切面验证元数据、二进制读取及压缩下载的允许／拒绝对，并检查未标记的其他应用文件不受影响。真实环境须验证专用上传后范围标记仍然存在，跨租户、应用、组织及无登录下载均拒绝；关联其他项目文件或通用未保护文件失败。照片上传成功不代表下载权限隔离已通过。
 

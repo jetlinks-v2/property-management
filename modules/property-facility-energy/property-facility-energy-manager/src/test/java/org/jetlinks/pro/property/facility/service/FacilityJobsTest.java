@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.*;
 import reactor.test.StepVerifier;
 
-/** 后台流式扫描跨应用配置；单条失败不能截断后续采集及规则评估。 */
+/** 后台流式扫描跨应用配置；单条失败不能截断后续订阅更新及规则评估。 */
 class FacilityJobsTest {
 
   static class RulesFixture {
@@ -22,7 +22,7 @@ class FacilityJobsTest {
     final MappingStore mappings = mock(MappingStore.class);
     final RuleStore rules = mock(RuleStore.class);
     final FacilityExecution execution = mock(FacilityExecution.class);
-    final FacilityTelemetry telemetry = mock(FacilityTelemetry.class);
+    final FacilityTelemetryReports reports = mock(FacilityTelemetryReports.class);
     final FacilityAlerts alerts = mock(FacilityAlerts.class);
     final FacilityNotifications notifications = mock(FacilityNotifications.class);
     final FacilityTaskMessages messages = mock(FacilityTaskMessages.class);
@@ -45,20 +45,22 @@ class FacilityJobsTest {
       when(execution.asOwner(any(), any())).thenAnswer(call -> {
         Supplier<Mono<?>> work = call.getArgument(1); return Mono.defer(work);
       });
-      when(telemetry.collectCurrent(any())).thenReturn(Mono.never());
+      when(reports.isRealtimeAvailable()).thenReturn(true);
+      when(reports.refresh(any())).thenReturn(Mono.never());
       when(alerts.evaluate(any())).thenReturn(Mono.empty());
       when(notifications.poll()).thenReturn(Mono.empty());
       when(messages.poll()).thenReturn(Mono.empty()); when(months.poll()).thenReturn(Mono.empty());
       polling = new FacilityJobs(jobs, plans, mappings, rules, execution, mock(FacilitySync.class),
-        mock(FacilityPlans.class), telemetry, alerts, notifications, messages, months);
+        mock(FacilityPlans.class), reports,
+        alerts, notifications, messages, months);
     }
   }
 
-  @Test void neverEndingTelemetryDoesNotBlockRulesOrNotificationPolls() {
+  @Test void slowSubscriptionRefreshDoesNotBlockRulesOrNotifications() {
     var fixture = new RulesFixture();
     var running = fixture.polling.poll().subscribe();
     try {
-      verify(fixture.telemetry).collectCurrent(any());
+      verify(fixture.reports).refresh(any());
       verify(fixture.alerts).evaluate(fixture.rule);
       verify(fixture.ruleQuery).and("ruleType", "plan");
       verify(fixture.notifications).poll();
@@ -100,7 +102,8 @@ class FacilityJobsTest {
     try {
       verify(scheduler).interval(eq("facility-rule-jobs"), any(), eq(java.time.Duration.ofSeconds(30)), eq(true));
       verify(scheduler).interval(eq("facility-jobs"), any(), eq(java.time.Duration.ofSeconds(30)), eq(true));
-      verify(scheduler).interval(eq("facility-energy-collection"), any(), eq(java.time.Duration.ofMinutes(5)), eq(true));
+      verify(scheduler).interval(eq("facility-energy-report-subscriptions"), any(), eq(java.time.Duration.ofMinutes(5)), eq(true));
+      verify(scheduler, never()).interval(eq("facility-energy-collection"), any(), any(java.time.Duration.class), anyBoolean());
       verify(fixture.alerts).evaluate(fixture.rule);
       assertTrue(fixture.polling.isRunning()); assertTrue(fixture.polling.isPolling());
     } finally { fixture.polling.stop(); }
@@ -118,7 +121,7 @@ class FacilityJobsTest {
     var mappings = mock(MappingStore.class, RETURNS_DEEP_STUBS);
     var rules = mock(RuleStore.class, RETURNS_DEEP_STUBS);
     var execution = mock(FacilityExecution.class);
-    var telemetry = mock(FacilityTelemetry.class);
+    var reports = mock(FacilityTelemetryReports.class);
     var alerts = mock(FacilityAlerts.class);
     var notifications = mock(FacilityNotifications.class);
     ReactiveQuery<JobEntity> jobQuery = mock(ReactiveQuery.class, RETURNS_SELF);
@@ -154,31 +157,34 @@ class FacilityJobsTest {
       Supplier<Mono<?>> work = call.getArgument(1);
       return work.get();
     });
-    when(telemetry.collectCurrent(any())).thenReturn(Mono.just(true));
-    when(telemetry.collectCurrent(mappingRows.get(2))).thenReturn(Mono.just(false));
-    when(telemetry.collectCurrent(mappingRows.get(1))).thenReturn(Mono.error(new IllegalStateException("test failure")));
+    when(reports.isRealtimeAvailable()).thenReturn(true);
+    when(reports.refresh(any())).thenReturn(Mono.just(true));
+    when(reports.refresh(mappingRows.get(2))).thenReturn(Mono.just(false));
+    when(reports.refresh(mappingRows.get(1))).thenReturn(Mono.error(new IllegalStateException("test failure")));
     when(alerts.evaluate(any())).thenReturn(Mono.empty());
     when(notifications.poll()).thenReturn(Mono.empty());
     var polling = new FacilityJobs(jobs, plans, mappings, rules, execution,
-      mock(FacilitySync.class), mock(FacilityPlans.class), telemetry, alerts, notifications, mock(FacilityTaskMessages.class, invocation -> Mono.empty()), mock(FacilityMeterMonths.class));
+      mock(FacilitySync.class), mock(FacilityPlans.class), reports,
+      alerts, notifications, mock(FacilityTaskMessages.class, invocation -> Mono.empty()), mock(FacilityMeterMonths.class));
 
     StepVerifier.create(polling.poll()).verifyComplete();
-    verify(telemetry, times(1004)).collectCurrent(any());
+    verify(reports, times(1004)).refresh(any());
     verify(alerts, times(1004)).evaluate(any());
     verify(execution, times(2008)).asOwner(any(), any());
     assertEquals(1, polling.getFailureCount());
-    assertEquals(1002, polling.getCollectionCount());
+    verify(reports).reconcile(argThat(ids -> ids.size() == 1002
+      && ids.contains("mapping-1003") && !ids.contains("mapping-1") && !ids.contains("mapping-2")));
     assertFalse(polling.isPolling());
   }
   @Test
-  void slowTelemetryDoesNotBlockLaterPlanPolls() {
+  void slowSubscriptionRefreshDoesNotBlockLaterPlanPolls() {
     var jobs = mock(JobStore.class, RETURNS_DEEP_STUBS);
     var plans = mock(PlanStore.class, RETURNS_DEEP_STUBS);
     var mappings = mock(MappingStore.class, RETURNS_DEEP_STUBS);
     var rules = mock(RuleStore.class, RETURNS_DEEP_STUBS);
     var execution = mock(FacilityExecution.class);
     var manager = mock(FacilityPlans.class);
-    var telemetry = mock(FacilityTelemetry.class);
+    var reports = mock(FacilityTelemetryReports.class);
     var notifications = mock(FacilityNotifications.class);
     ReactiveQuery<JobEntity> jobQuery = mock(ReactiveQuery.class, RETURNS_SELF);
     ReactiveQuery<FacilityPlanEntity> planQuery = mock(ReactiveQuery.class, RETURNS_SELF);
@@ -198,13 +204,15 @@ class FacilityJobsTest {
       Supplier<Mono<?>> work = call.getArgument(1); return work.get();
     });
     when(manager.generate("due-plan")).thenReturn(Mono.just(List.of()));
-    when(telemetry.collectCurrent(any())).thenReturn(Mono.never());
+    when(reports.isRealtimeAvailable()).thenReturn(true);
+    when(reports.refresh(any())).thenReturn(Mono.never());
     when(notifications.poll()).thenReturn(Mono.empty());
     var polling = new FacilityJobs(jobs, plans, mappings, rules, execution,
-      mock(FacilitySync.class), manager, telemetry, mock(FacilityAlerts.class), notifications, mock(FacilityTaskMessages.class, invocation -> Mono.empty()), mock(FacilityMeterMonths.class));
+      mock(FacilitySync.class), manager, reports,
+      mock(FacilityAlerts.class), notifications, mock(FacilityTaskMessages.class, invocation -> Mono.empty()), mock(FacilityMeterMonths.class));
     var running = polling.poll().subscribe();
     try {
-      verify(telemetry).collectCurrent(any());
+      verify(reports).refresh(any());
       assertTrue(polling.isPolling());
       StepVerifier.create(polling.pollPlans()).verifyComplete();
       verify(manager, times(2)).generate("due-plan");
