@@ -25,7 +25,7 @@ class FacilityAllocationSyncTest {
     var cloud = mock(FacilityCloud.class); var directory = mock(FacilityDirectory.class);
     when(cloud.snapshot(null)).thenReturn(Mono.just(List.of(source("unassigned"))));
     var service = new FacilityAllocations(mock(DeviceAllocationStore.class), mock(DeviceStore.class),
-      cloud, directory, mock(FacilityScope.class), mock(FacilityRecords.class), mock(FacilityDeviceMoves.class));
+      cloud, directory, mock(FacilityScope.class), mock(FacilityRecords.class), mock(FacilityDeviceMoves.class), mock(MappingStore.class));
     StepVerifier.create(service.sources()).assertNext(rows -> {
       assertEquals(Set.of("unassigned"), FacilityAllocations.sourceIds(rows));
       assertNull(rows.get(0).id());
@@ -51,11 +51,20 @@ class FacilityAllocationSyncTest {
     assertEquals(Set.of("water", "gas", "power"), FacilityAllocations.sourceIds(rows));
   }
 
+  @Test void allocationRejectsUnknownEnergyTypeBeforeTouchingTheCatalog() {
+    var store = mock(DeviceAllocationStore.class);
+    var service = new FacilityAllocations(store, mock(DeviceStore.class), mock(FacilityCloud.class),
+      mock(FacilityDirectory.class), mock(FacilityScope.class), mock(FacilityRecords.class), mock(FacilityDeviceMoves.class), mock(MappingStore.class));
+    var inputs = List.of(new FacilityDevices.Allocation("source", 1L, "project", "steam", null, false));
+    assertThrows(org.hswebframework.web.exception.BusinessException.class, () -> service.save(inputs));
+    verifyNoInteractions(store);
+  }
+
   @Test void allocationRejectsForeignTenantInvisibleSourceStaleVersionAndForbiddenProjectBeforeWriting() {
     var store = mock(DeviceAllocationStore.class); var devices = mock(DeviceStore.class);
     var directory = mock(FacilityDirectory.class); var scope = mock(FacilityScope.class); var records = mock(FacilityRecords.class);
     var cloud = mock(FacilityCloud.class);
-    var service = new FacilityAllocations(store, devices, cloud, directory, scope, records, mock(FacilityDeviceMoves.class));
+    var service = new FacilityAllocations(store, devices, cloud, directory, scope, records, mock(FacilityDeviceMoves.class), mock(MappingStore.class));
     when(scope.current()).thenReturn(Mono.just(context));
     var row = allocation("source","old"); row.setTenantId(context.tenantId()); row.setApplicationId(context.applicationId());
     when(store.findById("source")).thenReturn(Mono.just(row));
@@ -84,7 +93,7 @@ class FacilityAllocationSyncTest {
     var directory = mock(FacilityDirectory.class); var scope = mock(FacilityScope.class); var records = mock(FacilityRecords.class);
     var moves = mock(FacilityDeviceMoves.class);
     var cloud = mock(FacilityCloud.class);
-    var service = new FacilityAllocations(store, devices, cloud, directory, scope, records, moves);
+    var service = new FacilityAllocations(store, devices, cloud, directory, scope, records, moves, mock(MappingStore.class));
     var row = allocation("source", "removed"); row.setTenantId(context.tenantId()); row.setApplicationId(context.applicationId());
     when(scope.current()).thenReturn(Mono.just(context));
     when(store.findById("source")).thenReturn(Mono.just(row));

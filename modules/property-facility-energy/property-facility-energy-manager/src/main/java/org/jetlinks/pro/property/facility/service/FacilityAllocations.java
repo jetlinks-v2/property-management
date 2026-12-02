@@ -8,7 +8,10 @@ import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.api.crud.entity.*;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.exception.NotFoundException;
+import org.hswebframework.web.exception.BusinessException;
+import org.hswebframework.web.i18n.LocaleUtils;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
+import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 import org.jetlinks.pro.property.facility.entity.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +22,7 @@ import reactor.core.publisher.*;
 @RequiredArgsConstructor
 public class FacilityAllocations {
   private static final int CLOUD_BATCH_SIZE = 100;
+  public static final int CATALOG_LIMIT = 20000;
 
   public record Cursor(long createTime, String id) {
     static Cursor at(DeviceAllocationEntity row) {
@@ -27,6 +31,8 @@ public class FacilityAllocations {
   }
 
   public record Slice(List<DeviceAllocationEntity> data, Cursor nextCursor) {}
+  public record ImportRow(int rowNumber, FacilityDevices.Allocation allocation) {}
+  private record Prepared(ImportRow input, DeviceAllocationEntity row, PropertyOrganizationInfo project) {}
 
   private final DeviceAllocationStore store;
   private final DeviceStore devices;
@@ -35,13 +41,14 @@ public class FacilityAllocations {
   private final FacilityScope scope;
   private final FacilityRecords records;
   private final FacilityDeviceMoves moves;
+  private final MappingStore mappings;
 
   public Mono<List<FacilitySync.Source>> sources() {
     // 应用授权的来源与业务目标项目分离；null 表示来源快照不声明项目归属。
     return cloud.snapshot(null)
       .map(rows -> List.of(new FacilitySync.Source(null, null, rows)))
       .timeout(Duration.ofMinutes(8))
-      .doOnNext(rows -> require(sourceIds(rows).size() <= 20000, "too_many"));
+      .doOnNext(rows -> require(sourceIds(rows).size() <= CATALOG_LIMIT, "too_many"));
   }
 
   static Set<String> sourceIds(List<FacilitySync.Source> sources) {
@@ -51,8 +58,16 @@ public class FacilityAllocations {
   }
 
   public Mono<Integer> refresh() {
+    return refreshRows().count().map(Long::intValue);
+  }
+
+  public Mono<List<DeviceAllocationEntity>> template() {
+    return refreshRows().buffer(CLOUD_BATCH_SIZE).concatMap(this::withAssets).collectList();
+  }
+
+  private Flux<DeviceAllocationEntity> refreshRows() {
     // Obtain a complete, successful snapshot before any catalog write. Refresh never removes assets.
-    return sources().flatMap(sources -> scope.current().flatMap(context -> {
+    return sources().flatMapMany(sources -> scope.current().flatMapMany(context -> {
       var visible = new LinkedHashMap<String, org.jetlinks.sdk.server.device.DeviceInfo>();
       for (var source : sources) for (var device : source.devices()) visible.put(device.getId(), device);
       return Flux.fromIterable(visible.values()).concatMap(source -> {
@@ -66,7 +81,7 @@ public class FacilityAllocations {
           .map(old -> imported(context, source, old))
           .defaultIfEmpty(imported(context, source, null))
           .flatMap(row -> store.insert(row).thenReturn(row))));
-      }).count().map(Long::intValue);
+      });
     }));
   }
 
@@ -96,8 +111,7 @@ public class FacilityAllocations {
         .map(DeviceAllocationEntity::getId).collectList().flatMap(allowed -> {
           if (allowed.isEmpty()) return Mono.just(PagerResult.of(0, List.<DeviceAllocationEntity>of(), query));
           var scoped = FacilityScope.applicationQuery(query, context).toNestQuery().in("id", allowed).getParam();
-          return store.queryPager(scoped).flatMap(page -> Flux.fromIterable(page.getData())
-            .concatMap(row -> devices.findById(row.getId()).doOnNext(asset -> row.setAssetProjectId(asset.getProjectId())).thenReturn(row))
+          return store.queryPager(scoped).flatMap(page -> withAssets(page.getData())
             .then(Mono.just(page)));
         });
     });
@@ -118,14 +132,22 @@ public class FacilityAllocations {
         var rows = List.copyOf(found.subList(0, Math.min(size, found.size())));
         var next = found.size() > size ? Cursor.at(rows.get(rows.size() - 1)) : null;
         if (rows.isEmpty()) return Mono.just(new Slice(rows, null));
-        return devices.createQuery().in("id", rows.stream().map(DeviceAllocationEntity::getId).toList())
-          .and("deleted", false).fetch().collectMap(DeviceEntity::getId).map(assets -> {
-            for (var row : rows) {
-              var asset = assets.get(row.getId());
-              if (asset != null) row.setAssetProjectId(asset.getProjectId());
-            }
-            return new Slice(rows, next);
-          });
+        return withAssets(rows).then(Mono.fromSupplier(() -> new Slice(rows, next)));
+      });
+  }
+
+  private Flux<DeviceAllocationEntity> withAssets(List<DeviceAllocationEntity> rows) {
+    if (rows.isEmpty()) return Flux.empty();
+    return devices.createQuery().in("id", rows.stream().map(DeviceAllocationEntity::getId).toList())
+      .and("deleted", false).fetch().collectMap(DeviceEntity::getId).flatMapIterable(assets -> {
+        for (var row : rows) {
+          var asset = assets.get(row.getId());
+          if (asset != null) {
+            row.setAssetProjectId(asset.getProjectId());
+            row.setAssetMeterType(asset.getMeterType());
+          }
+        }
+        return rows;
       });
   }
 
@@ -153,39 +175,98 @@ public class FacilityAllocations {
   @Transactional
   public Mono<List<DeviceAllocationEntity>> save(List<FacilityDevices.Allocation> inputs) {
     require(inputs != null && !inputs.isEmpty() && inputs.size() <= 200, "too_many");
-    require(inputs.stream().allMatch(input -> input != null && input.id() != null && !input.id().isBlank()
-      && input.projectId() != null && !input.projectId().isBlank()), "invalid_import");
-    require(inputs.stream().map(FacilityDevices.Allocation::id).distinct().count() == inputs.size(), "invalid_import");
-    return scope.current().flatMap(context -> Flux.fromIterable(inputs).concatMap(input -> store.findById(input.id())
+    for (var input : inputs) validateInput(input);
+    return saveRows(inputs.stream().map(input -> new ImportRow(0, input)).toList()).collectList();
+  }
+
+  @Transactional
+  public Mono<Long> importAllocations(List<ImportRow> inputs) {
+    require(inputs != null && !inputs.isEmpty() && inputs.size() <= CATALOG_LIMIT, "too_many");
+    require(inputs.stream().allMatch(row -> row != null && row.rowNumber() >= 2), "invalid_import");
+    return saveRows(inputs).count();
+  }
+
+  private static void validateInput(FacilityDevices.Allocation input) {
+    require(input != null && input.id() != null && !input.id().isBlank() && input.version() >= 0 &&
+      input.projectId() != null && !input.projectId().isBlank(), "invalid_import");
+    if (input.meterType() != null) DeviceAllocationRules.type(input.meterType());
+  }
+
+  private Flux<DeviceAllocationEntity> saveRows(List<ImportRow> inputs) {
+    return scope.current().flatMapMany(context -> Flux.defer(() -> {
+      var seen = new HashSet<String>();
+      var projects = new HashMap<String, Mono<PropertyOrganizationInfo>>();
+      return Flux.fromIterable(inputs).concatMap(item -> atRow(item, () -> {
+        var input = item.allocation();
+        validateInput(input);
+        require(seen.add(input.id()), "allocation_duplicate");
+        return store.findById(input.id())
         .switchIfEmpty(Mono.error(new NotFoundException()))
         .doOnNext(row -> {
           if (!context.tenantId().equals(row.getTenantId()) || !context.applicationId().equals(row.getApplicationId()) ||
               Boolean.TRUE.equals(row.getDeleted()) || row.getCloudDeviceId() == null) throw new AccessDenyException();
           require(row.getVersion() == input.version(), "conflict");
-        })).collectMap(DeviceAllocationEntity::getId).flatMap(rows ->
-          Flux.fromIterable(inputs).map(input -> rows.get(input.id()).getCloudDeviceId()).distinct()
-            .buffer(CLOUD_BATCH_SIZE).concatMap(batch -> cloud.boundDeviceIds(Set.copyOf(batch))
-              .doOnNext(allowed -> {
-                if (!allowed.containsAll(batch)) throw new AccessDenyException();
-              }))
-            .thenMany(Flux.fromIterable(inputs).concatMap(input -> {
-              var row = rows.get(input.id());
-              return directory.project(input.projectId()).flatMap(project ->
-            records.assertProject(project.getId(), CrudAssetPermission.save)
-              .then(devices.findById(row.getId())
+        });
+      }).map(row -> Map.entry(item, row))).buffer(CLOUD_BATCH_SIZE)
+        .concatMap(batch -> cloud.boundDeviceIds(batch.stream().map(entry -> entry.getValue().getCloudDeviceId())
+          .collect(java.util.stream.Collectors.toSet())).flatMapMany(allowed -> Flux.fromIterable(batch)
+          .concatMap(entry -> atRow(entry.getKey(), () -> {
+            var row = entry.getValue();
+            var item = entry.getKey();
+            if (!allowed.contains(row.getCloudDeviceId())) throw new AccessDenyException();
+            return projects.computeIfAbsent(item.allocation().projectId(), id -> directory.project(id)
+                .flatMap(project -> records.assertProject(project.getId(), CrudAssetPermission.save).thenReturn(project)).cache())
+              .flatMap(project -> devices.findById(row.getId())
                 .flatMap(asset -> moves.validate(asset, project.getId())
                   .then(Mono.defer(() -> records.assertPreviousProject(row.getProjectId())))
                   .thenReturn(true))
-                // 未形成设备资产的配置仍校验原项目，不能借目录刷新绕过原归属写权限。
                 .switchIfEmpty(Mono.defer(() -> (row.getProjectId() == null ? Mono.<Void>empty()
-                  : records.assertProject(row.getProjectId(), CrudAssetPermission.save)).thenReturn(true))))
-              .then(Mono.defer(() -> {
-                boolean changed = !Objects.equals(row.getProjectId(), project.getId());
-                row.setProjectId(project.getId()); row.setOrganizationId(project.getId()); row.setProjectName(project.getName());
-                row.setProjectConfirmed(true);
-                if (changed || row.getAllocationSince() == null) row.setAllocationSince(System.currentTimeMillis());
-                return records.update(store, row, input.version());
-              })));
-            })).collectList()));
+                  : records.assertProject(row.getProjectId(), CrudAssetPermission.save)).thenReturn(true)))
+                .then(Mono.defer(() -> validateMeterType(row, project.getId(), item.allocation().meterType())))
+                .thenReturn(new Prepared(item, row, project)));
+          }))))
+        .collectList()
+        .flatMapIterable(batch -> batch)
+        .concatMap(prepared -> atRow(prepared.input(), () -> persist(prepared)));
+    }));
+  }
+
+  Mono<Void> validateMeterType(DeviceAllocationEntity row, String projectId, String meterType) {
+    if (meterType == null) return Mono.empty();
+    return mappings.createQuery().where("tenantId", row.getTenantId()).and("applicationId", row.getApplicationId())
+      .and("deviceId", row.getId()).and("projectId", projectId).and("deleted", false)
+      .and("enabled", true).not("energyType", meterType).count()
+      .doOnNext(count -> require(count == 0, "allocation_meter_mapping")).then();
+  }
+
+  private Mono<DeviceAllocationEntity> persist(Prepared prepared) {
+    var row = prepared.row();
+    var project = prepared.project();
+    var input = prepared.input().allocation();
+    boolean changed = !Objects.equals(row.getProjectId(), project.getId()) ||
+      input.meterType() != null && !Objects.equals(row.getMeterType(), input.meterType());
+    row.setProjectId(project.getId()); row.setOrganizationId(project.getId()); row.setProjectName(project.getName());
+    if (input.meterType() != null) row.setMeterType(input.meterType());
+    row.setProjectConfirmed(true);
+    if (changed || row.getAllocationSince() == null) row.setAllocationSince(System.currentTimeMillis());
+    return records.update(store, row, input.version());
+  }
+
+  private static <T> Mono<T> atRow(ImportRow item, java.util.function.Supplier<Mono<T>> operation) {
+    var result = Mono.defer(operation);
+    if (item.rowNumber() == 0) return result;
+    return result.onErrorResume(error -> {
+      if (error instanceof AccessDenyException) return Mono.error(
+        new BusinessException.NoStackTrace("error.facility.allocation_import_forbidden",
+          "error.facility.allocation_import_forbidden", 403, item.rowNumber()));
+      if (error instanceof NotFoundException) return Mono.error(
+        new BusinessException.NoStackTrace("error.facility.allocation_import_missing",
+          "error.facility.allocation_import_missing", 404, item.rowNumber()));
+      if (error instanceof BusinessException business)
+        return LocaleUtils.resolveThrowable(business, (cause, message) ->
+          new BusinessException.NoStackTrace("error.facility.allocation_import_row",
+            "error.facility.allocation_import_row", business.getStatus(), item.rowNumber(), message)).flatMap(Mono::error);
+      return Mono.error(error);
+    });
   }
 }

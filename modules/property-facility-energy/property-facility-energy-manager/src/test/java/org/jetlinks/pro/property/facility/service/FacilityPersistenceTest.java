@@ -2453,6 +2453,7 @@ class FacilityPersistenceTest {
     FacilityTaskExecutions.class,
     BindingStore.class,
     DeviceStore.class,
+    DeviceAllocationStore.class,
     MappingStore.class,
     ReadingStore.class,
     NotificationStore.class,

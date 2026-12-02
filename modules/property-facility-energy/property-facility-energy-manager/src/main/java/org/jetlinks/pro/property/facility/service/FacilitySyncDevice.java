@@ -20,6 +20,7 @@ public class FacilitySyncDevice {
   private final FacilityDeviceMoves moves;
   private final FacilityRecords records;
   private final FacilityScope scope;
+  private final FacilityAllocations configuration;
 
   public record Result(boolean created) {}
 
@@ -32,6 +33,7 @@ public class FacilitySyncDevice {
       .then(allocations.createUpdate().set("version", allocation.getVersion()).where("id", allocation.getId())
         .and("version", allocation.getVersion()).execute()
         .doOnNext(count -> FacilityScope.require(count == 1, "conflict")))
+      .then(Mono.defer(() -> configuration.validateMeterType(allocation, allocation.getProjectId(), allocation.getMeterType())))
       .then(store.findById(allocation.getId()).flatMap(found -> devices.writable(found.getId())).flatMap(row -> {
         FacilityScope.require(!Boolean.TRUE.equals(row.getDeleted()), "device_unavailable");
         return moves.validate(row, allocation.getProjectId())
@@ -40,6 +42,7 @@ public class FacilitySyncDevice {
           .flatMap(current -> {
             long version = current.getVersion();
             FacilitySync.mergeSource(current, source, candidates, now);
+            applyMeterType(current, allocation, now);
             return records.update(store, current, version, "pendingProjectId").thenReturn(new Result(false));
           });
       }).switchIfEmpty(Mono.defer(() -> scope.current().flatMap(context -> {
@@ -48,7 +51,15 @@ public class FacilitySyncDevice {
         row.setProjectId(allocation.getProjectId()); row.setOrganizationId(allocation.getProjectId()); row.setProjectName(allocation.getProjectName());
         row.setProjectConfirmed(true); row.setAllocationSince(now);
         FacilitySync.mergeSource(row, source, candidates, now);
+        applyMeterType(row, allocation, now);
         return records.insert(store, row, FacilityAssetType.facilityDevice).thenReturn(new Result(true));
       }))));
+  }
+
+  static void applyMeterType(DeviceEntity row, DeviceAllocationEntity allocation, long now) {
+    var meterType = allocation.getMeterType();
+    if (meterType == null || Objects.equals(row.getMeterType(), meterType)) return;
+    row.setMeterType(meterType);
+    row.setAllocationSince(now);
   }
 }

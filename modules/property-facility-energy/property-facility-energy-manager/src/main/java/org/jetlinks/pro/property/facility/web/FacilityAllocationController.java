@@ -9,6 +9,7 @@ import org.jetlinks.pro.property.facility.service.FacilityAllocations;
 import org.jetlinks.pro.property.facility.entity.DeviceAllocationEntity;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
 
 @RestController
 @RequiredArgsConstructor
@@ -27,4 +28,10 @@ public class FacilityAllocationController {
   public Mono<List<DeviceAllocationEntity>> allocate(@RequestBody List<FacilityDevices.Allocation> inputs) { return devices.save(inputs); }
   @PostMapping("/_refresh") @SaveAction
   public Mono<Integer> refresh() { return devices.refresh(); }
+  @PostMapping("/_import-template") @SaveAction
+  public Mono<List<DeviceAllocationEntity>> template() { return devices.template(); }
+  @PostMapping("/_import") @SaveAction
+  public Mono<Long> importAllocations(@RequestBody Flux<FacilityAllocations.ImportRow> inputs) {
+    return inputs.take(FacilityAllocations.CATALOG_LIMIT + 1L).collectList().flatMap(devices::importAllocations);
+  }
 }
