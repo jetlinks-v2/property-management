@@ -7,7 +7,6 @@ import static org.mockito.Mockito.*;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.customer.CustomerRequests;
-import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.excel.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,15 +22,13 @@ class ArchiveCustomerImportTest {
     final PropertyHouseService houses = mock(PropertyHouseService.class);
     final PropertyCustomerService customers = mock(PropertyCustomerService.class);
     final PropertyUserService users = mock(PropertyUserService.class);
-    final PropertyDictionaryService dictionaries = mock(PropertyDictionaryService.class);
+    final SaasArchiveDictionary dictionaries = mock(SaasArchiveDictionary.class);
     final ArchiveExcelService service =
             new ArchiveExcelService(scope, houses, customers, users, dictionaries);
 
     @BeforeEach
     void references() {
-        var project = new PropertyOrganizationEntity();
-        project.setName("测试项目");
-        when(scope.project("project", CrudAssetPermission.save)).thenReturn(Mono.just(project));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("测试项目"));
         var house = ArchiveImportMatcherTest.house("101", "园区/101");
         house.setCompleted(true);
         when(houses.export(eq("project"), isNull(), any())).thenReturn(Mono.just(List.of(house)));
@@ -41,16 +38,9 @@ class ArchiveCustomerImportTest {
                                 List.of(
                                         ArchiveImportMatcherTest.user("user", "张三", "001"),
                                         ArchiveImportMatcherTest.user("company", "测试企业", "002"))));
-        var type = new PropertyDictionaryTypeEntity();
-        type.setCode("customer-nature");
-        type.setEnabled(true);
-        var item = new PropertyDictionaryItemEntity();
-        item.setTypeCode("customer-nature");
-        item.setValue("owner");
-        item.setText("业主");
-        item.setEnabled(true);
-        when(dictionaries.types()).thenReturn(Mono.just(List.of(type)));
-        when(dictionaries.items("customer-nature")).thenReturn(Mono.just(List.of(item)));
+        when(dictionaries.items(anyString())).thenReturn(Mono.just(List.of()));
+        when(dictionaries.items("customer-nature")).thenReturn(
+                Mono.just(List.of(new SaasArchiveDictionary.Option("customer-nature", "owner", "业主", true))));
         when(customers.importCustomers(eq("project"), anyList()))
                 .thenReturn(Mono.just(new CustomerRequests.ImportResult(1)));
     }
@@ -135,7 +125,7 @@ class ArchiveCustomerImportTest {
 
     @Test
     void unauthorizedProjectDoesNotReadMatchingReferencesOrWrite() {
-        when(scope.project("project", CrudAssetPermission.save))
+        when(scope.archiveName("project", CrudAssetPermission.save))
                 .thenReturn(Mono.error(new BusinessException.NoStackTrace("denied", 403)));
         StepVerifier.create(
                         service.importCustomers(

@@ -2,7 +2,7 @@ package org.jetlinks.pro.property.base.service;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import org.jetlinks.pro.property.base.entity.PropertyDictionaryItemEntity;
+import org.jetlinks.pro.property.base.service.SaasArchiveDictionary.Option;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -18,18 +18,9 @@ class HouseSummaryRulesTest {
         saved.setBuildingArea(new BigDecimal("140.01"));
         var pending = new PropertyHouseService.HouseView();
         pending.setCompleted(false);
-        var active = new PropertyDictionaryItemEntity();
-        active.setValue("vacant");
-        active.setText("空置");
-        active.setEnabled(true);
-        var retired = new PropertyDictionaryItemEntity();
-        retired.setValue("custom");
-        retired.setText("自定义已停用房态");
-        retired.setEnabled(false);
-        var unused = new PropertyDictionaryItemEntity();
-        unused.setValue("unused");
-        unused.setText("已停用");
-        unused.setEnabled(false);
+        var active = new Option("house-state", "vacant", "空置", true);
+        var retired = new Option("house-state", "custom", "自定义已停用房态", false);
+        var unused = new Option("house-state", "unused", "已停用", false);
         var result =
                 HouseSummaryRules.summarize(
                         List.of(saved, pending), List.of(active, retired, unused));

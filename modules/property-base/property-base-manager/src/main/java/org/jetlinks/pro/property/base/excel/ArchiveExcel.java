@@ -55,8 +55,8 @@ public final class ArchiveExcel {
     private static final Set<String> DATES = Set.of("deliveryDate", "startTime", "endTime");
 
     static {
-        HEADERS.put("completed", "空间资料状态");
-        HEADERS.put("spacePath", "完整空间路径");
+        HEADERS.put("completed", "房屋资料状态");
+        HEADERS.put("spacePath", "完整房屋路径");
         HEADERS.put("personName", "姓名");
         HEADERS.put("companyName", "企业名称");
         HEADERS.put("username", "用户账号");
@@ -68,11 +68,11 @@ public final class ArchiveExcel {
         HEADERS.put("identityUserName", "用户姓名");
         HEADERS.put("currentIdentity", "当前物业身份");
         HEADERS.put("newIdentity", "待设置物业身份");
-        HEADERS.put("spaceId", "空间标识（请勿修改）");
-        HEADERS.put("spaceName", "空间名称（只读）");
-        HEADERS.put("fullName", "完整空间路径（只读）");
-        HEADERS.put("spaceTypeName", "空间类型（只读）");
-        HEADERS.put("spaceLocation", "空间层级（只读）");
+        HEADERS.put("spaceId", "房屋标识（请勿修改）");
+        HEADERS.put("spaceName", "房屋名称（只读）");
+        HEADERS.put("fullName", "完整房屋路径（只读）");
+        HEADERS.put("spaceTypeName", "房屋类型（只读）");
+        HEADERS.put("spaceLocation", "房屋层级（只读）");
         HEADERS.put("houseType", "房屋类型");
         HEADERS.put("houseState", "房态");
         HEADERS.put("billingArea", "计费面积（㎡）");
@@ -105,7 +105,7 @@ public final class ArchiveExcel {
         HEADERS.put("projectName", "所属项目");
         HEADERS.put("id", "档案标识");
         HEADERS.put("projectId", "项目标识");
-        HEADERS.put("rootId", "根空间标识");
+        HEADERS.put("rootId", "根节点标识");
         HEADERS.put("version", "数据版本");
         HEADERS.put("deleted", "已删除");
         HEADERS.put("deletedTime", "删除时间");
@@ -113,8 +113,8 @@ public final class ArchiveExcel {
         HEADERS.put("modifyTime", "修改时间");
         HEADERS.put("modifierId", "修改人标识");
         HEADERS.put("modifierName", "修改人");
-        GUIDES.put("spaceId", "必填，复制空间参考中的空间标识");
-        GUIDES.put("spacePath", "必填，手动填写当前项目完整空间路径，例如园区/1栋/101；不创建空间，重名或不存在时拒绝");
+        GUIDES.put("spaceId", "必填，复制房屋参考中的房屋标识");
+        GUIDES.put("spacePath", "必填，手动填写当前项目完整房屋路径，例如园区/1栋/101；不创建房屋，重名或不存在时拒绝");
         GUIDES.put("personName", "必填，按同步用户姓名匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
         GUIDES.put("companyName", "必填，按同步用户企业名称匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
         GUIDES.put("houseType", "必填，填写字典参考中的房屋类型名称，例如住宅");
@@ -267,7 +267,8 @@ public final class ArchiveExcel {
                 String text = cell.getStringCellValue().trim();
                 String key =
                         HEADERS.entrySet().stream()
-                                .filter(e -> e.getValue().equals(text))
+                                .filter(e -> e.getValue().equals(text)
+                                        || ("spacePath".equals(e.getKey()) && "完整空间路径".equals(text)))
                                 .map(Map.Entry::getKey)
                                 .findFirst()
                                 .orElse(null);

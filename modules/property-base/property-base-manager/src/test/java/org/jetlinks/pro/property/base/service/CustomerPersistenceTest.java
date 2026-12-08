@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
 import reactor.core.publisher.Flux;
@@ -564,5 +565,20 @@ class CustomerPersistenceTest {
         PropertyCustomerService.class,
         PropertyCustomerCommandSupport.class
     })
-    static class Config {}
+    static class Config {
+        @Bean
+        SaasArchiveDictionary archiveDictionary(PropertyDictionaryService fixtures) {
+            return new SaasArchiveDictionary(null) {
+                @Override
+                public Mono<List<Option>> items(String code) {
+                    return fixtures.types().flatMap(types -> {
+                        boolean enabled = types.stream().anyMatch(t -> code.equals(t.getCode()) && Boolean.TRUE.equals(t.getEnabled()));
+                        return fixtures.items(code).map(items -> items.stream()
+                                .map(item -> new Option(code, item.getValue(), item.getText(), enabled && Boolean.TRUE.equals(item.getEnabled())))
+                                .toList());
+                    });
+                }
+            };
+        }
+    }
 }

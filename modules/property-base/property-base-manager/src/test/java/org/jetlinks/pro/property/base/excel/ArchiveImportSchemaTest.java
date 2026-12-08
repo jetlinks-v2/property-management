@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.io.buffer.DataBufferUtils;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.*;
 
 class ArchiveImportSchemaTest {
@@ -36,6 +37,12 @@ class ArchiveImportSchemaTest {
         var bytes = bytes(new ArchiveExcel.Document("个人.xlsx", data, List.of()));
         assertEquals("00123", ArchiveExcel.read(bytes, personal).get(0).get("telephone"));
         assertThrows(BusinessException.class, () -> ArchiveExcel.read(bytes, company));
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes));
+                var oldTemplate = new ByteArrayOutputStream()) {
+            workbook.getSheetAt(0).getRow(0).getCell(0).setCellValue("完整空间路径");
+            workbook.write(oldTemplate);
+            assertEquals("园区/101", ArchiveExcel.read(oldTemplate.toByteArray(), personal).get(0).get("spacePath"));
+        }
     }
 
     @Test
@@ -57,7 +64,7 @@ class ArchiveImportSchemaTest {
                                         .toList()));
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes(document)))) {
             assertEquals(
-                    "完整空间路径", workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue());
+                    "完整房屋路径", workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue());
             assertEquals(2, workbook.getSheetAt(0).getDataValidations().size());
             assertTrue(workbook.isSheetVeryHidden(workbook.getSheetIndex("_导入选项")));
             assertTrue(
@@ -104,9 +111,9 @@ class ArchiveImportSchemaTest {
     void requiredHeadersAreRedForEachTemplateAndExamplesAreNeverImported() throws Exception {
         var required =
                 Map.of(
-                        "house", Set.of("完整空间路径", "房屋类型", "房态", "计费面积（㎡）"),
-                        "person", Set.of("完整空间路径", "姓名", "联系电话", "客户性质"),
-                        "company", Set.of("完整空间路径", "企业名称", "联系电话"));
+                        "house", Set.of("完整房屋路径", "房屋类型", "房态", "计费面积（㎡）"),
+                        "person", Set.of("完整房屋路径", "姓名", "联系电话", "客户性质"),
+                        "company", Set.of("完整房屋路径", "企业名称", "联系电话"));
         for (var type : required.keySet()) {
             var columns = ArchiveImportSchema.columns(type);
             var document =

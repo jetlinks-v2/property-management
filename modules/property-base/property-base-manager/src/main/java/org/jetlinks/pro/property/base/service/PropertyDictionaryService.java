@@ -277,28 +277,6 @@ public class PropertyDictionaryService {
                                         : Mono.error(error("version_conflict", 409)));
     }
 
-    /** 已保存的原值可以保留；任何新选值必须通过分类及选项双重启用校验。 */
-    public Mono<Void> validateSelection(String code, String value, String oldValue) {
-        if (value == null || value.isBlank())
-            return Mono.error(error("dictionary_value_required", 400));
-        if (value.equals(oldValue)) return Mono.empty();
-        return lockType(code)
-                .then(type(code))
-                .flatMap(
-                        type -> {
-                            if (!Boolean.TRUE.equals(type.getEnabled()))
-                                return Mono.error(error("dictionary_disabled", 409));
-                            return items.findById(identity(code, value))
-                                    .filter(
-                                            e ->
-                                                    !e.getDeleted()
-                                                            && Boolean.TRUE.equals(e.getEnabled()))
-                                    .switchIfEmpty(
-                                            Mono.error(error("dictionary_value_unavailable", 409)))
-                                    .then();
-                        });
-    }
-
     private Mono<PropertyDictionaryTypeEntity> type(String code) {
         return types.findById(identity("type", code))
                 .filter(e -> !e.getDeleted())

@@ -27,7 +27,7 @@ class ArchiveExcelTest {
                         new ArchiveExcel.SheetData("导入数据", columns, List.of(row)),
                         List.of(
                                 new ArchiveExcel.SheetData(
-                                        "空间参考",
+                                        "房屋参考",
                                         List.of("spaceId", "fullName"),
                                         List.of(
                                                 Map.of(
@@ -39,13 +39,13 @@ class ArchiveExcelTest {
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             assertEquals("导入数据", workbook.getSheetName(0));
             assertEquals("@", workbook.getSheetAt(0).getColumnStyle(0).getDataFormatString());
-            assertEquals("空间参考", workbook.getSheetName(1));
+            assertEquals("房屋参考", workbook.getSheetName(1));
             assertEquals(
-                    "空间标识（请勿修改）", workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue());
+                    "房屋标识（请勿修改）", workbook.getSheetAt(0).getRow(0).getCell(0).getStringCellValue());
             assertEquals("00101", workbook.getSheetAt(0).getRow(1).getCell(0).getStringCellValue());
             assertEquals(
                     "5G园区/1栋/101",
-                    workbook.getSheet("空间参考").getRow(1).getCell(1).getStringCellValue());
+                    workbook.getSheet("房屋参考").getRow(1).getCell(1).getStringCellValue());
         }
         var parsed = ArchiveExcel.read(bytes, true);
         assertEquals(1, parsed.size());
@@ -61,13 +61,13 @@ class ArchiveExcelTest {
                         new ArchiveExcel.SheetData("导入数据", ArchiveExcel.columns(false), List.of()),
                         List.of(
                                 new ArchiveExcel.SheetData(
-                                        "空间参考",
+                                        "房屋参考",
                                         List.of("spaceId"),
                                         List.of(Map.of("spaceId", "101")))));
         try (var book = WorkbookFactory.create(new ByteArrayInputStream(bytes(doc)))) {
             assertEquals("房屋类型", book.getSheetAt(0).getRow(0).getCell(ArchiveExcel.columns(false).indexOf("houseType")).getStringCellValue());
             assertEquals(0, book.getSheetAt(0).getLastRowNum());
-            assertEquals("101", book.getSheet("空间参考").getRow(1).getCell(0).getStringCellValue());
+            assertEquals("101", book.getSheet("房屋参考").getRow(1).getCell(0).getStringCellValue());
         }
     }
 

@@ -13,6 +13,7 @@ import org.jetlinks.pro.property.base.excel.ArchiveExcel;
 import org.jetlinks.pro.property.base.excel.ArchiveExcel.Document;
 import org.jetlinks.pro.property.base.excel.ArchiveExcel.SheetData;
 import org.jetlinks.pro.property.base.excel.ArchiveImportSchema;
+import org.jetlinks.pro.property.base.service.SaasArchiveDictionary.Option;
 import org.springframework.core.io.buffer.*;
 import org.springframework.http.*;
 import org.springframework.http.codec.multipart.FilePart;
@@ -36,7 +37,7 @@ public class ArchiveExcelService {
     private final PropertyHouseService houses;
     private final PropertyCustomerService customers;
     private final PropertyUserService users;
-    private final PropertyDictionaryService dictionaries;
+    private final SaasArchiveDictionary dictionaries;
     private static final Map<String, String> DICTIONARY_FIELDS =
             Map.of(
                     "houseType",
@@ -67,7 +68,7 @@ public class ArchiveExcelService {
                                 Mono.zip(
                                                 houses.export(
                                                         projectId, null, new QueryParamEntity()),
-                                                dictionaryItems(true),
+                                                dictionaryItems(true, customer),
                                                 customer
                                                         ? users.customerReferences()
                                                         : Mono.just(List.<PropertyUserEntity>of()))
@@ -87,7 +88,7 @@ public class ArchiveExcelService {
             String type,
             List<String> columns,
             List<PropertyHouseService.HouseView> spaces,
-            List<PropertyDictionaryItemEntity> items,
+            List<Option> items,
             List<PropertyUserEntity> users) {
         boolean customer = !"house".equals(type);
         if (spaces.isEmpty()) throw failure("no_spaces");
@@ -103,7 +104,7 @@ public class ArchiveExcelService {
                         "field",
                         "模板类型",
                         "description",
-                        "house".equals(type) ? "空间资料" : "person".equals(type) ? "个人客户" : "企业客户"));
+                        "house".equals(type) ? "房屋资料" : "person".equals(type) ? "个人客户" : "企业客户"));
         instructions.add(
                 Map.of(
                         "field",
@@ -115,22 +116,22 @@ public class ArchiveExcelService {
                         "field",
                         "匹配规则",
                         "description",
-                        "手动填写完整空间路径，精确匹配当前项目内空间；客户只能关联已完善资料的空间；客户按同步用户名称匹配，重名再用电话区分。不存在或仍重名时拒绝；不创建空间或SaaS账号。"));
+                        "手动填写完整房屋路径，精确匹配当前项目内房屋；客户只能关联已完善资料的房屋；客户按同步用户名称匹配，重名再用电话区分。不存在或仍重名时拒绝；不创建房屋或SaaS账号。"));
         instructions.add(
                 Map.of(
                         "field",
-                        customer ? "客户资料" : "空间资料",
+                        customer ? "客户资料" : "房屋资料",
                         "description",
                         customer
-                                ? "已有客户只新增当前空间记录，不覆盖资料。同账号多行主档资料须一致。每条记录的开始时间由系统在保存时自动记录，无需填写。"
-                                : "仅补充未完善的空间资料，修改已有资料请使用界面编辑。空间路径手动填写，空间参考保留本项目各层级空间。"));
+                                ? "已有客户只新增当前房屋关联记录，不覆盖资料。同账号多行主档资料须一致。每条记录的开始时间由系统在保存时自动记录，无需填写。"
+                                : "仅补充未完善的房屋资料，修改已有资料请使用界面编辑。房屋路径请手动填写，可在“房屋参考”中查询完整路径。"));
         for (var key : columns)
             instructions.add(Map.of("field", header(key), "description", guide(key)));
         var references = new ArrayList<SheetData>();
         references.add(new SheetData("填写说明", List.of("field", "description"), instructions));
         references.add(
                 new SheetData(
-                        "空间参考",
+                        "房屋参考",
                         List.of("spacePath", "completed"),
                         spaces.stream().map(this::spaceRow).toList()));
         var dictionaryRows = new ArrayList<Map<String, Object>>();
@@ -140,8 +141,8 @@ public class ArchiveExcelService {
                     if (!columns.contains(field)) return;
                     var values =
                             items.stream()
-                                    .filter(item -> code.equals(item.getTypeCode()))
-                                    .map(PropertyDictionaryItemEntity::getText)
+                                    .filter(item -> code.equals(item.code()))
+                                    .map(Option::text)
                                     .distinct()
                                     .toList();
                     options.put(field, values);
@@ -170,7 +171,7 @@ public class ArchiveExcelService {
         }
         // 示例单独成表，填写页不预填路径，避免示例或无意保留的空资料行进入导入。
         references.add(new SheetData("填写示例", columns, List.of(example(type, available, options))));
-        String label = "house".equals(type) ? "空间资料" : "person".equals(type) ? "个人客户" : "企业客户";
+        String label = "house".equals(type) ? "房屋资料" : "person".equals(type) ? "个人客户" : "企业客户";
         return new Document(
                 project + "-" + label + "-下载模板.xlsx",
                 new SheetData("导入数据", columns, List.of()),
@@ -218,7 +219,7 @@ public class ArchiveExcelService {
                 .flatMap(
                         rows ->
                                 Mono.zip(
-                                                dictionaryItems(true),
+                                                dictionaryItems(true, false),
                                                 houses.export(
                                                         projectId, null, new QueryParamEntity()))
                                         .map(
@@ -234,7 +235,7 @@ public class ArchiveExcelService {
     }
 
     private List<PropertyHouseService.HouseWrite> houseRows(
-            List<Map<String, Object>> rows, List<PropertyDictionaryItemEntity> items) {
+            List<Map<String, Object>> rows, List<Option> items) {
         var result = new ArrayList<PropertyHouseService.HouseWrite>();
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
@@ -261,7 +262,7 @@ public class ArchiveExcelService {
                 .flatMap(
                         rows ->
                                 Mono.zip(
-                                                dictionaryItems(true),
+                                                dictionaryItems(true, true),
                                                 houses.export(
                                                         projectId, null, new QueryParamEntity()),
                                                 users.customerReferences())
@@ -278,7 +279,7 @@ public class ArchiveExcelService {
     }
 
     private List<CustomerRequests.Create> customerRows(
-            List<Map<String, Object>> rows, List<PropertyDictionaryItemEntity> items) {
+            List<Map<String, Object>> rows, List<Option> items) {
         var result = new ArrayList<CustomerRequests.Create>();
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
@@ -344,7 +345,7 @@ public class ArchiveExcelService {
     }
 
     public Mono<Document> exportHouses(String projectId, String spaceId, QueryParamEntity query) {
-        return Mono.zip(houses.export(projectId, spaceId, query), dictionaryItems(false))
+        return Mono.zip(houses.export(projectId, spaceId, query), dictionaryItems(false, false))
                 .map(
                         tuple -> {
                             var rows =
@@ -401,7 +402,7 @@ public class ArchiveExcelService {
                                                 throw failure("reference_limit");
                                             return rows;
                                         });
-        return Mono.zip(links, dictionaryItems(false))
+        return Mono.zip(links, dictionaryItems(false, true))
                 .map(
                         tuple -> {
                             var rows =
@@ -446,17 +447,13 @@ public class ArchiveExcelService {
                         });
     }
 
-    private Mono<List<PropertyDictionaryItemEntity>> dictionaryItems(boolean active) {
-        return dictionaries
-                .types()
-                .flatMapMany(Flux::fromIterable)
-                .filter(
-                        type ->
-                                DICTIONARY_NAMES.containsKey(type.getCode())
-                                        && (!active || Boolean.TRUE.equals(type.getEnabled())))
-                .concatMap(
-                        type -> dictionaries.items(type.getCode()).flatMapMany(Flux::fromIterable))
-                .filter(item -> !active || Boolean.TRUE.equals(item.getEnabled()))
+    private Mono<List<Option>> dictionaryItems(boolean active, boolean customer) {
+        var codes = customer
+                ? List.of("customer-nature", "certificate-type")
+                : List.of("house-type", "house-state");
+        return Flux.fromIterable(codes)
+                .concatMap(code -> dictionaries.items(code).flatMapMany(Flux::fromIterable))
+                .filter(item -> !active || item.enabled())
                 .collectList();
     }
 
@@ -465,17 +462,17 @@ public class ArchiveExcelService {
             String field,
             int line,
             boolean required,
-            List<PropertyDictionaryItemEntity> items) {
+            List<Option> items) {
         String value = text(row, field, line, required);
         if (value == null) return null;
         var options =
                 items.stream()
-                        .filter(item -> DICTIONARY_FIELDS.get(field).equals(item.getTypeCode()))
+                        .filter(item -> DICTIONARY_FIELDS.get(field).equals(item.code()))
                         .toList();
-        if (options.stream().anyMatch(item -> item.getValue().equals(value))) return value;
-        var matches = options.stream().filter(item -> item.getText().equals(value)).toList();
+        if (options.stream().anyMatch(item -> item.value().equals(value))) return value;
+        var matches = options.stream().filter(item -> item.text().equals(value)).toList();
         if (matches.size() != 1) throw cell(line, field);
-        return matches.get(0).getValue();
+        return matches.get(0).value();
     }
 
     private Map<String, Object> spaceRow(PropertyHouseService.HouseView house) {
@@ -488,7 +485,7 @@ public class ArchiveExcelService {
         return row;
     }
 
-    private void display(Map<String, Object> row, List<PropertyDictionaryItemEntity> items) {
+    private void display(Map<String, Object> row, List<Option> items) {
         DICTIONARY_FIELDS.forEach(
                 (field, code) -> {
                     var value = row.get(field);
@@ -498,9 +495,9 @@ public class ArchiveExcelService {
                                 items.stream()
                                         .filter(
                                                 item ->
-                                                        code.equals(item.getTypeCode())
-                                                                && value.equals(item.getValue()))
-                                        .map(PropertyDictionaryItemEntity::getText)
+                                                        code.equals(item.code())
+                                                                && value.equals(item.value()))
+                                        .map(Option::text)
                                         .findFirst()
                                         .orElse(value.toString()));
                 });

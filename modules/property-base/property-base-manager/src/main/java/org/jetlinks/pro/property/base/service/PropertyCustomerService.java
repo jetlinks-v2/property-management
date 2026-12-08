@@ -72,7 +72,7 @@ public class PropertyCustomerService {
     private final ReactiveRepository<PropertyCustomerRelationshipEntity, String> relationships;
     private final ReactiveRepository<PropertyUserEntity, String> users;
     private final ArchiveScope scope;
-    private final PropertyDictionaryService dictionaries;
+    private final SaasArchiveDictionary dictionaries;
     private final PropertyHouseService houses;
 
     public Mono<PagerResult<CustomerView>> query(

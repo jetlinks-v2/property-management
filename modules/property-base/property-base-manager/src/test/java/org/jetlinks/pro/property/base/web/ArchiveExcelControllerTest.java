@@ -28,7 +28,7 @@ class ArchiveExcelControllerTest {
     final PropertyHouseService houses = mock(PropertyHouseService.class);
     final PropertyCustomerService customers = mock(PropertyCustomerService.class);
     final PropertyUserService users = mock(PropertyUserService.class);
-    final PropertyDictionaryService dictionary = mock(PropertyDictionaryService.class);
+    final SaasArchiveDictionary dictionary = mock(SaasArchiveDictionary.class);
     final ArchiveExcelService excel =
             new ArchiveExcelService(scope, houses, customers, users, dictionary);
     final WebTestClient client =
@@ -41,13 +41,7 @@ class ArchiveExcelControllerTest {
     void fixtures() {
         when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
         doCallRealMethod().when(scope).forArchive(eq("project"), isNull(), any());
-        var type = new PropertyDictionaryTypeEntity();
-        type.setCode("house-type");
-        type.setEnabled(true);
-        var state = new PropertyDictionaryTypeEntity();
-        state.setCode("house-state");
-        state.setEnabled(true);
-        when(dictionary.types()).thenReturn(Mono.just(List.of(type, state)));
+        when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         when(dictionary.items("house-type"))
                 .thenReturn(Mono.just(List.of(item("house-type", "住宅", "residential"))));
         when(dictionary.items("house-state"))
@@ -84,12 +78,12 @@ class ArchiveExcelControllerTest {
             var validations = workbook.getSheetAt(0).getDataValidations();
             assertTrue(validations.stream().noneMatch(v -> v.getRegions()
                     .getCellRangeAddresses()[0].getFirstColumn() == 0));
-            // 空间路径手填，房屋类型/房态仍使用字典下拉。
+            // 房屋路径手填，房屋类型/房态仍使用字典下拉。
             assertTrue(validations.stream().anyMatch(v -> v.getRegions()
                     .getCellRangeAddresses()[0].getFirstColumn() == 1));
             assertTrue(validations.stream().anyMatch(v -> v.getRegions()
                     .getCellRangeAddresses()[0].getFirstColumn() == 2));
-            assertEquals(2, workbook.getSheet("空间参考").getRow(0).getLastCellNum());
+            assertEquals(2, workbook.getSheet("房屋参考").getRow(0).getLastCellNum());
             assertEquals(1, workbook.getSheet("填写示例").getLastRowNum());
             for (var sheet : List.of(workbook.getSheetAt(0), workbook.getSheet("填写示例"))) {
                 for (int column = 0; column < 8; column++) {
@@ -105,7 +99,7 @@ class ArchiveExcelControllerTest {
             }
             assertEquals(
                     "园区/1栋/101",
-                    workbook.getSheet("空间参考").getRow(1).getCell(0).getStringCellValue());
+                    workbook.getSheet("房屋参考").getRow(1).getCell(0).getStringCellValue());
         }
     }
 
@@ -144,14 +138,14 @@ class ArchiveExcelControllerTest {
                 values.put(cell.getStringCellValue(),
                         formatter.formatCellValue(sheet.getRow(1).getCell(cell.getColumnIndex())));
             }
-            assertEquals(List.of("完整空间路径（只读）", "房屋类型", "房态", "计费面积（㎡）",
-                            "建筑面积（㎡）", "套内面积（㎡）", "交房日期", "备注", "空间资料状态"),
+            assertEquals(List.of("完整房屋路径（只读）", "房屋类型", "房态", "计费面积（㎡）",
+                            "建筑面积（㎡）", "套内面积（㎡）", "交房日期", "备注", "房屋资料状态"),
                     new ArrayList<>(values.keySet()));
-            assertEquals("园区/1栋/101", values.get("完整空间路径（只读）"));
+            assertEquals("园区/1栋/101", values.get("完整房屋路径（只读）"));
             assertEquals("住宅", values.get("房屋类型"));
             assertEquals("自住", values.get("房态"));
             assertEquals("123.45", values.get("计费面积（㎡）"));
-            assertEquals("已完善", values.get("空间资料状态"));
+            assertEquals("已完善", values.get("房屋资料状态"));
         }
     }
 
@@ -273,12 +267,7 @@ class ArchiveExcelControllerTest {
         }
     }
 
-    private static PropertyDictionaryItemEntity item(String type, String text, String value) {
-        var item = new PropertyDictionaryItemEntity();
-        item.setTypeCode(type);
-        item.setText(text);
-        item.setValue(value);
-        item.setEnabled(true);
-        return item;
+    private static SaasArchiveDictionary.Option item(String type, String text, String value) {
+        return new SaasArchiveDictionary.Option(type, value, text, true);
     }
 }

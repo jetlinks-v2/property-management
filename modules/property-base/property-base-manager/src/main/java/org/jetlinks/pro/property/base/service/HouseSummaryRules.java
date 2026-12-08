@@ -1,7 +1,7 @@
 package org.jetlinks.pro.property.base.service;
 
 import org.jetlinks.pro.property.base.archive.PropertyHouseSummary;
-import org.jetlinks.pro.property.base.entity.PropertyDictionaryItemEntity;
+import org.jetlinks.pro.property.base.service.SaasArchiveDictionary.Option;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -12,7 +12,7 @@ final class HouseSummaryRules {
 
     static PropertyHouseSummary summarize(
             List<PropertyHouseService.HouseView> rows,
-            List<PropertyDictionaryItemEntity> dictionary) {
+            List<Option> dictionary) {
         BigDecimal building = BigDecimal.ZERO, billing = BigDecimal.ZERO;
         long incomplete = 0;
         var counts = new LinkedHashMap<String, Long>();
@@ -28,12 +28,12 @@ final class HouseSummaryRules {
         }
         var states = new ArrayList<PropertyHouseSummary.StateCount>();
         for (var item : dictionary) {
-            long count = counts.getOrDefault(item.getValue(), 0L);
-            if (Boolean.TRUE.equals(item.getEnabled()) || count > 0)
+            long count = counts.getOrDefault(item.value(), 0L);
+            if (item.enabled() || count > 0)
                 states.add(
                         new PropertyHouseSummary.StateCount(
-                                item.getValue(), item.getText(), count));
-            counts.remove(item.getValue());
+                                item.value(), item.text(), count));
+            counts.remove(item.value());
         }
         // 非字典历史值不能丢掉；空值使用独立未设置项，展示名称由消费端国际化。
         counts.forEach(

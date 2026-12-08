@@ -41,7 +41,7 @@ public class PropertyHouseService {
                     "deliveryDate",
                     "modifyTime");
     private final ArchiveScope scope;
-    private final PropertyDictionaryService dictionaries;
+    private final SaasArchiveDictionary dictionaries;
     private final ReactiveRepository<PropertyHouseEntity, String> houses;
     private final ReactiveRepository<PropertyCustomerRelationshipEntity, String> relationships;
 

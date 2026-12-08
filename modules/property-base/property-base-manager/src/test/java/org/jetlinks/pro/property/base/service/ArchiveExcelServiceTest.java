@@ -21,24 +21,22 @@ class ArchiveExcelServiceTest {
     final PropertyHouseService houses = mock(PropertyHouseService.class);
     final PropertyCustomerService customers = mock(PropertyCustomerService.class);
     final PropertyUserService users = mock(PropertyUserService.class);
-    final PropertyDictionaryService dictionary = mock(PropertyDictionaryService.class);
+    final SaasArchiveDictionary dictionary = mock(SaasArchiveDictionary.class);
     final ArchiveExcelService service =
             new ArchiveExcelService(scope, houses, customers, users, dictionary);
 
     @Test
     void completedProjectStillDownloadsTemplateWithAllSpaceReferences() {
-        var project = new PropertyOrganizationEntity();
-        project.setName("5G园区");
-        when(scope.project("project", CrudAssetPermission.save)).thenReturn(Mono.just(project));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
         var house = new PropertyHouseService.HouseView();
         house.setCompleted(true);
         house.setSpaceId("101");
         house.setName("101");
         house.setFullName("5G园区/1栋/101");
         when(houses.export(eq("project"), isNull(), any())).thenReturn(Mono.just(List.of(house)));
-        when(dictionary.types()).thenReturn(Mono.just(List.of()));
+        when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         var document = service.template("project", "house").block();
-        assertEquals("5G园区-空间资料-下载模板.xlsx", document.filename());
+        assertEquals("5G园区-房屋资料-下载模板.xlsx", document.filename());
         assertTrue(document.data().rows().isEmpty());
         assertFalse(document.options().containsKey("spacePath"));
         assertEquals(
@@ -51,7 +49,7 @@ class ArchiveExcelServiceTest {
                         .size());
         var reference =
                 document.references().stream()
-                        .filter(sheet -> sheet.name().equals("空间参考"))
+                        .filter(sheet -> sheet.name().equals("房屋参考"))
                         .findFirst()
                         .orElseThrow();
         assertEquals("5G园区/1栋/101", reference.rows().get(0).get("spacePath"));
@@ -61,9 +59,7 @@ class ArchiveExcelServiceTest {
 
     @Test
     void customerTemplatesLeaveEntrySheetBlankAndKeepOneSeparateExample() {
-        var project = new PropertyOrganizationEntity();
-        project.setName("5G园区");
-        when(scope.project("project", CrudAssetPermission.save)).thenReturn(Mono.just(project));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
         var first = new PropertyHouseService.HouseView();
         first.setCompleted(true);
         first.setFullName("5G园区/101");
@@ -72,7 +68,7 @@ class ArchiveExcelServiceTest {
         second.setFullName("5G园区/102");
         when(houses.export(eq("project"), isNull(), any()))
                 .thenReturn(Mono.just(List.of(first, second)));
-        when(dictionary.types()).thenReturn(Mono.just(List.of()));
+        when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         when(users.customerReferences()).thenReturn(Mono.just(List.of()));
         for (String type : List.of("person", "company")) {
             var document = service.template("project", type).block();
@@ -94,15 +90,8 @@ class ArchiveExcelServiceTest {
 
     @Test
     void unrecognizedDictionaryLastRowNeverCallsDomainImporter() {
-        when(scope.project("project", CrudAssetPermission.save))
-                .thenReturn(Mono.just(new PropertyOrganizationEntity()));
-        var type = new PropertyDictionaryTypeEntity();
-        type.setCode("house-type");
-        type.setEnabled(true);
-        var state = new PropertyDictionaryTypeEntity();
-        state.setCode("house-state");
-        state.setEnabled(true);
-        when(dictionary.types()).thenReturn(Mono.just(List.of(type, state)));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
+        when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         when(dictionary.items("house-type"))
                 .thenReturn(Mono.just(List.of(item("house-type", "住宅", "residential"))));
         when(dictionary.items("house-state"))
@@ -157,7 +146,7 @@ class ArchiveExcelServiceTest {
 
     @Test
     void houseDomainPreflightsAllRowsBeforeFirstSave() {
-        var dictionary = mock(PropertyDictionaryService.class);
+        var dictionary = mock(SaasArchiveDictionary.class);
         org.hswebframework.ezorm.rdb.mapping.ReactiveRepository<PropertyHouseEntity, String> repo =
                 mock(org.hswebframework.ezorm.rdb.mapping.ReactiveRepository.class);
         when(repo.findById(anyString())).thenReturn(Mono.empty());
@@ -170,8 +159,7 @@ class ArchiveExcelServiceTest {
                                 mock(
                                         org.hswebframework.ezorm.rdb.mapping.ReactiveRepository
                                                 .class)));
-        when(scope.project("project", CrudAssetPermission.save))
-                .thenReturn(Mono.just(new PropertyOrganizationEntity()));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
         when(scope.lock("project")).thenReturn(Mono.empty());
         when(scope.space(eq("project"), anyString(), eq(CrudAssetPermission.save)))
                 .thenReturn(Mono.just(new PropertySpaceEntity()));
@@ -295,12 +283,7 @@ class ArchiveExcelServiceTest {
         return row;
     }
 
-    private static PropertyDictionaryItemEntity item(String code, String text, String value) {
-        var item = new PropertyDictionaryItemEntity();
-        item.setTypeCode(code);
-        item.setText(text);
-        item.setValue(value);
-        item.setEnabled(true);
-        return item;
+    private static SaasArchiveDictionary.Option item(String code, String text, String value) {
+        return new SaasArchiveDictionary.Option(code, value, text, true);
     }
 }
