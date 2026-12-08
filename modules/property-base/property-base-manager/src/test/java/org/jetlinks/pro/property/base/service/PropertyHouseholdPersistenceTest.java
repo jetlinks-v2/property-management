@@ -78,8 +78,8 @@ class PropertyHouseholdPersistenceTest {
         StepVerifier.create(support.query(query).contextWrite(access("admin",Set.of("house")))).expectError(AccessDenyException.class).verify();
     }
     @Test void httpControllersPreserveProjectAndDirection() {
-        var customer = new PropertyCustomerController(null, null, support);
-        var house = new PropertyHouseController(null, null, support);
+        var customer = new PropertyCustomerController(null, null, null, support);
+        var house = new PropertyHouseController(null, null, null, support);
         assertEquals(Set.of("house", "denied"), customer.houses("project", "alice")
             .contextWrite(access("admin", Set.of("house", "denied")))
             .map(row -> row.spaceId()).collect(java.util.stream.Collectors.toSet()).block());

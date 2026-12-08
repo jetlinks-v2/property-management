@@ -61,7 +61,7 @@ public class ArchiveExcelService {
     public Mono<Document> template(String projectId, String type) {
         var columns = ArchiveImportSchema.columns(type);
         boolean customer = !"house".equals(type);
-        return scope.project(projectId, CrudAssetPermission.save)
+        return scope.archiveName(projectId, CrudAssetPermission.save)
                 .flatMap(
                         project ->
                                 Mono.zip(
@@ -74,7 +74,7 @@ public class ArchiveExcelService {
                                         .map(
                                                 tuple ->
                                                         templateDocument(
-                                                                project.getName(),
+                                                                project,
                                                                 type,
                                                                 columns,
                                                                 tuple.getT1(),
@@ -213,7 +213,7 @@ public class ArchiveExcelService {
     }
 
     public Mono<PropertyHouseService.ImportResult> importHouses(String projectId, FilePart file) {
-        return scope.project(projectId, CrudAssetPermission.save)
+        return scope.archiveName(projectId, CrudAssetPermission.save)
                 .then(readFile(file, "house"))
                 .flatMap(
                         rows ->
@@ -256,7 +256,7 @@ public class ArchiveExcelService {
 
     public Mono<CustomerRequests.ImportResult> importCustomers(
             String projectId, String type, FilePart file) {
-        return scope.project(projectId, CrudAssetPermission.save)
+        return scope.archiveName(projectId, CrudAssetPermission.save)
                 .then(Mono.defer(() -> readFile(file, ArchiveImportSchema.customerType(type))))
                 .flatMap(
                         rows ->

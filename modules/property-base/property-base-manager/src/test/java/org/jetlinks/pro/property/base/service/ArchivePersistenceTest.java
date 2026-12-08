@@ -73,6 +73,37 @@ class ArchivePersistenceTest {
     @Autowired SpaceOrganizationAssets organizationAssets;
 
     @Test
+    void archiveReadsAndWritesBySpaceWithoutOrganizationPermission() {
+        houseService.save("project", "room", write("room", 0L, "30.00"))
+                .contextWrite(all()).block(WAIT);
+        var spaceOnly = access(Set.of("room", "other"), Set.of());
+        var tree = spaceService.archiveTree().contextWrite(spaceOnly).block(WAIT);
+        assertEquals(Set.of("room", "other"), tree.stream()
+                .map(PropertySpaceService.SpaceView::getId).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(tree.stream().allMatch(node -> node.getOrganizationId() == null));
+
+        var existing = scope.inRoot("tower", id -> houseService.detail(id, "room"))
+                .contextWrite(spaceOnly).block(WAIT);
+        assertEquals("project", existing.getProjectId());
+        assertEquals(new BigDecimal("30.00"), existing.getBillingArea());
+        StepVerifier.create(scope.inRoot("tower", id -> houseService.detail(id, "other"))
+                        .contextWrite(spaceOnly))
+                .expectErrorMatches(error -> status(error, 404)).verify(WAIT);
+        StepVerifier.create(scope.inRoot("tower", id -> houseService.save(id, "middle", write("middle", 0L, "30.00")))
+                        .contextWrite(spaceOnly))
+                .expectErrorMatches(error -> error instanceof AccessDenyException).verify(WAIT);
+        StepVerifier.create(houseService.detail("project", "room").contextWrite(spaceOnly))
+                .expectErrorMatches(error -> error instanceof AccessDenyException).verify(WAIT);
+
+        var unbound = SpaceSnapshot.from(List.of(SpaceSnapshotTest.node("unbound", null, "未关联空间")))
+                .get("unbound");
+        spaces.insert(unbound).block(WAIT);
+        var saved = scope.inRoot("unbound", id -> houseService.save(id, "unbound", write("unbound", 0L, "31.00")))
+                .contextWrite(access(Set.of("unbound"), Set.of())).block(WAIT);
+        assertEquals("unbound", saved.getProjectId());
+    }
+
+    @Test
     void financeTreeAndHousePageUseActiveCustomersAtAnyLevelWithoutChangingSourceLeaves() {
         for (var id : List.of("single", "middle", "room")) {
             houseService.save("project", id, write(id, 0L, "30.00")).contextWrite(all()).block(WAIT);

@@ -128,7 +128,7 @@ public class PropertyHouseService {
 
     @Transactional
     public Mono<HouseView> save(String projectId, String spaceId, HouseWrite input) {
-        return scope.project(projectId, CrudAssetPermission.save)
+        return scope.archiveName(projectId, CrudAssetPermission.save)
                 .then(scope.lock(projectId))
                 .then(scope.space(projectId, spaceId, CrudAssetPermission.save))
                 .flatMap(
@@ -217,7 +217,7 @@ public class PropertyHouseService {
 
     @Transactional
     public Mono<Void> delete(String projectId, String spaceId, long version) {
-        return scope.project(projectId, CrudAssetPermission.delete)
+        return scope.archiveName(projectId, CrudAssetPermission.delete)
                 .then(scope.lock(projectId))
                 .then(requireCompleted(projectId, spaceId, CrudAssetPermission.delete))
                 .then(
@@ -257,7 +257,7 @@ public class PropertyHouseService {
         return Mono.defer(
                 () -> {
                     var ids = new HashSet<String>();
-                    return scope.project(projectId, CrudAssetPermission.save)
+                    return scope.archiveName(projectId, CrudAssetPermission.save)
                             .then(scope.lock(projectId))
                             // 预检阶段只有读取和加锁；整份文件通过后才订阅任何保存操作。
                             .thenMany(

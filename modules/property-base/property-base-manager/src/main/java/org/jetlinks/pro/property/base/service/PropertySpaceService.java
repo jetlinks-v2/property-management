@@ -62,6 +62,17 @@ public class PropertySpaceService {
                 .collectList();
     }
 
+    /** 档案导航只展示有读取权限的空间，不加载组织归属。 */
+    public Mono<List<SpaceView>> archiveTree() {
+        return scope.authenticated()
+                .thenMany(AssetsHolder.filterAssets(
+                        spaces.createQuery().where("deleted", false).fetch(),
+                        ArchiveScope.SPACE, PropertySpaceEntity::getId, CrudAssetPermission.read))
+                .take(20001)
+                .collectList()
+                .map(nodes -> previewTree(nodes, null));
+    }
+
     public Mono<List<SpaceView>> tree(String projectId) {
         return scope.spaces(projectId, null, CrudAssetPermission.read)
                 .map(

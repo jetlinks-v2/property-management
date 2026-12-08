@@ -3,7 +3,9 @@ package org.jetlinks.pro.property.base.service;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.AssetType;
@@ -17,8 +19,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
+import java.util.function.Function;
 
-/** 先校验组织归属，再按 SaaS space 资产授权；叶子判定始终来自完整源树。 */
+/** 档案按 SaaS 空间资产授权；旧项目入口继续校验组织及绑定。 */
 @Service
 @RequiredArgsConstructor
 public class ArchiveScope {
@@ -66,31 +69,93 @@ public class ArchiveScope {
                 .switchIfEmpty(Mono.error(error("project_not_found", 404)));
     }
 
-    /** 事务内锁住项目行，串行化同项目的房屋和客户写入，不更改来源或审计字段。 */
+    private record RootArchive(PropertySpaceEntity root, Optional<String> legacyProject) {}
+
+    /** 旧绑定只用于定位存量档案及复用事务锁；授权始终基于所选根下的空间资产。 */
+    public <T> Mono<T> inRoot(String rootId, Function<String, Mono<T>> action) {
+        if (rootId == null || rootId.isBlank()) return Mono.error(error("space_not_found", 404));
+        return authenticated()
+                .then(spaces.findById(rootId))
+                .filter(root -> root.getParentId() == null && !Boolean.TRUE.equals(root.getDeleted()))
+                .switchIfEmpty(Mono.error(error("space_not_found", 404)))
+                .flatMap(root -> legacyProject(rootId)
+                        .flatMap(legacy -> action.apply(legacy.orElse(rootId))
+                                .contextWrite(context -> context.put(
+                                        RootArchive.class, new RootArchive(root, legacy)))));
+    }
+
+    private Mono<Optional<String>> legacyProject(String rootId) {
+        return bindings.findById(rootId)
+                .filter(binding -> !Boolean.TRUE.equals(binding.getDeleted()))
+                .mapNotNull(PropertySpaceBindingEntity::getOrganizationId)
+                .filter(id -> !id.isBlank())
+                .map(Optional::of)
+                .defaultIfEmpty(Optional.empty());
+    }
+
+    /** HTTP 档案入口二选一，已有项目调用维持原授权路径。 */
+    public <T> Mono<T> forArchive(String projectId, String rootId, Function<String, Mono<T>> action) {
+        if (rootId == null) return action.apply(projectId);
+        if (projectId != null) return Mono.error(error("invalid_field", 400));
+        return inRoot(rootId, action);
+    }
+
+    public Mono<String> archiveName(String projectId, CrudAssetPermission permission) {
+        return Mono.deferContextual(context -> {
+            if (!context.hasKey(RootArchive.class)) {
+                return project(projectId, permission).map(PropertyOrganizationEntity::getName);
+            }
+            RootArchive archive = context.get(RootArchive.class);
+            return spaces(projectId, null, permission)
+                    .filter(nodes -> !nodes.isEmpty())
+                    .switchIfEmpty(Mono.error(new AccessDenyException.NoStackTrace()))
+                    .thenReturn(archive.root().getName());
+        });
+    }
+
+    /** 依次锁定旧项目和空间根，与旧绑定变更保持相同锁顺序。 */
     public Mono<Void> lock(String projectId) {
-        var query = new org.hswebframework.web.api.crud.entity.QueryParamEntity();
+        return Mono.deferContextual(context -> {
+            RootArchive archive = context.getOrDefault(RootArchive.class, null);
+            if (archive == null) return lockProject(projectId);
+
+            var rootId = archive.root().getId();
+            Mono<Void> lock = archive.legacyProject().map(this::lockProject).orElseGet(Mono::empty);
+            var query = new QueryParamEntity();
+            query.setForUpdate(true);
+            return lock.then(Mono.defer(() -> spaces.createQuery().setParam(query)
+                            .where("id", rootId).and("deleted", false).isNull("parentId")
+                            .fetchOne().switchIfEmpty(Mono.error(error("space_not_found", 404)))))
+                    .then(Mono.defer(() -> legacyProject(rootId)))
+                    .filter(archive.legacyProject()::equals)
+                    .switchIfEmpty(Mono.error(error("version_conflict", 409)))
+                    .then();
+        });
+    }
+
+    private Mono<Void> lockProject(String projectId) {
+        var query = new QueryParamEntity();
         query.setForUpdate(true);
-        return organizations
-                .createQuery()
-                .setParam(query)
-                .where("id", projectId)
-                .and("deleted", false)
-                .fetchOne()
-                .switchIfEmpty(Mono.error(error("project_not_found", 404)))
-                .then();
+        return organizations.createQuery().setParam(query)
+                .where("id", projectId).and("deleted", false)
+                .fetchOne().switchIfEmpty(Mono.error(error("project_not_found", 404))).then();
     }
 
     public Mono<List<PropertySpaceEntity>> spaces(
             String projectId, String spaceId, CrudAssetPermission permission) {
-        return project(projectId, permission)
+        Mono<List<String>> rootsForQuery = Mono.deferContextual(context -> {
+            RootArchive archive = context.getOrDefault(RootArchive.class, null);
+            if (archive != null) return Mono.just(List.of(archive.root().getId()));
+            return project(projectId, permission)
                 .thenMany(
                         bindings.createQuery()
                                 .where("organizationId", projectId)
                                 .and("deleted", false)
                                 .fetch())
                 .map(PropertySpaceBindingEntity::getId)
-                .collectList()
-                .flatMap(
+                .collectList();
+        });
+        return rootsForQuery.flatMap(
                         roots ->
                                 roots.isEmpty()
                                         ? Mono.just(List.<PropertySpaceEntity>of())

@@ -33,15 +33,14 @@ class ArchiveExcelControllerTest {
             new ArchiveExcelService(scope, houses, customers, users, dictionary);
     final WebTestClient client =
             WebTestClient.bindToController(
-                            new PropertyHouseController(houses, excel, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)),
-                            new PropertyCustomerController(customers, excel, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)))
+                            new PropertyHouseController(houses, excel, scope, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)),
+                            new PropertyCustomerController(customers, excel, scope, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)))
                     .build();
 
     @BeforeEach
     void fixtures() {
-        var project = new PropertyOrganizationEntity();
-        project.setName("5G园区");
-        when(scope.project("project", CrudAssetPermission.save)).thenReturn(Mono.just(project));
+        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
+        doCallRealMethod().when(scope).forArchive(eq("project"), isNull(), any());
         var type = new PropertyDictionaryTypeEntity();
         type.setCode("house-type");
         type.setEnabled(true);

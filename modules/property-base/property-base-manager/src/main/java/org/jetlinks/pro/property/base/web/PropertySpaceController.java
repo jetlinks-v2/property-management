@@ -35,6 +35,12 @@ public class PropertySpaceController {
         return spaces.projects();
     }
 
+    @GetMapping("/_archive-tree")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<List<PropertySpaceService.SpaceView>> archiveTree() {
+        return spaces.archiveTree();
+    }
+
     @GetMapping("/_roots")
     @ResourceAction(id = "query", name = "查询")
     public Mono<List<PropertySpaceService.SpaceView>> roots() {
