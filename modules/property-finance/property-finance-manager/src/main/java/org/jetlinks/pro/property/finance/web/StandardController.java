@@ -73,6 +73,12 @@ public class StandardController {
         return service.detail(projectId, id);
     }
 
+    @GetMapping("/{id}/_edit")
+    @ResourceAction(id = "save", name = "保存")
+    public Mono<StandardView> editDetail(@PathVariable String projectId, @PathVariable String id) {
+        return service.editDetail(projectId, id);
+    }
+
     @PostMapping
     @ResourceAction(id = "save", name = "保存")
     public Mono<StandardView> create(

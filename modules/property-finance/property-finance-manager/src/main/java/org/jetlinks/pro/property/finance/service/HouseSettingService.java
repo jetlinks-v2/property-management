@@ -79,9 +79,10 @@ public class HouseSettingService {
                                         page.getData().stream()
                                                 .map(
                                                         row ->
-                                                                SettingView.of(
+                                                                SettingView.forSettings(
                                                                         row,
-                                                                        used.contains(row.getId())))
+                                                                        used.contains(row.getId()),
+                                                                        false))
                                                 .toList(),
                                         query));
     }
@@ -300,7 +301,7 @@ public class HouseSettingService {
     }
 
     Mono<SettingView> view(HouseSettingEntity row) {
-        return hasBills(row.getId()).map(billed -> SettingView.of(row, billed));
+        return hasBills(row.getId()).map(billed -> SettingView.forSettings(row, billed, true));
     }
 
     private Mono<Boolean> hasBills(String id) {

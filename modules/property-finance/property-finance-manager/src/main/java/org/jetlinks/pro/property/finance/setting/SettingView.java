@@ -19,6 +19,8 @@ import java.util.Objects;
 @Setter
 public class SettingView extends HouseSettingEntity {
     private Map<String, Object> snapshot;
+    private boolean tieredPricing;
+    private List<StandardView.TierPrice> meterTiers;
     private boolean billed;
     private List<String> customerRelationshipIds;
     private List<String> customerNames;
@@ -53,6 +55,18 @@ public class SettingView extends HouseSettingEntity {
                                 .toList());
         snapshot.put("customers", customers);
         view.setBilled(billed);
+        return view;
+    }
+
+    /** The settings UI receives a readable formula, with tariff data separately available in details. */
+    public static SettingView forSettings(HouseSettingEntity row, boolean billed, boolean detail) {
+        var view = of(row, billed);
+        var standard = (StandardView) view.snapshot.get("standard");
+        standard.preparePricingDisplay(detail);
+        view.setTieredPricing(standard.isTieredPricing());
+        view.setMeterTiers(standard.getMeterTiers());
+        // Keep the existing location of meter tiers in the house setting response.
+        standard.setMeterTiers(null);
         return view;
     }
 }

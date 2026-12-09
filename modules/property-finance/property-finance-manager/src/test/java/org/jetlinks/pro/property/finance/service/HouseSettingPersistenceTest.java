@@ -369,6 +369,57 @@ class HouseSettingPersistenceTest {
     }
 
     @Test
+    void meteredSettingBindsWithoutUsageAndDoesNotCreateRegularBills() {
+        standards.createUpdate()
+                .set("billingMethod", "WATER")
+                .set("formulaExpression", "TIERED(${STANDARD_PRICE}*${WATER_USAGE},10,4,20,5)*${FIXED_FACTOR}")
+                .set("variablesSnapshotJson", """
+                        [{"variableCode":"STANDARD_PRICE","variableName":"Price","enabled":true},
+                         {"variableCode":"WATER_USAGE","variableName":"Usage","enabled":true},
+                         {"variableCode":"FIXED_FACTOR","variableName":"Factor","enabled":true}]
+                        """)
+                .where("id", standardId)
+                .execute()
+                .block(WAIT);
+
+        var request = input("room", "2024-02-01", null);
+        request.setAutoGenerateReceivable(true);
+        var saved = createApproved(project, request, DATE).contextWrite(allowed()).block(WAIT);
+        assertEquals(Boolean.FALSE, saved.setting().getAutoGenerateReceivable());
+        assertEquals(0, saved.generated());
+        assertEquals(Set.of("STANDARD_PRICE"), SettingRules.values(saved.setting().getSnapshotJson()).keySet());
+        var listRow = settings.query(project, new org.hswebframework.web.api.crud.entity.QueryParamEntity())
+                .contextWrite(allowed()).block(WAIT).getData().get(0);
+        var detail = settings.detail(project, saved.setting().getId()).contextWrite(allowed()).block(WAIT);
+        var formula = "[\u8d39\u7528_\u91d1\u989d]=\u9636\u68af\u7d2f\u52a0([Price]*[Usage])*[Factor]";
+        for (var view : List.of(listRow, detail)) {
+            assertTrue(view.isTieredPricing());
+            var standard = (StandardEntity) view.getSnapshot().get("standard");
+            assertEquals(formula, standard.getFormulaDisplay());
+            assertNull(standard.getFormulaExpression());
+            assertNull(standard.getPrice());
+        }
+        assertNull(listRow.getMeterTiers());
+        assertEquals(List.of(
+                new org.jetlinks.pro.property.finance.standard.StandardView.TierPrice("10", "1.23"),
+                new org.jetlinks.pro.property.finance.standard.StandardView.TierPrice("20", "4"),
+                new org.jetlinks.pro.property.finance.standard.StandardView.TierPrice(null, "5")), detail.getMeterTiers());
+        assertTrue(SettingRules.standard(saved.setting().getSnapshotJson()).getFormulaExpression().contains(",10,4,20,5"));
+
+
+        rows.createUpdate().set("autoGenerateReceivable", true)
+                .where("id", saved.setting().getId()).execute().block(WAIT);
+        generation.generate(project, saved.setting().getId(), DATE.plusMonths(1))
+                .contextWrite(allowed()).block(WAIT);
+        assertEquals(0L, bills.createQuery().where("settingId", saved.setting().getId()).count().block(WAIT).longValue());
+
+        var forged = input("other-room", "2024-02-01", null);
+        forged.setVariableValues(Map.of("WATER_USAGE", "12"));
+        assertThrows(org.hswebframework.web.exception.BusinessException.class,
+                () -> settings.create(project, forged, DATE).contextWrite(allowed()).block(WAIT));
+    }
+
+    @Test
     void futureSettingCreatesNoBillAndExpiredCoverageClosesWithLateFee() {
         var future =
                 createApproved(project, input("future", "2024-03-01", null), DATE)

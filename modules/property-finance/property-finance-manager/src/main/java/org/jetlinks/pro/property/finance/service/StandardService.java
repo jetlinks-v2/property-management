@@ -7,6 +7,7 @@ import com.alibaba.fastjson.JSON;
 
 import lombok.RequiredArgsConstructor;
 
+import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
@@ -74,7 +75,7 @@ public class StandardService {
                                         QueryHelper.queryPager(query, standards::createQuery),
                                         rows ->
                                                 Flux.fromIterable(rows)
-                                                        .map(row -> StandardView.of(row, date))
+                                                        .map(row -> StandardView.forDisplay(row, date, false))
                                                         .collectList()));
     }
 
@@ -132,6 +133,7 @@ public class StandardService {
                             return matching.map(
                                     subjectIds -> {
                                         var query = TaxItemService.bounded(input);
+                                        query.setTerms(effectiveStatusTerms(query.getTerms(), date));
                                         if (export) query.noPaging();
                                         if (query.getSorts().isEmpty())
                                             query.toQuery()
@@ -150,36 +152,7 @@ public class StandardService {
                                                                         ? List.of("")
                                                                         : subjectIds);
                                                     if (status != null && !status.isBlank()) {
-                                                        switch (status) {
-                                                            case "NOT_STARTED" ->
-                                                                    nested.gt(
-                                                                            "executeDate",
-                                                                            date.toString());
-                                                            case "EXPIRED" ->
-                                                                    nested.lt(
-                                                                            "cancelDate",
-                                                                            date.toString());
-                                                            case "EFFECTIVE" -> {
-                                                                nested.nest()
-                                                                        .isNull("executeDate")
-                                                                        .or()
-                                                                        .lte(
-                                                                                "executeDate",
-                                                                                date.toString())
-                                                                        .end();
-                                                                nested.nest()
-                                                                        .isNull("cancelDate")
-                                                                        .or()
-                                                                        .gte(
-                                                                                "cancelDate",
-                                                                                date.toString())
-                                                                        .end();
-                                                            }
-                                                            default ->
-                                                                    throw error(
-                                                                            "standard_invalid",
-                                                                            400);
-                                                        }
+                                                        nested.accept(effectiveDateTerm(status, date));
                                                     }
                                                 });
                                         return query;
@@ -187,8 +160,49 @@ public class StandardService {
                         });
     }
 
+    private static List<Term> effectiveStatusTerms(List<Term> terms, LocalDate date) {
+        var rewritten = new ArrayList<Term>(terms.size());
+        for (var term : terms) {
+            if ("effectiveStatus".equals(term.getColumn())) {
+                if (!"eq".equals(term.getTermType()) || !term.getTerms().isEmpty())
+                    throw error("standard_invalid", 400);
+                var status = effectiveDateTerm(Objects.toString(term.getValue(), ""), date);
+                status.setType(term.getType());
+                rewritten.add(status);
+            } else {
+                term.setTerms(effectiveStatusTerms(term.getTerms(), date));
+                rewritten.add(term);
+            }
+        }
+        return rewritten;
+    }
+
+    private static Term effectiveDateTerm(String status, LocalDate date) {
+        var filter = new QueryParamEntity();
+        var query = filter.toQuery();
+        var day = date.toString();
+        switch (status) {
+            case "NOT_STARTED" -> query.gt("executeDate", day);
+            case "EXPIRED" -> query.lt("cancelDate", day);
+            case "EFFECTIVE" -> {
+                query.nest().isNull("executeDate").or().lte("executeDate", day).end();
+                query.nest().isNull("cancelDate").or().gte("cancelDate", day).end();
+            }
+            default -> throw error("standard_invalid", 400);
+        }
+        var group = new Term();
+        group.setTerms(filter.getTerms());
+        return group;
+    }
+
     public Mono<StandardView> detail(String projectId, String id) {
         return scope.project(projectId, CrudAssetPermission.read)
+                .then(standard(projectId, id, false))
+                .map(row -> StandardView.forDisplay(row, LocalDate.now(), true));
+    }
+
+    public Mono<StandardView> editDetail(String projectId, String id) {
+        return scope.project(projectId, CrudAssetPermission.save)
                 .then(standard(projectId, id, false))
                 .map(row -> StandardView.of(row, LocalDate.now()));
     }

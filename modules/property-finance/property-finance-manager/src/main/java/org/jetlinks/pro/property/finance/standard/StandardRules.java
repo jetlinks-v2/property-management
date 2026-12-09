@@ -131,15 +131,7 @@ public final class StandardRules {
                 if (parsed.containsVariable(usage) && !parsed.preservesMeterBase(usage))
                     throw error("standard_meter_formula_invalid", 400);
             }
-            var matcher = TOKEN.matcher(executable);
-            var derived = new StringBuffer("[费用_金额]=");
-            while (matcher.find())
-                matcher.appendReplacement(
-                        derived,
-                        java.util.regex.Matcher.quoteReplacement(
-                                "[" + names.get(matcher.group(1)) + "]"));
-            matcher.appendTail(derived);
-            String derivedDisplay = derived.toString().replace("TIERED(", "阶梯累加(");
+            String derivedDisplay = displayFormula(executable, names);
             if (!compact(derivedDisplay).equals(visible))
                 throw error("standard_formula_mismatch", 400);
             var used =
@@ -150,6 +142,18 @@ public final class StandardRules {
         } catch (IllegalArgumentException failure) {
             throw error("standard_formula_invalid", 400);
         }
+    }
+
+    public static String displayFormula(String expression, Map<String, String> names) {
+        var matcher = TOKEN.matcher(expression);
+        var derived = new StringBuffer("[费用_金额]=");
+        while (matcher.find())
+            matcher.appendReplacement(
+                    derived,
+                    java.util.regex.Matcher.quoteReplacement(
+                            "[" + names.get(matcher.group(1)) + "]"));
+        matcher.appendTail(derived);
+        return derived.toString().replace("TIERED(", "阶梯累加(");
     }
 
     private static String compact(String value) {

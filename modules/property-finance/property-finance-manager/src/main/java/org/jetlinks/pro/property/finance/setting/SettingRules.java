@@ -114,7 +114,7 @@ public final class SettingRules {
         row.setEffectiveStartDate(start.toString());
         row.setEffectiveEndDate(end == null ? null : end.toString());
         row.setStatus("ACTIVE");
-        row.setAutoGenerateReceivable(!Boolean.FALSE.equals(input.getAutoGenerateReceivable()));
+        row.setAutoGenerateReceivable(energyType(standard) == null && !Boolean.FALSE.equals(input.getAutoGenerateReceivable()));
         row.setRemark(input.getRemark());
         var frozen = new LinkedHashMap<String, Object>();
         frozen.put("standard", standard);
@@ -186,6 +186,7 @@ public final class SettingRules {
     private static Map<String, BigDecimal> variables(
             Map<String, String> input, StandardEntity standard, PropertyHouseInfo house) {
         var provided = input == null ? Map.<String, String>of() : input;
+        boolean metered = energyType(standard) != null;
         var definitions = StandardSnapshots.variables(standard.getVariablesSnapshotJson());
         var editable = new HashSet<String>();
         var result = new LinkedHashMap<String, BigDecimal>();
@@ -202,6 +203,8 @@ public final class SettingRules {
                     /* 每个实际账期计算，不接受调用者预填。 */
                 }
                 default -> {
+                    // Meter billing resolves usage and its configured inputs when it creates the bill.
+                    if (metered) continue;
                     editable.add(code);
                     String value = provided.get(code);
                     if (value == null || !value.matches("[0-9]{1,18}(\\.[0-9]{1,6})?"))

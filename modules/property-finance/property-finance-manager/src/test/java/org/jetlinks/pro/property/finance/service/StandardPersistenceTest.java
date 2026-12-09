@@ -204,7 +204,7 @@ class StandardPersistenceTest {
         input.setFormulaExpression("TIERED(${STANDARD_PRICE}*${WATER_USAGE},10,4,20,5)*0.9+2");
         input.setFormulaDisplay("[费用_金额]=阶梯累加([收费标准_单价]*[用水量],10,4,20,5)*0.9+2");
         var saved = service.create(projectId,input).contextWrite(auth()).block(WAIT);
-        var detail = service.detail(projectId,saved.getId()).contextWrite(auth()).block(WAIT);
+        var detail = service.editDetail(projectId,saved.getId()).contextWrite(auth()).block(WAIT);
         assertEquals(input.getFormulaExpression(),detail.getFormulaExpression());
         assertTrue(detail.getVariablesSnapshot().stream().anyMatch(v -> v.variableCode().equals("WATER_USAGE") && v.scopeType().equals("SYSTEM")));
         StepVerifier.create(variables.create(projectId,new VariableInput("WATER_USAGE","伪造用水量",null,null,true,null)).contextWrite(auth()))
@@ -212,12 +212,47 @@ class StandardPersistenceTest {
         var electricity = input("E1","固定电费"); electricity.setBillingMethod("ELECTRICITY");
         electricity.setFormulaExpression("${STANDARD_PRICE}*${ELECTRICITY_USAGE}");
         electricity.setFormulaDisplay("[费用_金额]=[收费标准_单价]*[用电量]");
-        assertEquals("ELECTRICITY",service.create(projectId,electricity).contextWrite(auth()).block(WAIT).getBillingMethod());
+        var savedElectricity = service.create(projectId,electricity).contextWrite(auth()).block(WAIT);
+        assertEquals("ELECTRICITY", savedElectricity.getBillingMethod());
         var gas = input("G1", "阶梯燃气费"); gas.setBillingMethod("GAS"); gas.setPrice("2.50");
         gas.setFormulaExpression("TIERED(${STANDARD_PRICE}*${GAS_USAGE},20,3.20,40,4.00)");
         gas.setFormulaDisplay("[费用_金额]=阶梯累加([收费标准_单价]*[用气量],20,3.20,40,4.00)");
         var savedGas = service.create(projectId,gas).contextWrite(auth()).block(WAIT);
-        var gasDetail = service.detail(projectId,savedGas.getId()).contextWrite(auth()).block(WAIT);
+        var client = WebTestClient.bindToController(new StandardController(service, variables))
+                .controllerAdvice(new TaxItemPersistenceTest.HttpErrors())
+                .webFilter((exchange, chain) -> chain.filter(exchange).contextWrite(auth()))
+                .build();
+        client.post().uri(base() + "/_query").bodyValue(new QueryParamEntity().toQuery()
+                        .where("standardName", "阶梯燃气费").getParam())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data[0].tieredPricing").isEqualTo(true)
+                .jsonPath("$.data[0].formulaDisplay").isEqualTo("[费用_金额]=阶梯累加([收费标准_单价]*[用气量])")
+                .jsonPath("$.data[0].formulaExpression").doesNotHaveJsonPath()
+                .jsonPath("$.data[0].price").doesNotHaveJsonPath()
+                .jsonPath("$.data[0].meterTiers").doesNotHaveJsonPath();
+        client.get().uri(base() + "/" + saved.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.tieredPricing").isEqualTo(true)
+                .jsonPath("$.formulaDisplay").isEqualTo("[费用_金额]=阶梯累加([收费标准_单价]*[用水量])*0.9+2")
+                .jsonPath("$.formulaExpression").doesNotHaveJsonPath()
+                .jsonPath("$.price").doesNotHaveJsonPath()
+                .jsonPath("$.meterTiers[0].upper").isEqualTo("10")
+                .jsonPath("$.meterTiers[0].price").isEqualTo("3.00")
+                .jsonPath("$.meterTiers[1].upper").isEqualTo("20")
+                .jsonPath("$.meterTiers[1].price").isEqualTo("4")
+                .jsonPath("$.meterTiers[2].upper").isEmpty()
+                .jsonPath("$.meterTiers[2].price").isEqualTo("5");
+        client.get().uri(base() + "/" + savedElectricity.getId())
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.tieredPricing").isEqualTo(false)
+                .jsonPath("$.formulaDisplay").isEqualTo(electricity.getFormulaDisplay())
+                .jsonPath("$.formulaExpression").isEqualTo(electricity.getFormulaExpression())
+                .jsonPath("$.price").isEqualTo("1.23");
+        client.get().uri(base() + "/" + savedGas.getId() + "/_edit")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.formulaExpression").isEqualTo(gas.getFormulaExpression())
+                .jsonPath("$.price").isEqualTo("2.50");
+        var gasDetail = service.editDetail(projectId,savedGas.getId()).contextWrite(auth()).block(WAIT);
         assertEquals("GAS",gasDetail.getBillingMethod());
         assertEquals(gas.getFormulaExpression(),gasDetail.getFormulaExpression());
         assertTrue(gasDetail.getVariablesSnapshot().stream().anyMatch(v -> v.variableCode().equals("GAS_USAGE") && v.scopeType().equals("SYSTEM")));
@@ -372,6 +407,15 @@ class StandardPersistenceTest {
             assertEquals(1, page.getTotal(), pair.toString());
             assertEquals(pair.getValue(), page.getData().get(0).getEffectiveStatus());
         }
+        var combined = new QueryParamEntity();
+        combined.toQuery().nest().and("effectiveStatus", "eq", "EXPIRED")
+                .or("standardName", "eq", saved.getStandardName()).end();
+        assertEquals(1, service.query(projectId, combined, categoryId, subjectId, null,
+                        LocalDate.of(2026, 6, 1)).contextWrite(auth()).block(WAIT).getTotal());
+        var outOfRange = new QueryParamEntity();
+        outOfRange.and("effectiveStatus", "eq", "EXPIRED");
+        assertEquals(0, service.query(projectId, outOfRange, categoryId, subjectId, null,
+                        LocalDate.of(2026, 6, 1)).contextWrite(auth()).block(WAIT).getTotal());
         subjects.createUpdate().set("enabled", false).where("id", subjectId).execute().block(WAIT);
         conflict(service.create(projectId, input("S2", "无效科目")), 409);
         StepVerifier.create(service.detail(projectId, saved.getId()))
