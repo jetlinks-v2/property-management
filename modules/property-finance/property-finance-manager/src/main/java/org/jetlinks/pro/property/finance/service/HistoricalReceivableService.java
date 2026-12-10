@@ -776,7 +776,6 @@ public class HistoricalReceivableService {
         // 模板第八列原名“应收日期”，必须落为业务日期，不能仅作为到期日使用。
         row.setReceivableDate(line.due().toString());
         row.setDueDate(line.due().toString());
-        row.setAccruedAsOfDate(line.end().toString());
         row.setCalculatedAsOfDate(LocalDate.now().toString());
         row.setPeriodStatus("CLOSED");
         row.setMoneyScale(2);
@@ -792,8 +791,7 @@ public class HistoricalReceivableService {
         for (var field : wrapper.getPropertyDescriptors())
             if (field.getPropertyType() == BigDecimal.class)
                 wrapper.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
-        row.setContractReceivableAmount(line.original());
-        row.setAccruedReceivableAmount(line.original());
+        row.setPeriodPrincipalAmount(line.original());
         row.setFeeReductionAmount(line.reduction());
         row.setActualReceivableAmount(line.actual());
         row.setArrears(line.actual());

@@ -185,7 +185,7 @@ public class ContractReportService {
                 "customerName",
                 "calcStartDate",
                 "calcEndDate",
-                "contractReceivableAmount");
+                "periodPrincipalAmount");
         q.orderBy("calcStartDate");
         q.orderBy("id");
         return bills.createQuery()
@@ -219,7 +219,7 @@ public class ContractReportService {
                 amounts =
                         amounts(
                                 allocation.statement(
-                                        b.getContractReceivableAmount(),
+                                        b.getPeriodPrincipalAmount(),
                                         LocalDate.parse(b.getCalcStartDate()),
                                         LocalDate.parse(b.getCalcEndDate()),
                                         month,
@@ -287,7 +287,7 @@ public class ContractReportService {
                 bill.getCustomerName(),
                 bill.getCalcStartDate(),
                 bill.getCalcEndDate(),
-                bill.getContractReceivableAmount().setScale(2).toPlainString(),
+                bill.getPeriodPrincipalAmount().setScale(2).toPlainString(),
                 b.paid().opening().toPlainString(),
                 b.paid().closing().toPlainString(),
                 b.amounts().value(metric));

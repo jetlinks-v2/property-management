@@ -92,7 +92,7 @@ public class MeterBillLedger {
     };
     var result=new Result(e==null?null:e.getString("deviceId"),e==null?null:e.getString("deviceName"),row.getProjectId(),row.getSpaceId(),
       row.getFullName(),row.getCustomerName(),type,row.getAccountPeriod(),snapshot.getBigDecimal("quantity"),
-      row.getContractReceivableAmount(),row.getSubjectName(),row.getStandardName(),snapshot.getString("fingerprint"),
+      row.getPeriodPrincipalAmount(),row.getSubjectName(),row.getStandardName(),snapshot.getString("fingerprint"),
       row.getId(),row.getBillNo(),detail(row));
     return new Bill(row.getId(),row.getAccountPeriod(),row.getFullName(),row.getCustomerName(),row.getSubjectName(),
       row.getBillNo(),row.getReceivableDate(),row.getDueDate(),result);

@@ -21,23 +21,12 @@ public class ReceivableCalculationService {
     public void calculate(
             ReceivableEntity row, StandardEntity standard, LocalDate date, BillingTaskKind kind) {
         row.setCalculatedAsOfDate(date.toString());
-        var principal = principal(row, standard, date);
-        boolean closed =
-                "CLOSED".equals(row.getPeriodStatus())
-                        || kind.closePeriod()
-                                && date.isAfter(LocalDate.parse(row.getCalcEndDate()));
-        if (kind.accrue()) {
-            row.setContractReceivableAmount(
-                    SettingRules.money(principal.getContractReceivableAmount()));
-            row.setAccruedReceivableAmount(
-                    closed
-                            ? row.getContractReceivableAmount()
-                            : SettingRules.money(principal.getAccruedReceivableAmount()));
-            row.setAccruedAsOfDate(date.toString());
-            row.setPeriodStatus(closed ? "CLOSED" : "OPEN");
-        }
+        if (row.getPeriodPrincipalAmount() == null)
+            row.setPeriodPrincipalAmount(SettingRules.money(principal(row, standard)));
+        if (kind.closePeriod() && date.isAfter(LocalDate.parse(row.getCalcEndDate())))
+            row.setPeriodStatus("CLOSED");
         BigDecimal base =
-                row.getAccruedReceivableAmount()
+                row.getPeriodPrincipalAmount()
                         .add(row.getAdjustmentAmount())
                         .add(row.getAssessmentAmount())
                         .add(row.getTemporaryDispatchAmount())
@@ -81,25 +70,22 @@ public class ReceivableCalculationService {
                 row.getActualReceivableAmount().subtract(row.getPaidAmount()).max(BigDecimal.ZERO));
     }
 
-    public ReceivableAmountSnapshot principal(
-            ReceivableEntity row, StandardEntity standard, LocalDate date) {
+    public BigDecimal principal(ReceivableEntity row, StandardEntity standard) {
         return principal(
                 row,
                 standard,
                 SettingRules.values(row.getSnapshotJson()),
                 LocalDate.parse(row.getCalcStartDate()),
-                LocalDate.parse(row.getCalcEndDate()),
-                date);
+                LocalDate.parse(row.getCalcEndDate()));
     }
 
     /** 累计金额相减使相邻拆分区间合计严格等于原账，元/角/分及非线性公式均不重复舍入。 */
-    public ReceivableAmountSnapshot principal(
+    public BigDecimal principal(
             ReceivableEntity row,
             StandardEntity standard,
             Map<String, BigDecimal> values,
             LocalDate start,
-            LocalDate end,
-            LocalDate date) {
+            LocalDate end) {
         var rootText =
                 com.alibaba
                         .fastjson
@@ -120,8 +106,7 @@ public class ReceivableCalculationService {
                                 values,
                                 SettingRules.names(standard),
                                 standard.getChargeRoundType(),
-                                SettingRules.rounding(standard)),
-                        date);
+                                SettingRules.rounding(standard)));
         if (root.equals(start)) return through;
         var prior =
                 calculator.calculate(
@@ -133,11 +118,7 @@ public class ReceivableCalculationService {
                                 values,
                                 SettingRules.names(standard),
                                 standard.getChargeRoundType(),
-                                SettingRules.rounding(standard)),
-                        date);
-        return new ReceivableAmountSnapshot(
-                through.getContractReceivableAmount().subtract(prior.getContractReceivableAmount()),
-                through.getAccruedReceivableAmount().subtract(prior.getAccruedReceivableAmount()),
-                date);
+                                SettingRules.rounding(standard)));
+        return through.subtract(prior);
     }
 }

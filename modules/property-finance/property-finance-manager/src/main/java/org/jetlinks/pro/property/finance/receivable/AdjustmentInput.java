@@ -18,7 +18,6 @@ public class AdjustmentInput {
     private String assessmentAmount;
     private Integer temporaryDispatchCount;
     private String temporaryDispatchUnitPrice;
-    private LocalDate calculationAsOfDate;
     private String lateFeeReductionAmount;
     private String lateFeeReductionReason;
     private String feeReductionAmount;

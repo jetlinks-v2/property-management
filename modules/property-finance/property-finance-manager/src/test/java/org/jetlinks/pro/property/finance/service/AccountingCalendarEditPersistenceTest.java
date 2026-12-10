@@ -378,7 +378,6 @@ class AccountingCalendarEditPersistenceTest extends AccountingCalendarPersistenc
                 row.setCalcStartDate("2024-01-01");
                 row.setCalcEndDate("2024-01-31");
                 row.setDueDate("2024-02-02");
-                row.setAccruedAsOfDate("2024-01-31");
                 row.setCalculatedAsOfDate("2024-01-31");
                 row.setPeriodStatus("CLOSED");
                 row.setSnapshotJson("{}");
@@ -388,8 +387,7 @@ class AccountingCalendarEditPersistenceTest extends AccountingCalendarPersistenc
                 row.setBankCollectionLocked(false);
                 row.setLateFeeLocked(false);
                 row.setFinancialClosed(false);
-                row.setContractReceivableAmount(new BigDecimal("10.00"));
-                row.setAccruedReceivableAmount(new BigDecimal("10.00"));
+                row.setPeriodPrincipalAmount(new BigDecimal("10.00"));
                 row.setAdjustmentAmount(BigDecimal.ZERO);
                 row.setAssessmentAmount(BigDecimal.ZERO);
                 row.setTemporaryDispatchAmount(BigDecimal.ZERO);

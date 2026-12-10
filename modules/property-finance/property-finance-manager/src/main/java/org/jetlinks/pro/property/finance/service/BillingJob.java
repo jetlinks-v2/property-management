@@ -50,7 +50,6 @@ public class BillingJob implements SmartLifecycle, BillingJobMBean {
         this.properties = properties;
         zone = ZoneId.of(properties.getZone());
         schedules.put(BillingTaskKind.GENERATE, properties.getGenerateAt());
-        schedules.put(BillingTaskKind.ACCRUE, properties.getAccrueAt());
         if (properties.isCloseEnabled())
             schedules.put(BillingTaskKind.CLOSE, properties.getCloseAt());
         schedules.put(BillingTaskKind.LATE_FEE, properties.getLateFeeAt());

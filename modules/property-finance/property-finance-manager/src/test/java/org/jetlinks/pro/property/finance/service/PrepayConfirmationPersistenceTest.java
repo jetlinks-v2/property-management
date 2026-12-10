@@ -167,7 +167,6 @@ class PrepayConfirmationPersistenceTest extends PrepayQuotePersistenceTest {
             assertEquals("123.31", row.getPaidAmount().toPlainString());
             assertEquals(0, row.getArrears().signum());
             assertEquals("CLOSED", row.getPeriodStatus());
-            assertEquals("2024-02-01", row.getAccruedAsOfDate());
         }
         run(generation.generate(fixture.project, settingId, LocalDate.of(2024, 3, 15)));
         var march =
@@ -176,7 +175,7 @@ class PrepayConfirmationPersistenceTest extends PrepayQuotePersistenceTest {
                         .and("periodStart", "2024-03-01")
                         .fetchOne()
                         .block(WAIT);
-        assertEquals("123.31", march.getAccruedReceivableAmount().toPlainString());
+        assertEquals("123.31", march.getActualReceivableAmount().toPlainString());
         assertEquals(0, march.getArrears().signum());
         assertEquals("CONFIRMED", run(service.detail(fixture.project, quote.id())).status());
     }

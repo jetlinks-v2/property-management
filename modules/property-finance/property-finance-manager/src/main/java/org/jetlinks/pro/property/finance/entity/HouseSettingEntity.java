@@ -98,6 +98,9 @@ public class HouseSettingEntity extends FinanceEntity {
     @Column(length = 64)
     private String previousVersionId;
 
+    @Column
+    private Boolean renewal;
+
     @Column(length = 300)
     private String remark;
 

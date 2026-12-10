@@ -22,6 +22,7 @@ public class SettingView extends HouseSettingEntity {
     private boolean tieredPricing;
     private List<StandardView.TierPrice> meterTiers;
     private boolean billed;
+    private boolean hasSuccessor;
     private List<String> customerRelationshipIds;
     private List<String> customerNames;
 

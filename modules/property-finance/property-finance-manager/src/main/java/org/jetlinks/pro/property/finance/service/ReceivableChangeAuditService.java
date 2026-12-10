@@ -192,7 +192,7 @@ public class ReceivableChangeAuditService {
                                 new Detail(
                                         row,
                                         JSON.parseObject(row.getInputJson()),
-                                        JSON.parseObject(row.getPreviewJson()),
+                                        publicPreview(row.getPreviewJson()),
                                         ReceivableView.of(
                                                 JSON.parseObject(
                                                         row.getBeforeJson(),
@@ -286,9 +286,21 @@ public class ReceivableChangeAuditService {
     }
 
     private void assertSamePreview(ReceivableChangeEntity row, JSONObject current) {
-        if (!JSON.parseObject(row.getPreviewJson())
-                .equals(JSON.parseObject(current.toJSONString())))
+        var saved = JSON.parseObject(row.getPreviewJson());
+        for (var key : List.of("before", "after")) {
+            var amounts = saved.getJSONObject(key);
+            if (amounts != null && amounts.containsKey("contractReceivableAmount"))
+                amounts.putIfAbsent("periodPrincipalAmount", amounts.remove("contractReceivableAmount"));
+        }
+        if (!saved.equals(JSON.parseObject(current.toJSONString())))
             throw error("change_preview_changed", 409);
+    }
+
+    private static JSONObject publicPreview(String json) {
+        var preview = JSON.parseObject(json);
+        for (var key : List.of("before", "after"))
+            ReceivableLogView.removeInternalAmounts(preview.getJSONObject(key));
+        return preview;
     }
 
     private Mono<ReceivableChangeEntity> finish(
@@ -391,8 +403,7 @@ public class ReceivableChangeAuditService {
 
     private static JSONObject amounts(ReceivableEntity row) {
         var value = new JSONObject();
-        value.put("contractReceivableAmount", row.getContractReceivableAmount().toPlainString());
-        value.put("accruedReceivableAmount", row.getAccruedReceivableAmount().toPlainString());
+        value.put("periodPrincipalAmount", row.getPeriodPrincipalAmount().toPlainString());
         value.put("adjustmentAmount", row.getAdjustmentAmount().toPlainString());
         value.put("assessmentAmount", row.getAssessmentAmount().toPlainString());
         value.put("temporaryDispatchAmount", row.getTemporaryDispatchAmount().toPlainString());

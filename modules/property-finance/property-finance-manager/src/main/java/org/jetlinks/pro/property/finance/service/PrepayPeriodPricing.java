@@ -43,9 +43,9 @@ public class PrepayPeriodPricing {
         if (!window.start().toString().equals(row.getCalcStartDate())
                 || !window.end().toString().equals(row.getCalcEndDate()))
             throw error("prepay_invalid", 400);
-        var amount =
-                calculation.principal(row, standard, window.end()).getContractReceivableAmount();
-        return new Priced(window, SettingRules.money(amount), row);
+        var amount = SettingRules.money(calculation.principal(row, standard));
+        row.setPeriodPrincipalAmount(amount);
+        return new Priced(window, amount, row);
     }
 
     public record Priced(Window period, BigDecimal amount, ReceivableEntity draft) {}

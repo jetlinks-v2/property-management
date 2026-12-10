@@ -15,7 +15,6 @@ public record ReceivableReportRow(
         String calcEndDate,
         String receivableDate,
         String dueDate,
-        String calculatedAsOfDate,
         String collectionStatus,
         String remark,
         long billCount,

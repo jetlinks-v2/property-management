@@ -16,6 +16,7 @@ import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.setting.*;
 import org.jetlinks.pro.property.finance.standard.StandardView;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +25,7 @@ import reactor.core.publisher.*;
 
 import java.time.LocalDate;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /** 多收费对象共享同一应收，不分摊；保存待审批快照，审批通过后才允许出账。 */
 @Service
@@ -71,20 +73,18 @@ public class HouseSettingService {
                 .select("settingId")
                 .fetch()
                 .map(ReceivableEntity::getSettingId)
-                .collect(java.util.stream.Collectors.toSet())
-                .map(
-                        used ->
-                                PagerResult.of(
-                                        page.getTotal(),
-                                        page.getData().stream()
-                                                .map(
-                                                        row ->
-                                                                SettingView.forSettings(
-                                                                        row,
-                                                                        used.contains(row.getId()),
-                                                                        false))
-                                                .toList(),
-                                        query));
+                .collect(Collectors.toSet())
+                .flatMap(used -> successors(page.getData().get(0).getProjectId(), ids)
+                        .map(HouseSettingEntity::getPreviousVersionId)
+                        .collect(Collectors.toSet())
+                        .map(followed -> PagerResult.of(
+                                page.getTotal(),
+                                page.getData().stream().map(row -> {
+                                    var view = SettingView.forSettings(row, used.contains(row.getId()), false);
+                                    view.setHasSuccessor(followed.contains(row.getId()));
+                                    return view;
+                                }).toList(),
+                                query)));
     }
 
     public Mono<SettingView> detail(String project, String id) {
@@ -301,7 +301,13 @@ public class HouseSettingService {
     }
 
     Mono<SettingView> view(HouseSettingEntity row) {
-        return hasBills(row.getId()).map(billed -> SettingView.forSettings(row, billed, true));
+        return hasBills(row.getId())
+                .flatMap(billed -> successors(row.getProjectId(), List.of(row.getId())).hasElements()
+                        .map(hasSuccessor -> {
+                            var view = SettingView.forSettings(row, billed, true);
+                            view.setHasSuccessor(hasSuccessor);
+                            return view;
+                        }));
     }
 
     private Mono<Boolean> hasBills(String id) {
@@ -326,6 +332,9 @@ public class HouseSettingService {
                                                                                     old,
                                                                                     input
                                                                                             .getVersion());
+                                                                            requireEditable(old);
+                                                                            if (Boolean.TRUE.equals(old.getRenewal()))
+                                                                                throw error("setting_renewal_invalid", 409);
                                                                             if (!old.getSpaceId()
                                                                                             .equals(
                                                                                                     next
@@ -360,6 +369,11 @@ public class HouseSettingService {
         return old.getPreviousVersionId() == null
                 ? assertNoOverlap(next, old.getId())
                 : assertReplacementOverlap(next, old.getPreviousVersionId());
+    }
+
+    private static void requireEditable(HouseSettingEntity row) {
+        if ("APPROVED".equals(row.getReviewState()))
+            throw error("setting_approved_edit", 409);
     }
 
     private Mono<Void> requireUnbilled(HouseSettingEntity row) {
@@ -472,6 +486,7 @@ public class HouseSettingService {
                                                                             return validateReplacement(
                                                                                             old,
                                                                                             next)
+                                                                                    .then(assertNoSuccessor(old, null))
                                                                                     .then(
                                                                                             assertNoOverlap(
                                                                                                     next,
@@ -485,13 +500,87 @@ public class HouseSettingService {
                 .as(MonoTracer.create("/property/finance/setting/next-version"));
     }
 
+    @Transactional
+    public Mono<SaveResult> renew(String project, String id, RenewalInput input,
+                                  LocalDate date, boolean edit) {
+        return scope.project(project, CrudAssetPermission.save)
+                .then(periodGate.assertOpen(project, date))
+                .then(scope.authenticated())
+                .flatMap(auth -> setting(project, id, true).flatMap(row ->
+                        AssetsHolder.assertPermission(SPACE, row.getSpaceId(), CrudAssetPermission.save)
+                                .then(Mono.defer(() -> {
+                                    requireVersion(row, input.version());
+                                    var end = SettingRules.date(input.endDate(), true);
+                                    if (!edit) return saveRenewal(row, null, end, date, auth);
+                                    requireEditable(row);
+                                    if (!Boolean.TRUE.equals(row.getRenewal()) || row.getPreviousVersionId() == null)
+                                        return Mono.error(error("setting_renewal_invalid", 409));
+                                    return requireUnbilled(row)
+                                            .then(setting(project, row.getPreviousVersionId(), true))
+                                            .flatMap(source -> saveRenewal(source, row, end, date, auth));
+                                }))));
+    }
+
+    private Mono<SaveResult> saveRenewal(HouseSettingEntity source, HouseSettingEntity draft,
+                                         LocalDate end, LocalDate date, Authentication auth) {
+        if (source.getEffectiveEndDate() == null)
+            return Mono.error(error("setting_renewal_invalid", 409));
+        var start = LocalDate.parse(source.getEffectiveEndDate()).plusDays(1);
+        var standard = SettingRules.standard(source.getSnapshotJson());
+        var standardEnd = SettingRules.date(standard.getCancelDate(), false);
+        if (end.isBefore(start)) return Mono.error(error("setting_invalid_dates", 400));
+        if (standardEnd != null && end.isAfter(standardEnd))
+            return Mono.error(error("setting_standard_dates", 409));
+
+        var next = new HouseSettingEntity();
+        // 续期沿用上一期冻结的规则和收费对象，服务端只接收新的结束日期。
+        BeanUtils.copyProperties(source, next, "id", "version", "deleted", "deletedTime",
+                "reviewState", "reviewedBy", "reviewedName", "reviewedAt", "reviewReason");
+        next.setStatus("ACTIVE");
+        next.setPreviousVersionId(source.getId());
+        next.setRenewal(true);
+        next.setEffectiveStartDate(start.toString());
+        next.setEffectiveEndDate(end.toString());
+        if (draft != null) next.setId(draft.getId());
+
+        return validateReplacement(source, next)
+                .then(assertNoSuccessor(source, next.getId()))
+                .then(periodGate.assertOpen(source.getProjectId(), start))
+                .then(draft == null ? assertNoOverlap(next, source.getId())
+                        : assertReplacementOverlap(next, source.getId()))
+                .then(Mono.defer(() -> draft == null ? insert(next, auth) : replace(draft, next, auth)))
+                .flatMap(row -> generated(row, date, auth));
+    }
+
+    private Flux<HouseSettingEntity> successors(String project, List<String> ids) {
+        return settings.createQuery()
+                .where("projectId", project)
+                .in("previousVersionId", ids)
+                .and("deleted", false)
+                .and("reviewState", "ne", "REJECTED")
+                .select("id", "previousVersionId")
+                .fetch();
+    }
+
+    private Mono<Void> assertNoSuccessor(HouseSettingEntity source, String exceptId) {
+        return successors(source.getProjectId(), List.of(source.getId()))
+                .any(row -> !Objects.equals(row.getId(), exceptId))
+                .flatMap(found -> found
+                        ? Mono.error(error("setting_successor_exists", 409))
+                        : Mono.empty());
+    }
+
     /** 待审批新版本不截断旧版本；审批期间持有项目锁，再检查旧账覆盖，避免覆盖已出账日期。 */
     Mono<Void> validateReplacement(HouseSettingEntity old, HouseSettingEntity next) {
+        boolean renewal = Boolean.TRUE.equals(next.getRenewal());
         if (!old.getSpaceId().equals(next.getSpaceId())
                 || !old.getProjectSubjectId().equals(next.getProjectSubjectId())
-                || !"ACTIVE".equals(old.getStatus())
+                || !("ACTIVE".equals(old.getStatus()) || renewal && "STOPPED".equals(old.getStatus()))
                 || !"APPROVED".equals(old.getReviewState())
-                || next.getEffectiveStartDate().compareTo(old.getEffectiveStartDate()) <= 0)
+                || next.getEffectiveStartDate().compareTo(old.getEffectiveStartDate()) <= 0
+                || renewal && (old.getEffectiveEndDate() == null
+                        || !LocalDate.parse(old.getEffectiveEndDate()).plusDays(1).toString()
+                                .equals(next.getEffectiveStartDate())))
             return Mono.error(error("setting_version_invalid", 409));
         return bills.createQuery()
                 .where("settingId", old.getId())
@@ -507,6 +596,12 @@ public class HouseSettingService {
 
     Mono<Void> activateReplacement(HouseSettingEntity next, Authentication auth) {
         if (next.getPreviousVersionId() == null) return assertNoOverlap(next, next.getId());
+        if (Boolean.TRUE.equals(next.getRenewal())) {
+            return setting(next.getProjectId(), next.getPreviousVersionId(), true)
+                    .flatMap(old -> validateReplacement(old, next)
+                            .then(assertNoSuccessor(old, next.getId()))
+                            .then(assertReplacementOverlap(next, old.getId())));
+        }
         return setting(next.getProjectId(), next.getPreviousVersionId(), true)
                 .flatMap(
                         old ->
@@ -693,6 +788,7 @@ public class HouseSettingService {
                                                                             old.getSpaceId(),
                                                                             CrudAssetPermission
                                                                                     .save))
+                                                            .then(assertNoSuccessor(old, null))
                                                             .then(
                                                                     bills.createQuery()
                                                                             .where("settingId", id)
@@ -767,6 +863,8 @@ public class HouseSettingService {
     }
 
     public record SaveResult(SettingView setting, int generated, int retained) {}
+
+    public record RenewalInput(Long version, String endDate) {}
 
     public record StopInput(Long version, String endDate) {}
 }

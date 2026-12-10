@@ -35,7 +35,6 @@ public class ReceivableView extends ReceivableEntity {
     private Long overdueDays;
     private Long overdueMonths;
     private boolean deletedFlag;
-    private String taskName;
 
     @JsonSerialize(using = ToStringSerializer.class)
     private BigDecimal price;
@@ -105,7 +104,6 @@ public class ReceivableView extends ReceivableEntity {
     private void readDisplaySnapshot(ReceivableEntity row) {
         if (row.getSnapshotJson() == null || row.getSnapshotJson().isBlank()) return;
         var frozen = JSON.parseObject(row.getSnapshotJson());
-        setTaskName(frozen.getString("taskName"));
         var standard = frozen.getJSONObject("standard");
         if (standard != null) setCompanyId(standard.getString("companyId"));
         // 历史导入未提供单价/用量，不能拿导入时的当前标准冒充历史计费依据。

@@ -75,15 +75,6 @@ public class PaymentLedger {
                                                     .set("paidDate", row.getPaidDate())
                                                     .set("arrears", row.getArrears())
                                                     .set(
-                                                            "contractReceivableAmount",
-                                                            row.getContractReceivableAmount())
-                                                    .set(
-                                                            "accruedReceivableAmount",
-                                                            row.getAccruedReceivableAmount())
-                                                    .set(
-                                                            "accruedAsOfDate",
-                                                            row.getAccruedAsOfDate())
-                                                    .set(
                                                             "calculatedAsOfDate",
                                                             row.getCalculatedAsOfDate())
                                                     .set("periodStatus", row.getPeriodStatus())

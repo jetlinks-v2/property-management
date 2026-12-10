@@ -70,7 +70,6 @@ public class AdjustmentRules {
             LocalDate today,
             BigDecimal delta,
             FormulaChange formula) {
-        var asOf = input.getCalculationAsOfDate() == null ? today : input.getCalculationAsOfDate();
         var standard = SettingRules.standard(original.getSnapshotJson());
         var assessment = number(input.getAssessmentAmount());
         int count =
@@ -95,9 +94,6 @@ public class AdjustmentRules {
         changed.setTemporaryDispatchAmount(original.getTemporaryDispatchAmount().add(dispatch));
         changed.setFeeReductionAmount(original.getFeeReductionAmount().add(feeReduction));
         changed.setLateFeeReductionAmount(original.getLateFeeReductionAmount().add(lateReduction));
-        // 旧发布完成后还会按当天刷新；预览同时给出截至日与实际写入日，避免确认金额与落账不同。
-        var referenceBefore = compute(copy(original), standard, asOf);
-        var referenceAfter = compute(copy(changed), standard, asOf);
         var effectiveBefore = compute(copy(original), standard, today);
         var effectiveAfter = compute(copy(changed), standard, today);
         var fingerprint =
@@ -112,11 +108,8 @@ public class AdjustmentRules {
                 effectiveAfter,
                 delta,
                 formula,
-                referenceBefore,
-                referenceAfter,
                 effectiveBefore,
                 effectiveAfter,
-                asOf,
                 today,
                 hash(fingerprint));
     }
@@ -167,12 +160,10 @@ public class AdjustmentRules {
         if (JSON.parseObject(row.getSnapshotJson()).getString("principalRootStart") != null) {
             var beforeAmount =
                     calculation
-                            .principal(row, standard, before, beforeStart, beforeEnd, beforeEnd)
-                            .getContractReceivableAmount();
+                            .principal(row, standard, before, beforeStart, beforeEnd);
             var afterAmount =
                     calculation
-                            .principal(row, standard, after, afterStart, afterEnd, afterEnd)
-                            .getContractReceivableAmount();
+                            .principal(row, standard, after, afterStart, afterEnd);
             return new FormulaChange(
                     strings(before),
                     strings(after),
@@ -199,9 +190,7 @@ public class AdjustmentRules {
                                         before,
                                         names,
                                         standard.getChargeRoundType(),
-                                        SettingRules.rounding(standard)),
-                                beforeEnd)
-                        .getContractReceivableAmount();
+                                        SettingRules.rounding(standard)));
         var afterAmount =
                 amounts.calculate(
                                 new ReceivableCalculationContext(
@@ -212,9 +201,7 @@ public class AdjustmentRules {
                                         after,
                                         names,
                                         standard.getChargeRoundType(),
-                                        SettingRules.rounding(standard)),
-                                afterEnd)
-                        .getContractReceivableAmount();
+                                        SettingRules.rounding(standard)));
         return new FormulaChange(
                 strings(before),
                 strings(after),
@@ -247,8 +234,6 @@ public class AdjustmentRules {
                 || input.getRemark() != null && input.getRemark().length() > 500
                 || input.getLateFeeReductionReason() != null
                         && input.getLateFeeReductionReason().length() > 1000
-                || input.getCalculationAsOfDate() != null
-                        && input.getCalculationAsOfDate().isAfter(today)
                 || today.isBefore(LocalDate.parse(row.getCalculatedAsOfDate())))
             throw error("adjustment_invalid", 400);
         var files = input.getAttachmentFileIds();
@@ -320,11 +305,8 @@ public class AdjustmentRules {
                             using = com.fasterxml.jackson.databind.ser.std.ToStringSerializer.class)
                     BigDecimal delta,
             FormulaChange formula,
-            ReceivableEntity referenceBefore,
-            ReceivableEntity referenceAfter,
             ReceivableEntity effectiveBefore,
             ReceivableEntity effectiveAfter,
-            LocalDate calculationAsOfDate,
             LocalDate businessDate,
             String token) {}
 }

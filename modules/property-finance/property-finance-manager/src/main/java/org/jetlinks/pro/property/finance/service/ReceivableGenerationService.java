@@ -373,20 +373,17 @@ public class ReceivableGenerationService {
             LocalDate date,
             Authentication auth,
             BillingTaskKind kind) {
-        // 已关期不再计提本金，避免历史导入金额被当前公式覆盖；滞纳金仍可每日刷新。
+        // 关期只转换账期状态；滞纳金仍可每日刷新。
         if (kind == BillingTaskKind.CLOSE && !date.isAfter(LocalDate.parse(bill.getCalcEndDate())))
             return Mono.empty();
-        if ((kind == BillingTaskKind.ACCRUE || kind == BillingTaskKind.CLOSE)
-                && "CLOSED".equals(bill.getPeriodStatus())) return Mono.empty();
+        if (kind == BillingTaskKind.CLOSE && "CLOSED".equals(bill.getPeriodStatus()))
+            return Mono.empty();
         var before =
                 com.alibaba.fastjson.JSON.parseObject(
                         ReceivableService.auditSnapshot(bill), ReceivableEntity.class);
         calculation.calculate(bill, standard, date, kind);
         var update =
                 audit(bills.createUpdate(), auth, bill.getVersion())
-                        .set("contractReceivableAmount", bill.getContractReceivableAmount())
-                        .set("accruedReceivableAmount", bill.getAccruedReceivableAmount())
-                        .set("accruedAsOfDate", bill.getAccruedAsOfDate())
                         .set("calculatedAsOfDate", bill.getCalculatedAsOfDate())
                         .set("periodStatus", bill.getPeriodStatus())
                         .set("accruedLateFeeAmount", bill.getAccruedLateFeeAmount())

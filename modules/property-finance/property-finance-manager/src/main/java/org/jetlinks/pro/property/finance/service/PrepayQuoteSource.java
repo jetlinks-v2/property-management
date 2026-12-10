@@ -301,7 +301,7 @@ public class PrepayQuoteSource {
                         org.jetlinks.pro.property.finance.setting.BillingTaskKind.ALL);
                 // 沿旧欠费充赠资格：仅完整未付本金；调整、优惠或滞纳金后的欠费走普通收款。
                 if (copy.getArrears().signum() <= 0
-                        || copy.getArrears().compareTo(copy.getContractReceivableAmount()) != 0)
+                        || copy.getArrears().compareTo(copy.getPeriodPrincipalAmount()) != 0)
                     continue;
                 arrears.add(
                         new PrepayQuoteRules.Candidate(

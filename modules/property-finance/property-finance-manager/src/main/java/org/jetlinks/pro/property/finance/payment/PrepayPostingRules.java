@@ -53,7 +53,7 @@ public class PrepayPostingRules {
             var row = new ReceivableEntity();
             BeanUtils.copyProperties(original, row);
             var standard = SettingRules.standard(row.getSnapshotJson());
-            // CLOSED表示该期已按全期结算，并非财务月结；后续日计提仍保留全期金额，正常退款不受影响。
+            // 预缴覆盖整期，关期与财务月结独立。
             if (!"ARREARS".equals(period.type())) row.setPeriodStatus("CLOSED");
             calculation.calculate(row, standard, date, BillingTaskKind.ALL);
             var quoted = new BigDecimal(period.originalAmount());

@@ -49,8 +49,8 @@ class AdjustmentRulesTest {
         assertEquals(0, result.delta().signum());
         assertEquals(original.getAdjustmentAmount(), result.after().getAdjustmentAmount());
         assertEquals(
-                original.getContractReceivableAmount(),
-                result.after().getContractReceivableAmount());
+                original.getPeriodPrincipalAmount(),
+                result.after().getPeriodPrincipalAmount());
         assertEquals(new BigDecimal("20.00"), result.after().getFeeReductionAmount());
         assertEquals(
                 new BigDecimal("20.00"),
@@ -113,6 +113,7 @@ class AdjustmentRulesTest {
         row.setMoneyScale(2);
         row.setSnapshotJson(
                 "{\"standard\":{\"formulaExpression\":\"${STANDARD_PRICE}*${BILLING_AREA}*${PERIOD_MONTHS}\",\"chargeRoundType\":2,\"mantissa\":0,\"isDelay\":0,\"variablesSnapshotJson\":\"[{\\\"variableCode\\\":\\\"STANDARD_PRICE\\\",\\\"variableName\\\":\\\"单价\\\"},{\\\"variableCode\\\":\\\"BILLING_AREA\\\",\\\"variableName\\\":\\\"面积\\\"},{\\\"variableCode\\\":\\\"PERIOD_MONTHS\\\",\\\"variableName\\\":\\\"月数\\\"}]\"},\"values\":{\"STANDARD_PRICE\":\"1.23\",\"BILLING_AREA\":\"100.25\"}}");
+        row.setPeriodPrincipalAmount(null);
         calculation.calculate(
                 row, SettingRules.standard(row.getSnapshotJson()), TODAY, BillingTaskKind.ALL);
         return row;
@@ -125,7 +126,6 @@ class AdjustmentRulesTest {
         input.setDirectDirection("INCREASE");
         input.setDirectAmount("10.00");
         input.setReason("核对账单");
-        input.setCalculationAsOfDate(TODAY);
         return input;
     }
 
@@ -138,13 +138,13 @@ class AdjustmentRulesTest {
         input.setTemporaryDispatchUnitPrice("3.50");
         input.setFeeReductionAmount("1.00");
         var result = rules.calculate(row, input, TODAY);
-        assertEquals("43.51", result.effectiveAfter().getActualReceivableAmount().toPlainString());
+        assertEquals("103.04", result.effectiveAfter().getActualReceivableAmount().toPlainString());
         assertEquals("10.00", result.after().getAdjustmentAmount().toPlainString());
-        assertEquals("25.51", row.getActualReceivableAmount().toPlainString());
+        assertEquals("85.04", row.getActualReceivableAmount().toPlainString());
         assertEquals(row.getSnapshotJson(), result.after().getSnapshotJson());
         input.setDirectDirection("DECREASE");
         assertEquals(
-                "23.51",
+                "83.04",
                 rules.calculate(row, input, TODAY)
                         .effectiveAfter()
                         .getActualReceivableAmount()
@@ -163,7 +163,7 @@ class AdjustmentRulesTest {
         input.setFormulaLine(line);
         var result = rules.calculate(row, input, TODAY);
         assertEquals("85.04", result.delta().toPlainString());
-        assertEquals("110.55", result.effectiveAfter().getActualReceivableAmount().toPlainString());
+        assertEquals("170.08", result.effectiveAfter().getActualReceivableAmount().toPlainString());
         assertEquals(row.getSnapshotJson(), result.after().getSnapshotJson());
         assertEquals("2024-02-10", result.after().getCalcStartDate());
         line.setAfterVariableValues(Map.of("PERIOD_MONTHS", "1"));
@@ -191,18 +191,18 @@ class AdjustmentRulesTest {
         input.setLateFeeReductionReason("减免");
         assertThrows(RuntimeException.class, () -> rules.calculate(row, input, TODAY));
         input.setLateFeeReductionAmount(null);
-        input.setCalculationAsOfDate(TODAY.plusDays(1));
+        row.setCalculatedAsOfDate(TODAY.plusDays(1).toString());
         assertThrows(RuntimeException.class, () -> rules.calculate(row, input, TODAY));
     }
 
     @Test
-    void earlierReferenceDateStillPreviewsExactlyWhatIsWrittenTodayAndTokenChanges() {
+    void previewUsesFullPrincipalAcrossBusinessDaysAndTokenChanges() {
         var row = bill();
         var input = input();
-        input.setCalculationAsOfDate(TODAY.minusDays(1));
         var result = rules.calculate(row, input, TODAY);
-        assertEquals("31.26", result.referenceAfter().getActualReceivableAmount().toPlainString());
-        assertEquals("35.51", result.effectiveAfter().getActualReceivableAmount().toPlainString());
+        assertEquals("95.04", result.effectiveAfter().getActualReceivableAmount().toPlainString());
+        assertEquals("95.04", rules.calculate(row, input, TODAY.plusDays(1))
+                .effectiveAfter().getActualReceivableAmount().toPlainString());
         var oldToken = result.token();
         input.setRemark("补充备注");
         assertNotEquals(oldToken, rules.calculate(row, input, TODAY).token());

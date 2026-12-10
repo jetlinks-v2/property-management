@@ -142,7 +142,7 @@ public class MeterBillingService {
     if (Boolean.TRUE.equals(bill.getDeleted())) throw error("meter_bill_deleted", 409);
     var snapshot = JSON.parseObject(bill.getSnapshotJson());
     return new Result(e.deviceId(), e.deviceName(), bill.getProjectId(), bill.getSpaceId(), bill.getFullName(), bill.getCustomerName(), e.energyType(),
-      bill.getAccountPeriod(), snapshot.getBigDecimal("quantity"), bill.getContractReceivableAmount(), bill.getSubjectName(), bill.getStandardName(),
+      bill.getAccountPeriod(), snapshot.getBigDecimal("quantity"), bill.getPeriodPrincipalAmount(), bill.getSubjectName(), bill.getStandardName(),
       snapshot.getString("fingerprint"), bill.getId(), bill.getBillNo(),MeterBillLedger.detail(bill));
   }
   private ReceivableEntity bill(String tenant, String key, YearMonth month, MeterUsageEvidence e, PropertyHouseContext context,
@@ -160,12 +160,12 @@ public class MeterBillingService {
     b.setCustomerId(c.customerId()); b.setCustomerRelationshipId(c.relationshipId()); b.setCustomerName(c.name());
     b.setPeriodStart(month.atDay(1).toString()); b.setPeriodEnd(month.atEndOfMonth().toString());
     b.setCalcStartDate(b.getPeriodStart()); b.setCalcEndDate(b.getPeriodEnd()); b.setReceivableDate(receivable.toString()); b.setDueDate(due.toString());
-    b.setAccruedAsOfDate(b.getPeriodEnd()); b.setCalculatedAsOfDate(LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()); b.setPeriodStatus("CLOSED");
+    b.setCalculatedAsOfDate(LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()); b.setPeriodStatus("CLOSED");
     b.setMoneyScale(s.getChargeRoundType()); b.setFrozen(false); b.setPaymentLocked(false); b.setBankCollectionLocked(false);
     b.setLateFeeLocked(false); b.setFinancialClosed(false); b.setDiscountLocked(false); b.setChargeLocked(false); b.setSplit(false);
     var bean = new org.springframework.beans.BeanWrapperImpl(b);
     for (var field : bean.getPropertyDescriptors()) if (field.getPropertyType() == BigDecimal.class) bean.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
-    b.setContractReceivableAmount(amount); b.setAccruedReceivableAmount(amount); b.setActualReceivableAmount(amount); b.setArrears(amount);
+    b.setPeriodPrincipalAmount(amount); b.setActualReceivableAmount(amount); b.setArrears(amount);
     var snapshot = new LinkedHashMap<String,Object>(); snapshot.put("house", SettingRules.houseSnapshot(context.house())); snapshot.put("customer", SettingRules.customerSnapshot(c));
     snapshot.put("standard", s); snapshot.put("values", values); snapshot.put("evidence", evidenceSnapshot(e)); snapshot.put("quantity", e.quantity());
     snapshot.put("fingerprint", fingerprint); snapshot.put("sourceType", "METER"); b.setSnapshotJson(JSON.toJSONString(snapshot));

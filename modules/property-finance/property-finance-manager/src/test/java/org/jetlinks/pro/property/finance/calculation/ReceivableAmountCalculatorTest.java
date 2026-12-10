@@ -17,19 +17,13 @@ class ReceivableAmountCalculatorTest {
             LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 30));
 
     @Test
-    void partialMonthAndAccrualUseIdenticalDateCoverageWithOrWithoutExplicitMonthVariable() {
+    void partialMonthUsesFullCoveredIntervalWithOrWithoutExplicitMonthVariable() {
         for (String expression : new String[]{"${PRICE}", "${PRICE}*${PERIOD_MONTHS}"}) {
             var context = new ReceivableCalculationContext(september,
                     LocalDate.of(2026, 9, 16), LocalDate.of(2026, 9, 30), expression,
                     Map.of("PRICE", new BigDecimal("300")),
                     Map.of("PRICE", "单价", "PERIOD_MONTHS", "起止时间（月）"), 2, RoundingMode.HALF_UP);
-            var result = calculator.calculate(context, LocalDate.of(2026, 9, 19));
-            assertEquals(new BigDecimal("150.00"), result.getContractReceivableAmount());
-            assertEquals(new BigDecimal("40.00"), result.getAccruedReceivableAmount());
-            assertEquals(new BigDecimal("0.00"), calculator.calculate(context,
-                    LocalDate.of(2026, 9, 15)).getAccruedReceivableAmount());
-            assertEquals(new BigDecimal("150.00"), calculator.calculate(context,
-                    LocalDate.of(2026, 10, 15)).getAccruedReceivableAmount());
+            assertEquals(new BigDecimal("150.00"), calculator.calculate(context));
         }
     }
 
@@ -38,9 +32,9 @@ class ReceivableAmountCalculatorTest {
         for (int scale = 0; scale <= 2; scale++) {
             var context = new ReceivableCalculationContext(september,
                     september.getStart(), september.getEnd(), "10/3", Map.of(), Map.of(), scale, RoundingMode.UP);
-            var result = calculator.calculate(context, september.getEnd());
+            var result = calculator.calculate(context);
             assertEquals(new BigDecimal("10").divide(new BigDecimal("3"), scale, RoundingMode.UP),
-                    result.getContractReceivableAmount());
+                    result);
         }
     }
 
@@ -51,11 +45,10 @@ class ReceivableAmountCalculatorTest {
                 september.getStart(), september.getEnd(), "${PRICE}", values, Map.of("PRICE", "单价"),
                 2, RoundingMode.HALF_UP);
         values.put("PRICE", BigDecimal.ZERO);
-        assertEquals(new BigDecimal("10.00"), calculator.calculate(context,
-                september.getEnd()).getContractReceivableAmount());
+        assertEquals(new BigDecimal("10.00"), calculator.calculate(context));
         assertThrows(UnsupportedOperationException.class, () -> context.getVariableValues().clear());
         var invalid = new ReceivableCalculationContext(september,
                 LocalDate.of(2026, 8, 31), september.getEnd(), "1", Map.of(), Map.of(), 2, RoundingMode.HALF_UP);
-        assertThrows(IllegalArgumentException.class, () -> calculator.calculate(invalid, september.getEnd()));
+        assertThrows(IllegalArgumentException.class, () -> calculator.calculate(invalid));
     }
 }

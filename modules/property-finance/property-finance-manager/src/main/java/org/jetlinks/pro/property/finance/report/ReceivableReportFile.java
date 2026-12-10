@@ -33,7 +33,6 @@ public class ReceivableReportFile {
                     Map.entry("receivableDate", "应收日期"),
                     Map.entry("remark", "备注"),
                     Map.entry("dueDate", "到期日"),
-                    Map.entry("calculatedAsOfDate", "计算截至日"),
                     Map.entry("billCount", "账单数"),
                     Map.entry("receivableAmount", "减免前应收（元）"),
                     Map.entry("remissionAmount", "减免（元）"),
@@ -65,7 +64,6 @@ public class ReceivableReportFile {
                     Map.entry("receivableDate", "Receivable date"),
                     Map.entry("remark", "Remark"),
                     Map.entry("dueDate", "Due date"),
-                    Map.entry("calculatedAsOfDate", "Calculated as of"),
                     Map.entry("billCount", "Bills"),
                     Map.entry("receivableAmount", "Gross due (CNY)"),
                     Map.entry("remissionAmount", "Reduction (CNY)"),
@@ -112,7 +110,6 @@ public class ReceivableReportFile {
                             "calcEndDate",
                             "receivableDate",
                             "dueDate",
-                            "calculatedAsOfDate",
                             "collectionStatus",
                             "overdueDays",
                             "remark"));
@@ -135,7 +132,6 @@ public class ReceivableReportFile {
         values.put("receivableDate", Objects.toString(row.receivableDate(), ""));
         values.put("remark", Objects.toString(row.remark(), ""));
         values.put("dueDate", Objects.toString(row.dueDate(), ""));
-        values.put("calculatedAsOfDate", Objects.toString(row.calculatedAsOfDate(), ""));
         values.put("overdueDays", Long.toString(row.overdueDays()));
         values.put(
                 "collectionStatus",

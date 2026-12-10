@@ -609,8 +609,10 @@ public class HistoricalImportAuditService {
             String reviewReason,
             String reviewedName,
             Long reviewedAt,
+            String originalAmount,
             ReceivableView receivable) {
         static LineView of(ReceivableImportLineEntity row) {
+            var bill = JSON.parseObject(row.getPayloadJson(), ReceivableEntity.class);
             return new LineView(
                     row.getId(),
                     row.getVersion(),
@@ -619,8 +621,8 @@ public class HistoricalImportAuditService {
                     row.getReviewReason(),
                     row.getReviewedName(),
                     row.getReviewedAt(),
-                    ReceivableView.of(
-                            JSON.parseObject(row.getPayloadJson(), ReceivableEntity.class), false));
+                    bill.getPeriodPrincipalAmount().toPlainString(),
+                    ReceivableView.of(bill, false));
         }
     }
 }

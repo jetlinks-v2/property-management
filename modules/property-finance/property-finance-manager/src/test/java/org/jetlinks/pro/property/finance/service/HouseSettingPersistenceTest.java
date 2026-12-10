@@ -303,14 +303,14 @@ class HouseSettingPersistenceTest {
                         new org.jetlinks.pro.property.finance.activity.PrepayQuoteRules.Window(
                                 LocalDate.of(2024, 2, 10), LocalDate.of(2024, 2, 29)));
         assertEquals(new BigDecimal("85.04"), quote.amount());
-        assertEquals(bill.getContractReceivableAmount(), quote.amount());
+        assertEquals(bill.getPeriodPrincipalAmount(), quote.amount());
         assertEquals(bill.getBillKey(), quote.draft().getBillKey());
         assertEquals(bill.getSnapshotJson(), quote.draft().getSnapshotJson());
         assertNull(quote.draft().getId());
         assertNull(quote.draft().getCreateTime());
         assertEquals(1, bills.createQuery().where("projectId", project).count().block(WAIT));
         var unchanged = bills.findById(bill.getId()).block(WAIT);
-        assertEquals(bill.getAccruedReceivableAmount(), unchanged.getAccruedReceivableAmount());
+        assertEquals(bill.getActualReceivableAmount(), unchanged.getActualReceivableAmount());
         assertEquals(bill.getVersion(), unchanged.getVersion());
     }
 
@@ -326,9 +326,10 @@ class HouseSettingPersistenceTest {
                         .where("settingId", saved.setting().getId())
                         .fetchOne()
                         .block(WAIT);
-        assertEquals(new BigDecimal("85.04"), bill.getContractReceivableAmount());
-        assertEquals(new BigDecimal("25.51"), bill.getAccruedReceivableAmount());
+        assertEquals(new BigDecimal("85.04"), bill.getPeriodPrincipalAmount());
+        assertEquals(new BigDecimal("85.04"), bill.getActualReceivableAmount());
         assertEquals("OPEN", bill.getPeriodStatus());
+        assertEquals(bill.getActualReceivableAmount(), bill.getArrears());
         assertEquals("customer", bill.getCustomerId());
         assertEquals("link", bill.getCustomerRelationshipId());
         assertEquals("龚超", bill.getCustomerName());
@@ -343,9 +344,9 @@ class HouseSettingPersistenceTest {
                 .generate(project, saved.setting().getId(), DATE.plusDays(1))
                 .contextWrite(allowed())
                 .block(WAIT);
-        assertEquals(
-                new BigDecimal("85.04"),
-                bills.findById(bill.getId()).block(WAIT).getContractReceivableAmount());
+        var refreshedBill = bills.findById(bill.getId()).block(WAIT);
+        assertEquals(new BigDecimal("85.04"), refreshedBill.getPeriodPrincipalAmount());
+        assertEquals(new BigDecimal("85.04"), refreshedBill.getActualReceivableAmount());
     }
 
     @Test
@@ -446,7 +447,7 @@ class HouseSettingPersistenceTest {
                         .fetchOne()
                         .block(WAIT);
         assertEquals("CLOSED", bill.getPeriodStatus());
-        assertEquals(new BigDecimal("123.31"), bill.getContractReceivableAmount());
+        assertEquals(new BigDecimal("123.31"), bill.getPeriodPrincipalAmount());
         assertEquals(new BigDecimal("30.00"), bill.getAccruedLateFeeAmount());
     }
 
@@ -535,7 +536,7 @@ class HouseSettingPersistenceTest {
     }
 
     @Test
-    void issuedSettingsAreImmutableWhileFutureUnbilledCanBeEditedWithVersion() {
+    void approvedSettingsCannotBeEditedOrDeletedEvenBeforeBilling() {
         var active =
                 createApproved(project, input("room", "2024-01-01", null), DATE)
                         .contextWrite(allowed())
@@ -552,21 +553,54 @@ class HouseSettingPersistenceTest {
                         .setting();
         var replacement = input("future", "2024-05-01", null);
         replacement.setVersion(future.getVersion());
-        var edited =
-                updateApproved(project, future.getId(), replacement, DATE)
-                        .contextWrite(allowed())
-                        .block(WAIT)
-                        .setting();
-        assertEquals(future.getVersion() + 2, edited.getVersion());
-        conflict(updateApproved(project, future.getId(), replacement, DATE), 409);
-        conflict(settings.delete(project, future.getId(), edited.getVersion()), 409);
-        assertFalse(rows.findById(future.getId()).block(WAIT).getDeleted());
+        conflict(settings.update(project, future.getId(), replacement, DATE), 409);
+        conflict(settings.delete(project, future.getId(), future.getVersion()), 409);
+        var unchanged = rows.findById(future.getId()).block(WAIT);
+        assertEquals("APPROVED", unchanged.getReviewState());
+        assertEquals("2024-04-01", unchanged.getEffectiveStartDate());
+        assertFalse(unchanged.getDeleted());
         var pending = settings.create(project, input("draft", "2024-05-01", null), DATE)
                 .contextWrite(allowed()).block(WAIT).setting();
-        settings.delete(project, pending.getId(), pending.getVersion())
+        var update = input("draft", "2024-06-01", null);
+        update.setVersion(pending.getVersion());
+        var edited = settings.update(project, pending.getId(), update, DATE)
+                .contextWrite(allowed()).block(WAIT).setting();
+        assertEquals("2024-06-01", edited.getEffectiveStartDate());
+        assertEquals("PENDING", edited.getReviewState());
+        settings.delete(project, edited.getId(), edited.getVersion())
                 .contextWrite(allowed())
                 .block(WAIT);
         assertTrue(rows.findById(pending.getId()).block(WAIT).getDeleted());
+    }
+
+    @Test
+    void approvedSettingCanRenewEarlyAndKeepTheOriginalBillingPeriod() {
+        var original = createApproved(project, input("room", "2024-02-01", "2024-02-29"), DATE)
+                .contextWrite(allowed()).block(WAIT).setting();
+        var request = new HouseSettingService.RenewalInput(original.getVersion(), "2024-06-30");
+        var draft = settings.renew(project, original.getId(), request, DATE, false)
+                .contextWrite(allowed()).block(WAIT);
+        assertEquals("PENDING", draft.setting().getReviewState());
+        assertEquals("2024-03-01", draft.setting().getEffectiveStartDate());
+        assertEquals("2024-06-30", draft.setting().getEffectiveEndDate());
+        assertTrue(settings.detail(project, original.getId()).contextWrite(allowed()).block(WAIT).isHasSuccessor());
+        conflict(settings.renew(project, original.getId(), request, DATE, false), 409);
+
+        var change = new HouseSettingService.RenewalInput(draft.setting().getVersion(), "2024-07-31");
+        var edited = settings.renew(project, draft.setting().getId(), change, DATE, true)
+                .contextWrite(allowed()).block(WAIT);
+        assertEquals("2024-03-01", edited.setting().getEffectiveStartDate());
+        assertEquals("2024-07-31", edited.setting().getEffectiveEndDate());
+
+        var approved = approveSetting(project, edited, DATE).contextWrite(allowed()).block(WAIT);
+        assertEquals("APPROVED", approved.setting().getReviewState());
+        assertEquals(0, approved.generated());
+        var previous = rows.findById(original.getId()).block(WAIT);
+        var next = rows.findById(approved.setting().getId()).block(WAIT);
+        assertEquals("ACTIVE", previous.getStatus());
+        assertEquals("2024-02-29", previous.getEffectiveEndDate());
+        assertEquals(previous.getSnapshotJson(), next.getSnapshotJson());
+        assertEquals(previous.getId(), next.getPreviousVersionId());
     }
 
     @Test
@@ -774,7 +808,6 @@ class HouseSettingPersistenceTest {
                         .block(WAIT);
         assertEquals("OPEN", january.getPeriodStatus());
         assertEquals(0, january.getAccruedLateFeeAmount().signum());
-        generation.scheduled(project, setting.getId(), DATE, BillingTaskKind.ACCRUE).block(WAIT);
         assertEquals("OPEN", bills.findById(january.getId()).block(WAIT).getPeriodStatus());
         generation.scheduled(project, setting.getId(), DATE, BillingTaskKind.LATE_FEE).block(WAIT);
         assertEquals(
@@ -1108,8 +1141,15 @@ class HouseSettingPersistenceTest {
                         new java.io.ByteArrayInputStream(bytes))) {
             var sheet = book.getSheetAt(0);
             assertEquals(1, sheet.getLastRowNum());
-            assertEquals("实际应收", sheet.getRow(0).getCell(11).getStringCellValue());
-            assertEquals("999999999999999999.99", sheet.getRow(1).getCell(11).getStringCellValue());
+            var headers = new ArrayList<String>();
+            sheet.getRow(0).forEach(cell -> headers.add(cell.getStringCellValue()));
+            assertFalse(headers.contains("合同应收"));
+            assertFalse(headers.contains("任务名称"));
+            assertFalse(headers.contains("截至今日应计"));
+            assertFalse(headers.contains("计算截至日"));
+            int amountColumn = headers.indexOf("实际应收");
+            assertTrue(amountColumn >= 0);
+            assertEquals("999999999999999999.99", sheet.getRow(1).getCell(amountColumn).getStringCellValue());
         }
         var holder = mock(AssetsHolder.class);
         when(holder.assertPermission(anyString(), anyCollection(), any()))
@@ -1186,7 +1226,11 @@ class HouseSettingPersistenceTest {
                 .isOk()
                 .expectBody()
                 .jsonPath("$.actualReceivableAmount")
-                .isEqualTo("25.51")
+                .isEqualTo("85.04")
+                .jsonPath("$.accruedReceivableAmount")
+                .doesNotExist()
+                .jsonPath("$.calculatedAsOfDate")
+                .doesNotExist()
                 .jsonPath("$.snapshot.standard.price")
                 .isEqualTo("1.23")
                 .jsonPath("$.snapshotJson")
@@ -1258,7 +1302,7 @@ class HouseSettingPersistenceTest {
         assertEquals(
                 preview.effectiveAfter().getActualReceivableAmount(),
                 published.getActualReceivableAmount());
-        assertEquals(new BigDecimal("43.51"), published.getActualReceivableAmount());
+        assertEquals(new BigDecimal("103.04"), published.getActualReceivableAmount());
         assertEquals(
                 bill.getSnapshotJson(), bills.findById(bill.getId()).block(WAIT).getSnapshotJson());
         var log =
@@ -1274,8 +1318,8 @@ class HouseSettingPersistenceTest {
         assertEquals("ADJUST", log.getOperation());
         var logInput = (Map<?, ?>) log.getDetail().get("input");
         assertEquals(List.of("file-id"), logInput.get("attachmentFileIds"));
-        assertEquals("25.51", log.getBefore().get("actualReceivableAmount"));
-        assertEquals("43.51", log.getAfter().get("actualReceivableAmount"));
+        assertEquals("85.04", log.getBefore().get("actualReceivableAmount"));
+        assertEquals("103.04", log.getAfter().get("actualReceivableAmount"));
         conflict(
                 adjustments.submit(
                         project,
@@ -1288,7 +1332,7 @@ class HouseSettingPersistenceTest {
                 .contextWrite(allowed())
                 .block(WAIT);
         assertEquals(
-                new BigDecimal("47.76"),
+                new BigDecimal("103.04"),
                 bills.findById(bill.getId()).block(WAIT).getActualReceivableAmount());
     }
 
@@ -1458,8 +1502,8 @@ class HouseSettingPersistenceTest {
                         .contextWrite(allowed())
                         .block(WAIT);
         assertEquals("13.00", preview.parts().get(0).amount());
-        assertEquals("12.51", preview.parts().get(1).amount());
-        assertEquals("25.51", preview.total());
+        assertEquals("72.04", preview.parts().get(1).amount());
+        assertEquals("85.04", preview.total());
         assertEquals(
                 1,
                 bills.createQuery()
@@ -1493,7 +1537,7 @@ class HouseSettingPersistenceTest {
                         .block(WAIT);
         assertEquals(2, active.getTotal());
         assertEquals(
-                new BigDecimal("25.51"),
+                new BigDecimal("85.04"),
                 active.getData().stream()
                         .map(ReceivableEntity::getActualReceivableAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add));
@@ -1508,14 +1552,14 @@ class HouseSettingPersistenceTest {
                         .collectList()
                         .block(WAIT);
         assertEquals(
-                new BigDecimal("29.76"),
+                new BigDecimal("85.04"),
                 children.stream()
                         .map(ReceivableEntity::getActualReceivableAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add));
         assertEquals(
                 new BigDecimal("85.04"),
                 children.stream()
-                        .map(ReceivableEntity::getContractReceivableAmount)
+                        .map(ReceivableEntity::getPeriodPrincipalAmount)
                         .reduce(BigDecimal.ZERO, BigDecimal::add));
         assertEquals(
                 3,
@@ -1524,7 +1568,7 @@ class HouseSettingPersistenceTest {
                         .count()
                         .block(WAIT));
         assertEquals(
-                "25.51",
+                "85.04",
                 bills.findById(source.getId())
                         .block(WAIT)
                         .getActualReceivableAmount()
@@ -1709,7 +1753,7 @@ class HouseSettingPersistenceTest {
                         .jsonPath("$.parts[0].amount")
                         .isEqualTo("12.76")
                         .jsonPath("$.total")
-                        .isEqualTo("25.51")
+                        .isEqualTo("85.04")
                         .returnResult()
                         .getResponseBody();
         var token =
@@ -1748,9 +1792,17 @@ class HouseSettingPersistenceTest {
                         .and("lineNumber", 2)
                         .fetchOne()
                         .block(WAIT);
-        var bill =
-                com.alibaba.fastjson.JSON.parseObject(
-                        draft.getPayloadJson(), ReceivableEntity.class);
+        var legacyDraft = com.alibaba.fastjson.JSON.parseObject(draft.getPayloadJson());
+        var principal = legacyDraft.remove("periodPrincipalAmount");
+        assertNotNull(principal);
+        legacyDraft.put("contractReceivableAmount", principal);
+        importDrafts.createUpdate()
+                .set("payloadJson", legacyDraft.toJSONString())
+                .where("id", draft.getId())
+                .execute()
+                .block(WAIT);
+        var bill = legacyDraft.toJavaObject(ReceivableEntity.class);
+        assertEquals(new BigDecimal("100.25"), bill.getPeriodPrincipalAmount());
         var invalid = historicalEdit(record, draft, bill, "90.00");
         StepVerifier.create(
                         importEdits
@@ -1765,7 +1817,7 @@ class HouseSettingPersistenceTest {
                 .verify(WAIT);
         assertEquals(
                 draft.getVersion(), importDrafts.findById(draft.getId()).block(WAIT).getVersion());
-        bill.setContractReceivableAmount(new BigDecimal("120.25"));
+        bill.setPeriodPrincipalAmount(new BigDecimal("120.25"));
         var input = historicalEdit(record, draft, bill, "120.00");
         var changed =
                 importEdits
@@ -1775,6 +1827,11 @@ class HouseSettingPersistenceTest {
         assertEquals(draft.getVersion() + 1, changed.line().version());
         assertEquals(record.getVersion() + 1, changed.record().getVersion());
         assertEquals("已校正", changed.line().receivable().getRemark());
+        var visible = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(changed.line().receivable());
+        assertFalse(visible.has("contractReceivableAmount"));
+        assertFalse(visible.has("periodPrincipalAmount"));
+        assertFalse(visible.has("taskName"));
+        assertEquals("120.00", visible.path("actualReceivableAmount").asText());
         assertEquals(0, bills.createQuery().where("projectId", project).count().block(WAIT));
         StepVerifier.create(
                         importEdits
@@ -1856,10 +1913,9 @@ class HouseSettingPersistenceTest {
                 .execute()
                 .block(WAIT);
         tasks.scan(BillingTaskKind.GENERATE, today.plusDays(1)).block(WAIT);
-        tasks.executeReceivable(bill, BillingTaskKind.ACCRUE, today.plusDays(1)).block(WAIT);
         tasks.executeReceivable(bill, BillingTaskKind.LATE_FEE, today.plusDays(1)).block(WAIT);
         var after = bills.findById(bill.getId()).block(WAIT);
-        assertEquals(new BigDecimal("100.25"), after.getContractReceivableAmount());
+        assertEquals(new BigDecimal("100.25"), after.getPeriodPrincipalAmount());
         assertEquals(new BigDecimal("110.00"), after.getActualReceivableAmount());
         assertEquals(new BigDecimal("110.00"), after.getArrears());
         assertEquals(new BigDecimal("10.00"), after.getAdjustmentAmount());
@@ -1980,7 +2036,7 @@ class HouseSettingPersistenceTest {
                 bill.getCalcEndDate(),
                 bill.getAccountPeriod(),
                 bill.getDueDate(),
-                bill.getContractReceivableAmount(),
+                bill.getPeriodPrincipalAmount(),
                 bill.getFeeReductionAmount(),
                 new BigDecimal(actual),
                 "已校正");

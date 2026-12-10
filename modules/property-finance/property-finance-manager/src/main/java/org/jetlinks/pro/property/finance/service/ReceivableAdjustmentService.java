@@ -109,13 +109,10 @@ public class ReceivableAdjustmentService {
                 .set("temporaryDispatchAmount", after.getTemporaryDispatchAmount())
                 .set("feeReductionAmount", after.getFeeReductionAmount())
                 .set("lateFeeReductionAmount", after.getLateFeeReductionAmount())
-                .set("contractReceivableAmount", after.getContractReceivableAmount())
-                .set("accruedReceivableAmount", after.getAccruedReceivableAmount())
                 .set("accruedLateFeeAmount", after.getAccruedLateFeeAmount())
                 .set("finalLateFeeAmount", after.getFinalLateFeeAmount())
                 .set("actualReceivableAmount", after.getActualReceivableAmount())
                 .set("arrears", after.getArrears())
-                .set("accruedAsOfDate", after.getAccruedAsOfDate())
                 .set("calculatedAsOfDate", after.getCalculatedAsOfDate())
                 .set("periodStatus", after.getPeriodStatus())
                 .where("id", before.getId())
@@ -156,14 +153,7 @@ public class ReceivableAdjustmentService {
         var preview = new LinkedHashMap<String, Object>();
         preview.put("delta", result.delta().toPlainString());
         preview.put("formula", result.formula());
-        preview.put("calculationAsOfDate", result.calculationAsOfDate().toString());
         preview.put("businessDate", result.businessDate().toString());
-        preview.put(
-                "referenceBefore",
-                JSON.parseObject(ReceivableService.auditSnapshot(result.referenceBefore())));
-        preview.put(
-                "referenceAfter",
-                JSON.parseObject(ReceivableService.auditSnapshot(result.referenceAfter())));
         preview.put(
                 "effectiveBefore",
                 JSON.parseObject(ReceivableService.auditSnapshot(result.effectiveBefore())));

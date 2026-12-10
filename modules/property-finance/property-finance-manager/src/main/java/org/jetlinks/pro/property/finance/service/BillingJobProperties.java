@@ -17,7 +17,6 @@ public class BillingJobProperties {
     private boolean closeEnabled = false;
     private String zone = ZoneId.systemDefault().getId();
     private LocalTime generateAt = LocalTime.of(0, 0);
-    private LocalTime accrueAt = LocalTime.of(0, 10);
     private LocalTime closeAt = LocalTime.of(0, 20);
     private LocalTime lateFeeAt = LocalTime.of(0, 30);
 }

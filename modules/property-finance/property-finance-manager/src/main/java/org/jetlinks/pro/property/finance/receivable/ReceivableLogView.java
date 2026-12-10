@@ -1,6 +1,7 @@
 package org.jetlinks.pro.property.finance.receivable;
 
 import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
 
 import lombok.Getter;
 import lombok.Setter;
@@ -21,10 +22,22 @@ public class ReceivableLogView extends ReceivableLogEntity {
     public static ReceivableLogView of(ReceivableLogEntity row) {
         var view = new ReceivableLogView();
         BeanUtils.copyProperties(row, view);
-        view.setBefore(JSON.parseObject(row.getBeforeJson()));
-        view.setAfter(JSON.parseObject(row.getAfterJson()));
-        view.setDetail(
-                row.getDetailJson() == null ? Map.of() : JSON.parseObject(row.getDetailJson()));
+        view.setBefore(removeInternalAmounts(JSON.parseObject(row.getBeforeJson())));
+        view.setAfter(removeInternalAmounts(JSON.parseObject(row.getAfterJson())));
+        var detail = JSON.parseObject(row.getDetailJson());
+        var preview = detail == null ? null : detail.getJSONObject("preview");
+        if (preview != null)
+            for (var key : java.util.List.of("referenceBefore", "referenceAfter", "effectiveBefore", "effectiveAfter"))
+                removeInternalAmounts(preview.getJSONObject(key));
+        view.setDetail(detail == null ? Map.of() : detail);
         return view;
+    }
+
+    public static JSONObject removeInternalAmounts(JSONObject amounts) {
+        if (amounts != null) {
+            amounts.remove("contractReceivableAmount");
+            amounts.remove("periodPrincipalAmount");
+        }
+        return amounts;
     }
 }

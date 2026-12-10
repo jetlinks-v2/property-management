@@ -25,16 +25,15 @@ class BillingJobTest {
         var morning = ZonedDateTime.parse("2024-02-15T00:05:00+08:00[Asia/Shanghai]");
         job.poll(morning).block();
         verify(service).scan(BillingTaskKind.GENERATE, LocalDate.of(2024, 2, 15));
-        verify(service, never()).scan(eq(BillingTaskKind.ACCRUE), any());
+        verify(service, never()).scan(eq(BillingTaskKind.LATE_FEE), any());
         job.poll(morning.plusMinutes(30)).block();
-        verify(service).scan(BillingTaskKind.ACCRUE, LocalDate.of(2024, 2, 15));
         verify(service).scan(BillingTaskKind.LATE_FEE, LocalDate.of(2024, 2, 15));
         verify(service, never()).scan(eq(BillingTaskKind.CLOSE), any());
         job.poll(morning.plusHours(1)).block();
-        verify(service, times(3)).scan(any(), any());
-        assertEquals(6, job.getSuccessCount());
+        verify(service, times(2)).scan(any(), any());
+        assertEquals(4, job.getSuccessCount());
         new BillingJob(service, properties).poll(morning.plusHours(5)).block();
-        verify(service, times(6)).scan(any(), any());
+        verify(service, times(4)).scan(any(), any());
     }
 
     @Test

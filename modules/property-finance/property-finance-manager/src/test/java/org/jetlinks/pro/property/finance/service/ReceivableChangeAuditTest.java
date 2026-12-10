@@ -68,10 +68,22 @@ class ReceivableChangeAuditTest extends HouseSettingPersistenceTest {
         assertEquals(
                 source.getActualReceivableAmount(),
                 bills.findById(source.getId()).block(WAIT).getActualReceivableAmount());
+        var legacyPreview = com.alibaba.fastjson.JSON.parseObject(request.getPreviewJson());
+        for (var key : List.of("before", "after")) {
+            var amounts = legacyPreview.getJSONObject(key);
+            amounts.put("contractReceivableAmount", amounts.remove("periodPrincipalAmount"));
+        }
+        changeRows.createUpdate()
+                .set("previewJson", legacyPreview.toJSONString())
+                .where("id", request.getId())
+                .execute()
+                .block(WAIT);
         var detail =
                 changeAudit.detail(project, request.getId()).contextWrite(allowed()).block(WAIT);
         assertEquals("10.00", detail.preview().getString("delta"));
         assertEquals("10.00", detail.input().getString("directAmount"));
+        assertFalse(detail.preview().getJSONObject("before").containsKey("contractReceivableAmount"));
+        assertFalse(detail.preview().getJSONObject("after").containsKey("contractReceivableAmount"));
         var results =
                 Flux.merge(
                                 changeAudit
@@ -313,7 +325,7 @@ class ReceivableChangeAuditTest extends HouseSettingPersistenceTest {
         assertTrue(results.succeeded() > 0);
         var after = bills.findById(source.getId()).block(WAIT);
         assertEquals(new BigDecimal("3.00"), after.getAccruedLateFeeAmount());
-        assertEquals(source.getContractReceivableAmount(), after.getContractReceivableAmount());
+        assertEquals(source.getPeriodPrincipalAmount(), after.getPeriodPrincipalAmount());
         assertEquals(
                 source.getActualReceivableAmount().add(new BigDecimal("3.00")),
                 after.getActualReceivableAmount());

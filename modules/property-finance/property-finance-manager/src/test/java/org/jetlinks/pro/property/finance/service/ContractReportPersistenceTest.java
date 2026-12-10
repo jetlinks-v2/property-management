@@ -122,7 +122,7 @@ class ContractReportPersistenceTest {
         var b = fixture.bill("1", "0");
         bills.createUpdate()
                 .set("contractCode", code)
-                .set("contractReceivableAmount", new BigDecimal(amount))
+                .set("periodPrincipalAmount", new BigDecimal(amount))
                 .set("calcStartDate", start)
                 .set("calcEndDate", end)
                 .where("id", b.getId())
@@ -499,7 +499,7 @@ class ContractReportPersistenceTest {
         rejects(reports.query(input("2024-02")), 409);
         bills.createUpdate()
                 .set("calcEndDate", "2024-02-29")
-                .set("contractReceivableAmount", new BigDecimal("-1"))
+                .set("periodPrincipalAmount", new BigDecimal("-1"))
                 .where("id", b.getId())
                 .execute()
                 .block(WAIT);

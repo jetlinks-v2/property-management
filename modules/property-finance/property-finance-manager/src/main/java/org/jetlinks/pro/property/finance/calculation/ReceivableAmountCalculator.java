@@ -19,17 +19,11 @@ public class ReceivableAmountCalculator {
     private final ChargeFormulaEvaluator evaluator;
     private final BillingProrationService proration;
 
-    public ReceivableAmountSnapshot calculate(ReceivableCalculationContext context, LocalDate accruedAsOf) {
-        validate(context, accruedAsOf);
+    public BigDecimal calculate(ReceivableCalculationContext context) {
+        validate(context);
         ParsedFormula formula = parser.parse(context.getFormulaExpression(), context.getVariableNames());
-        BigDecimal contract = calculateCoverage(context, formula,
+        return calculateCoverage(context, formula,
                 context.getCoveredStart(), context.getCoveredEnd());
-        LocalDate accruedEnd = accruedAsOf.isBefore(context.getCoveredEnd())
-                ? accruedAsOf : context.getCoveredEnd();
-        BigDecimal accrued = accruedEnd.isBefore(context.getCoveredStart())
-                ? BigDecimal.ZERO.setScale(context.getScale(), context.getRoundingMode())
-                : calculateCoverage(context, formula, context.getCoveredStart(), accruedEnd);
-        return new ReceivableAmountSnapshot(contract, accrued, accruedAsOf);
     }
 
     private BigDecimal calculateCoverage(ReceivableCalculationContext context, ParsedFormula formula,
@@ -46,9 +40,9 @@ public class ReceivableAmountCalculator {
                 .setScale(context.getScale(), context.getRoundingMode());
     }
 
-    private void validate(ReceivableCalculationContext context, LocalDate accruedAsOf) {
+    private void validate(ReceivableCalculationContext context) {
         if (context == null || context.getPeriod() == null || context.getCoveredStart() == null
-                || context.getCoveredEnd() == null || accruedAsOf == null) {
+                || context.getCoveredEnd() == null) {
             throw new IllegalArgumentException("应收计算账期和日期不能为空");
         }
         if (context.getCoveredStart().isAfter(context.getCoveredEnd())

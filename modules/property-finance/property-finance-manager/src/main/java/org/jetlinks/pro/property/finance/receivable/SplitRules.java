@@ -27,12 +27,9 @@ public class SplitRules {
     public Amounts amounts(ReceivableEntity row, LocalDate split, Integer scale) {
         var start = LocalDate.parse(row.getCalcStartDate());
         var end = LocalDate.parse(row.getCalcEndDate());
-        var accrued = LocalDate.parse(row.getAccruedAsOfDate());
-        var through =
-                "CLOSED".equals(row.getPeriodStatus()) || accrued.isAfter(end) ? end : accrued;
         if (split == null
                 || split.isBefore(start)
-                || !split.isBefore(through)
+                || !split.isBefore(end)
                 || scale == null
                 || scale < 0
                 || scale > 2
@@ -41,7 +38,7 @@ public class SplitRules {
                 row.getActualReceivableAmount()
                         .multiply(BigDecimal.valueOf(ChronoUnit.DAYS.between(start, split) + 1))
                         .divide(
-                                BigDecimal.valueOf(ChronoUnit.DAYS.between(start, through) + 1),
+                                BigDecimal.valueOf(ChronoUnit.DAYS.between(start, end) + 1),
                                 scale,
                                 SettingRules.rounding(SettingRules.standard(row.getSnapshotJson())))
                         .setScale(2);
@@ -94,13 +91,7 @@ public class SplitRules {
             snapshot.put("principalRootStart", source.getCalcStartDate());
         row.setSnapshotJson(snapshot.toJSONString());
         var standard = SettingRules.standard(row.getSnapshotJson());
-        var principal =
-                calculation.principal(row, standard, LocalDate.parse(source.getAccruedAsOfDate()));
-        row.setContractReceivableAmount(principal.getContractReceivableAmount());
-        row.setAccruedReceivableAmount(
-                "CLOSED".equals(source.getPeriodStatus())
-                        ? principal.getContractReceivableAmount()
-                        : principal.getAccruedReceivableAmount());
+        row.setPeriodPrincipalAmount(calculation.principal(row, standard));
         row.setAssessmentAmount(
                 part(
                         source.getAssessmentAmount(),
@@ -135,7 +126,7 @@ public class SplitRules {
                 row.getAccruedLateFeeAmount().subtract(row.getLateFeeReductionAmount()));
         // 调整金额承担本金累计舍入与旧日期分配之间的补差；两子账补差相抵，所有费用总额不丢失。
         row.setAdjustmentAmount(
-                target.subtract(row.getAccruedReceivableAmount())
+                target.subtract(row.getPeriodPrincipalAmount())
                         .subtract(row.getAssessmentAmount())
                         .subtract(row.getTemporaryDispatchAmount())
                         .add(row.getFeeReductionAmount())

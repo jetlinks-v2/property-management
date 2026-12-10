@@ -67,7 +67,7 @@ final class ReceivableDrafts {
         row.setSplit(false);
         var wrapper = new BeanWrapperImpl(row);
         for (var field : wrapper.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
+            if (field.getPropertyType() == BigDecimal.class && !field.getName().equals("periodPrincipalAmount"))
                 wrapper.setPropertyValue(field.getName(), BigDecimal.ZERO);
         return row;
     }

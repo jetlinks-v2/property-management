@@ -235,7 +235,6 @@ class PrepayQuotePersistenceTest {
                             .draft();
             row.setId(UUID.randomUUID().toString());
             StandardPersistenceTest.initialize(row);
-            row.setAccruedAsOfDate(DATE.toString());
             row.setCalculatedAsOfDate(DATE.toString());
             row.setDeleted(month == 3);
             row.setSplit(month == 4);

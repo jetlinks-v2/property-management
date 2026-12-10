@@ -29,23 +29,22 @@ class SplitRulesTest {
     }
 
     @Test
-    void legacyAccruedDaysRoundingLeavesTheRemainderWithSecondPart() {
+    void fullIntervalRoundingLeavesTheRemainderWithSecondPart() {
         var row = new AdjustmentRulesTest().bill();
         row.setCalcStartDate("2026-09-01");
         row.setCalcEndDate("2026-09-30");
-        row.setAccruedAsOfDate("2026-09-28");
         row.setActualReceivableAmount(new BigDecimal("1829.30"));
         var amounts = rules.amounts(row, LocalDate.of(2026, 9, 16), 0);
-        assertEquals(new BigDecimal("1045.00"), amounts.first());
-        assertEquals(new BigDecimal("784.30"), amounts.second());
+        assertEquals(new BigDecimal("976.00"), amounts.first());
+        assertEquals(new BigDecimal("853.30"), amounts.second());
         assertEquals(row.getActualReceivableAmount(), amounts.first().add(amounts.second()));
     }
 
     @Test
-    void splitDateMustLeaveTwoAccruedPartsAndRoundedAmountsMustBePositive() {
+    void splitDateMustLeaveTwoPartsAndRoundedAmountsMustBePositive() {
         var row = new AdjustmentRulesTest().bill();
         assertThrows(
-                RuntimeException.class, () -> rules.amounts(row, LocalDate.of(2024, 2, 15), 2));
+                RuntimeException.class, () -> rules.amounts(row, LocalDate.of(2024, 2, 29), 2));
         assertThrows(RuntimeException.class, () -> rules.amounts(row, LocalDate.of(2024, 2, 9), 2));
         row.setActualReceivableAmount(new BigDecimal("0.01"));
         assertThrows(
@@ -94,7 +93,7 @@ class SplitRulesTest {
                         source,
                         standard,
                         date,
-                        org.jetlinks.pro.property.finance.setting.BillingTaskKind.ACCRUE);
+                        org.jetlinks.pro.property.finance.setting.BillingTaskKind.LATE_FEE);
                 children.forEach(
                         child ->
                                 calculation.calculate(
@@ -102,16 +101,16 @@ class SplitRulesTest {
                                         standard,
                                         date,
                                         org.jetlinks.pro.property.finance.setting.BillingTaskKind
-                                                .ACCRUE));
+                                                .LATE_FEE));
                 assertEquals(
                         source.getActualReceivableAmount(),
                         children.stream()
                                 .map(r -> r.getActualReceivableAmount())
                                 .reduce(BigDecimal.ZERO, BigDecimal::add));
                 assertEquals(
-                        source.getContractReceivableAmount(),
+                        source.getPeriodPrincipalAmount(),
                         children.stream()
-                                .map(r -> r.getContractReceivableAmount())
+                                .map(r -> r.getPeriodPrincipalAmount())
                                 .reduce(BigDecimal.ZERO, BigDecimal::add));
             }
         }

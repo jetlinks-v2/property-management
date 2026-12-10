@@ -93,6 +93,24 @@ public class HouseSettingController {
         return service.nextVersion(projectId, id, input, LocalDate.now());
     }
 
+    @PostMapping("/{id}/_renew")
+    @ResourceAction(id = "save", name = "保存")
+    public Mono<HouseSettingService.SaveResult> renew(
+            @PathVariable String projectId,
+            @PathVariable String id,
+            @RequestBody HouseSettingService.RenewalInput input) {
+        return service.renew(projectId, id, input, LocalDate.now(), false);
+    }
+
+    @PutMapping("/{id}/_renew")
+    @ResourceAction(id = "save", name = "保存")
+    public Mono<HouseSettingService.SaveResult> editRenewal(
+            @PathVariable String projectId,
+            @PathVariable String id,
+            @RequestBody HouseSettingService.RenewalInput input) {
+        return service.renew(projectId, id, input, LocalDate.now(), true);
+    }
+
     @PostMapping("/{id}/_stop")
     @ResourceAction(id = "save", name = "保存")
     public Mono<SettingView> stop(

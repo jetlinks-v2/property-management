@@ -113,7 +113,6 @@ class CashierPersistenceTest {
         row.setCalcStartDate("2024-02-01");
         row.setCalcEndDate("2024-02-29");
         row.setDueDate("2024-02-29");
-        row.setAccruedAsOfDate(DATE.toString());
         row.setCalculatedAsOfDate(DATE.toString());
         row.setPeriodStatus("CLOSED");
         row.setMoneyScale(2);
@@ -123,8 +122,7 @@ class CashierPersistenceTest {
         row.setBankCollectionLocked(false);
         row.setLateFeeLocked(false);
         row.setFinancialClosed(false);
-        row.setContractReceivableAmount(new BigDecimal("100.00"));
-        row.setAccruedReceivableAmount(new BigDecimal("100.00"));
+        row.setPeriodPrincipalAmount(new BigDecimal("100.00"));
         row.setActualReceivableAmount(new BigDecimal("100.00"));
         row.setArrears(new BigDecimal("100.00"));
         row.setSnapshotJson(

@@ -208,7 +208,7 @@ public class HistoricalImportEditService {
             String calcEndDate,
             String accountPeriod,
             String dueDate,
-            BigDecimal contractReceivableAmount,
+            BigDecimal originalAmount,
             BigDecimal feeReductionAmount,
             BigDecimal actualReceivableAmount,
             String remark) {
@@ -221,7 +221,7 @@ public class HistoricalImportEditService {
             var period = required(accountPeriod, row, "应收账期");
             if (!period.matches("[0-9]{4}-(0[1-9]|1[0-2])"))
                 throw HistoricalWorkbook.rowError(row, "应收账期", "historical_period_invalid");
-            var original = money(contractReceivableAmount, row, "原应收");
+            var original = money(originalAmount, row, "原应收");
             var reduction = money(feeReductionAmount, row, "减免金额");
             var actual = money(actualReceivableAmount, row, "实际应收");
             if (original.subtract(reduction).compareTo(actual) != 0)

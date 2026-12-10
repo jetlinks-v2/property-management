@@ -318,7 +318,8 @@ public class ReceivableService {
         var wrapper = new org.springframework.beans.BeanWrapperImpl(row);
         for (var field : wrapper.getPropertyDescriptors()) {
             // Jackson注解不约束FastJSON；审计显式排除原始快照，并把金额转为精确文本。
-            if (Set.of("class", "snapshotJson", "tenantId").contains(field.getName())) continue;
+            if (Set.of("class", "snapshotJson", "tenantId", "periodPrincipalAmount", "calculatedAsOfDate")
+                    .contains(field.getName())) continue;
             var value = wrapper.getPropertyValue(field.getName());
             snapshot.put(
                     field.getName(),

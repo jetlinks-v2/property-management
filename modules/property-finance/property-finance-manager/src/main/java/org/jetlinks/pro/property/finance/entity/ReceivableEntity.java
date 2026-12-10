@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.entity;
 
+import com.alibaba.fastjson.annotation.JSONField;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
@@ -133,9 +134,7 @@ public class ReceivableEntity extends FinanceEntity {
     @Column(length = 10, nullable = false)
     private String dueDate;
 
-    @Column(length = 10, nullable = false)
-    private String accruedAsOfDate;
-
+    @JsonIgnore
     @Column(length = 10, nullable = false)
     private String calculatedAsOfDate;
 
@@ -172,13 +171,11 @@ public class ReceivableEntity extends FinanceEntity {
     @Column(length = 10)
     private String paidDate;
 
-    @JsonSerialize(using = ToStringSerializer.class)
-    @Column(precision = 20, scale = 2, nullable = false)
-    private BigDecimal contractReceivableAmount;
-
-    @JsonSerialize(using = ToStringSerializer.class)
-    @Column(precision = 20, scale = 2, nullable = false)
-    private BigDecimal accruedReceivableAmount;
+    // 沿用已入账数据的物理列，完整账期本金仅用于内部核算。
+    @JsonIgnore
+    @JSONField(alternateNames = {"contractReceivableAmount"})
+    @Column(name = "contract_receivable_amount", precision = 20, scale = 2, nullable = false)
+    private BigDecimal periodPrincipalAmount;
 
     @JsonSerialize(using = ToStringSerializer.class)
     @Column(precision = 20, scale = 2, nullable = false)
