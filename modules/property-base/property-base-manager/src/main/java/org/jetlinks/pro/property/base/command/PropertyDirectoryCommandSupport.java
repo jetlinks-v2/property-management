@@ -12,7 +12,6 @@ import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
-import org.jetlinks.pro.property.base.entity.PropertyOrganizationEntity;
 import org.jetlinks.pro.property.base.entity.PropertyUserEntity;
 import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
@@ -30,7 +29,6 @@ import java.util.List;
 @Component @Authorize @RequiredArgsConstructor
 @CommandService(id = QueryPropertyUsersCommand.SERVICE_ID, name = "物业基础目录", description = "项目、身份与空间归属的只读公共契约")
 public class PropertyDirectoryCommandSupport {
-    private final ReactiveRepository<PropertyOrganizationEntity, String> organizations;
     private final ReactiveRepository<PropertyUserEntity, String> users;
     private final ArchiveScope archive;
     private final AssetManager assetManager;
@@ -38,41 +36,33 @@ public class PropertyDirectoryCommandSupport {
 
     @CommandHandler(name = "查询物业项目")
     public Flux<PropertyOrganizationInfo> projects(QueryPropertyProjectsCommand command) {
-        return readableProjects(null).map(row -> {
-            var info = new PropertyOrganizationInfo();
-            info.setId(row.getId()); info.setName(row.getName()); info.setParentId(row.getParentId());
-            info.setCode(row.getCode()); info.setSortIndex(row.getSortIndex());
-            info.setOrganizationType(row.getOrganizationType()); info.setChildren(List.of());
-            return info;
-        });
+        return tenantAssets().flatMapMany(tenant -> tenant.filter(
+                        archive.projects().flatMapMany(Flux::fromIterable),
+                        ArchiveScope.ORGANIZATION, ArchiveScope.ProjectOption::organizationId,
+                        false, CrudAssetPermission.read))
+                .map(project -> {
+                    var info = new PropertyOrganizationInfo();
+                    info.setId(project.id());
+                    info.setName(project.name());
+                    info.setChildren(List.of());
+                    return info;
+                });
     }
 
-    /** 同模块精确校验沿用目录的资产与租户交集，不枚举无关项目，也不开放新的远程命令。 */
     public Mono<Void> assertProject(String projectId) {
-        if (projectId == null || projectId.isBlank()) return Mono.error(new AccessDenyException());
-        return readableProjects(projectId).next()
-            .switchIfEmpty(Mono.error(new AccessDenyException())).then();
+        return tenantProject(projectId).then();
     }
 
-    /**
-     * pm 组织镜像不含 Cloud 的 s_organization，不能在镜像 SQL 中展开 organization 资产条件。
-     * 通过资产服务批量过滤后再与可信租户取交集；命令只返回授权目录，不在消费方复制基础表。
-     */
-    private Flux<PropertyOrganizationEntity> readableProjects(String projectId) {
-        var query = QueryParamEntity.newQuery().where("deleted", false).and("organizationType", "project")
-            .when(projectId != null, q -> q.and("id", projectId))
-            .orderByAsc("name").orderByAsc("id").noPaging().getParam();
-        return archive.authenticated()
-            .then(TenantHolder.currentId().switchIfEmpty(Mono.error(new AccessDenyException())))
-            .flatMapMany(tenant -> {
-                Flux<PropertyOrganizationEntity> candidates = organizations.createQuery().setParam(query).fetch()
-                    .take(20_001).collectList().flatMapMany(rows -> rows.size() > 20_000
-                        ? Flux.error(ArchiveScope.error("too_many", 400)) : Flux.fromIterable(rows));
-                return new TenantAssetsHolder(List.of(tenant), assetManager).filter(
-                    AssetsHolder.filterAssets(candidates, ArchiveScope.ORGANIZATION,
-                        PropertyOrganizationEntity::getId, CrudAssetPermission.read),
-                    ArchiveScope.ORGANIZATION, PropertyOrganizationEntity::getId, false, CrudAssetPermission.read);
-            });
+    private Mono<ArchiveScope.Project> tenantProject(String projectId) {
+        return tenantAssets().flatMap(tenant -> tenant.filter(
+                        archive.project(projectId).flux(), ArchiveScope.ORGANIZATION,
+                        project -> project.organization().getId(), false, CrudAssetPermission.read)
+                .next().switchIfEmpty(Mono.error(new AccessDenyException())));
+    }
+
+    private Mono<TenantAssetsHolder> tenantAssets() {
+        return TenantHolder.currentId().switchIfEmpty(Mono.error(new AccessDenyException()))
+                .map(tenant -> new TenantAssetsHolder(List.of(tenant), assetManager));
     }
 
     @CommandHandler(name = "查询物业用户身份")
@@ -109,15 +99,18 @@ public class PropertyDirectoryCommandSupport {
 
     @CommandHandler(name = "查询项目空间")
     public Flux<PropertySpaceInfo> spaces(QueryPropertySpacesCommand command) {
-        // 组织归属由基础模块唯一计算；调用方不能用旧的逐节点标签扩展绑定范围。
-        return readableProjects(command.getProjectId()).next()
-            .switchIfEmpty(Mono.error(new AccessDenyException()))
-            .then(archive.spaces(command.getProjectId(), null, CrudAssetPermission.read))
-            .flatMapMany(Flux::fromIterable).map(row -> {
-                var info = new PropertySpaceInfo(); info.setId(row.getId()); info.setName(row.getName());
-                info.setParentId(row.getParentId()); info.setRootId(row.getRootId());
-                info.setOrganizationId(command.getProjectId()); info.setFullName(row.getFullName()); info.setLeaf(row.getLeaf());
-                return info;
-            });
+        return tenantProject(command.getProjectId()).flatMapMany(project ->
+                archive.spaces(project, null, CrudAssetPermission.read).flatMapMany(Flux::fromIterable)
+                        .map(row -> {
+                            var info = new PropertySpaceInfo();
+                            info.setId(row.getId());
+                            info.setName(row.getName());
+                            info.setParentId(row.getParentId());
+                            info.setRootId(row.getRootId());
+                            info.setOrganizationId(project.organization().getId());
+                            info.setFullName(row.getFullName());
+                            info.setLeaf(row.getLeaf());
+                            return info;
+                        }));
     }
 }

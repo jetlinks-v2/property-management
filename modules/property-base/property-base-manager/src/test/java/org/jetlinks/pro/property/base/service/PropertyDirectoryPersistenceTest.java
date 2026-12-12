@@ -54,6 +54,8 @@ class PropertyDirectoryPersistenceTest {
 
     @Autowired ReactiveRepository<PropertyOrganizationEntity, String> organizations;
     @Autowired AssetManager assets;
+    @Autowired ReactiveRepository<PropertySpaceEntity, String> spaces;
+    @Autowired ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
     @Autowired ReactiveRepository<PropertyUserEntity, String> users;
     @Autowired PropertyUserService userService;
     @Autowired DatabaseClient database;
@@ -66,10 +68,14 @@ class PropertyDirectoryPersistenceTest {
             .block(OrganizationPersistenceTest.TIMEOUT);
         users.deleteById(users.createQuery().fetch().map(PropertyUserEntity::getId))
             .block(OrganizationPersistenceTest.TIMEOUT);
+        bindings.deleteById(bindings.createQuery().fetch().map(PropertySpaceBindingEntity::getId))
+            .block(OrganizationPersistenceTest.TIMEOUT);
+        spaces.deleteById(spaces.createQuery().fetch().map(PropertySpaceEntity::getId))
+            .block(OrganizationPersistenceTest.TIMEOUT);
         cloudAssets.clear();
         reset(assets);
         when(assets.getAssets(any(AssetType.class), anyCollection())).thenAnswer(call -> {
-            assertTrue(Set.of("organization", "user").contains(call.<AssetType>getArgument(0).getId()));
+            assertTrue(Set.of("organization", "user", "space").contains(call.<AssetType>getArgument(0).getId()));
             Collection<?> ids = call.getArgument(1);
             return Flux.fromIterable(ids).map(Object::toString).filter(cloudAssets::containsKey).map(cloudAssets::get);
         });
@@ -87,10 +93,15 @@ class PropertyDirectoryPersistenceTest {
             .map((row, meta) -> row.get("n", Long.class)).one().block();
         assertEquals(0L, count);
 
-        StepVerifier.create(command().contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
-            .assertNext(project -> assertEquals("allowed", project.getId())).verifyComplete();
+        StepVerifier.create(command().map(PropertyOrganizationInfo::getId).collectList()
+                .contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
+            .assertNext(ids -> {
+                assertEquals(2, ids.size());
+                assertEquals(Set.of("root-allowed", "root-external"), Set.copyOf(ids));
+            }).verifyComplete();
         // 归属在下一次命令即时生效，不在报修中维护第二套项目镜像或缓存授权列表。
         cloudAssets.put("allowed", asset("allowed", "reader", "tenant-b"));
+        cloudAssets.put("external", asset("external", "reader", "tenant-b"));
         StepVerifier.create(command().contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
             .verifyComplete();
     }
@@ -100,7 +111,7 @@ class PropertyDirectoryPersistenceTest {
         StepVerifier.create(command().contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
             .verifyComplete();
         add("forbidden", "someone-else", "tenant-a", OrganizationType.project, false);
-        var request = new QueryPropertySpacesCommand(); request.setProjectId("forbidden");
+        var request = new QueryPropertySpacesCommand(); request.setProjectId("root-forbidden");
         StepVerifier.create(directory.spaces(request).contextWrite(access())
             .contextWrite(TenantHolder.makeCurrent("tenant-a"))).expectError(AccessDenyException.class).verify();
         StepVerifier.create(directory.projects(new QueryPropertyProjectsCommand()).contextWrite(access()))
@@ -108,19 +119,26 @@ class PropertyDirectoryPersistenceTest {
     }
 
     @Test
-    void exactProjectCheckKeepsAssetTenantTypeAndDeletionBoundaries() {
+    void exactProjectCheckKeepsAssetTenantAndDeletionBoundaries() {
         add("allowed", "reader", "tenant-a", OrganizationType.project, false);
         add("foreign", "reader", "tenant-b", OrganizationType.project, false);
         add("denied", "someone-else", "tenant-a", OrganizationType.project, false);
         add("deleted", "reader", "tenant-a", OrganizationType.project, true);
         add("external", "reader", "tenant-a", OrganizationType.external, false);
-        StepVerifier.create(directory.assertProject("allowed").contextWrite(access())
+        StepVerifier.create(directory.assertProject("root-allowed").contextWrite(access())
             .contextWrite(TenantHolder.makeCurrent("tenant-a"))).verifyComplete();
-        for (String id : List.of("foreign", "denied", "deleted", "external", "missing", "")) {
+        StepVerifier.create(directory.assertProject("root-external").contextWrite(access())
+            .contextWrite(TenantHolder.makeCurrent("tenant-a"))).verifyComplete();
+        for (String id : List.of("root-foreign", "root-denied")) {
             StepVerifier.create(directory.assertProject(id).contextWrite(access())
                 .contextWrite(TenantHolder.makeCurrent("tenant-a"))).expectError(AccessDenyException.class).verify();
         }
-        StepVerifier.create(directory.assertProject("allowed").contextWrite(access())).expectError(AccessDenyException.class).verify();
+        for (String id : List.of("root-deleted", "missing", "allowed")) {
+            StepVerifier.create(directory.assertProject(id).contextWrite(access())
+                .contextWrite(TenantHolder.makeCurrent("tenant-a")))
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        }
+        StepVerifier.create(directory.assertProject("root-allowed").contextWrite(access())).expectError(AccessDenyException.class).verify();
     }
 
     @Test
@@ -250,6 +268,17 @@ class PropertyDirectoryPersistenceTest {
         row.setOrganizationType(type); row.setVersion(0L); row.setDeleted(deleted);
         organizations.save(row).block(OrganizationPersistenceTest.TIMEOUT);
         cloudAssets.put(id, asset(id, creator, tenant));
+        var rootId = "root-" + id;
+        spaces.insert(SpaceSnapshot.from(List.of(SpaceSnapshotTest.node(rootId, null, id))).get(rootId))
+            .block(OrganizationPersistenceTest.TIMEOUT);
+        var binding = new PropertySpaceBindingEntity();
+        binding.setId(rootId);
+        binding.setOrganizationId(id);
+        binding.setVersion(0L);
+        binding.setDeleted(false);
+        bindings.insert(binding).block(OrganizationPersistenceTest.TIMEOUT);
+        cloudAssets.put(rootId, new DefaultAsset(rootId, id, ArchiveScope.SPACE)
+            .withOption("creatorId", creator).withOption("tenantId", tenant));
     }
 
     private Asset asset(String id, String creator, String tenant) {
@@ -275,10 +304,5 @@ class PropertyDirectoryPersistenceTest {
             };
         }
         @Bean AssetManager assets() { return mock(AssetManager.class); }
-        @Bean ArchiveScope archive(ReactiveRepository<PropertyOrganizationEntity, String> organizations,
-            ReactiveRepository<PropertySpaceBindingEntity, String> bindings,
-            ReactiveRepository<PropertySpaceEntity, String> spaces) {
-            return new ArchiveScope(organizations, bindings, spaces);
-        }
     }
 }

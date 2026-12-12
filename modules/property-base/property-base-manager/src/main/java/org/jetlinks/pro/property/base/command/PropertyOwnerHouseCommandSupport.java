@@ -13,7 +13,6 @@ import org.jetlinks.pro.assets.AssetManager;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.base.entity.*;
-import org.jetlinks.pro.property.base.organization.OrganizationType;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
@@ -67,48 +66,42 @@ public class PropertyOwnerHouseCommandSupport {
                             if (rows.size() > 1000)
                                 return Mono.error(ArchiveScope.error("too_many", 400));
                             if (rows.isEmpty()) return Mono.just(List.of());
+                            var projectIds = rows.stream().map(PropertyCustomerEntity::getProjectId).distinct().toList();
                             return TenantHolder.currentId()
                                     .switchIfEmpty(Mono.error(new AccessDenyException()))
-                                    .flatMap(
-                                            tenant ->
-                                                    new TenantAssetsHolder(
-                                                                    List.of(tenant), assetManager)
-                                                            .filter(
-                                                                    organizations
-                                                                            .createQuery()
-                                                                            .in(
-                                                                                    "id",
-                                                                                    rows.stream()
-                                                                                            .map(
-                                                                                                    PropertyCustomerEntity
-                                                                                                            ::getProjectId)
-                                                                                            .distinct()
-                                                                                            .toList())
-                                                                            .and("deleted", false)
-                                                                            .and(
-                                                                                    "organizationType",
-                                                                                    OrganizationType
-                                                                                            .project)
-                                                                            .fetch(),
-                                                                    ArchiveScope.ORGANIZATION,
-                                                                    PropertyOrganizationEntity
-                                                                            ::getId,
-                                                                    false,
-                                                                    CrudAssetPermission.read)
-                                                            .collectMap(
-                                                                    PropertyOrganizationEntity
-                                                                            ::getId)
-                                                            .flatMap(
-                                                                    projects ->
-                                                                            links(
-                                                                                    rows, projects,
-                                                                                    command)));
+                                    .flatMap(tenant -> projects(projectIds, tenant))
+                                    .flatMap(projects -> links(rows, projects, command));
                         });
+    }
+
+    private Mono<Map<String, PropertySpaceEntity>> projects(List<String> ids, String tenant) {
+        return bindings.createQuery().in("id", ids).and("deleted", false)
+                .notNull("organizationId").fetch().collectList()
+                .flatMap(linked -> {
+                    if (linked.isEmpty()) return Mono.just(Map.of());
+                    var organizationIds = linked.stream()
+                            .map(PropertySpaceBindingEntity::getOrganizationId).distinct().toList();
+                    return new TenantAssetsHolder(List.of(tenant), assetManager)
+                            .filter(organizations.createQuery().in("id", organizationIds)
+                                            .and("deleted", false).fetch(),
+                                    ArchiveScope.ORGANIZATION, PropertyOrganizationEntity::getId,
+                                    false, CrudAssetPermission.read)
+                            .map(PropertyOrganizationEntity::getId)
+                            .collect(java.util.stream.Collectors.toSet())
+                            .flatMap(allowed -> {
+                                var roots = linked.stream().filter(row -> allowed.contains(row.getOrganizationId()))
+                                        .map(PropertySpaceBindingEntity::getId).toList();
+                                if (roots.isEmpty()) return Mono.just(Map.of());
+                                return spaces.createQuery().in("id", roots)
+                                        .isNull("parentId").and("deleted", false).fetch()
+                                        .collectMap(PropertySpaceEntity::getId);
+                            });
+                });
     }
 
     private Mono<List<PropertyOwnerHouse>> links(
             List<PropertyCustomerEntity> rows,
-            Map<String, PropertyOrganizationEntity> projects,
+            Map<String, PropertySpaceEntity> projects,
             QueryCurrentPropertyHousesCommand command) {
         if (projects.isEmpty()) return Mono.just(List.of());
         var byId = new HashMap<String, PropertyCustomerEntity>();
@@ -143,7 +136,7 @@ public class PropertyOwnerHouseCommandSupport {
     private Mono<PropertyOwnerHouse> load(
             PropertyCustomerRelationshipEntity link,
             PropertyCustomerEntity customer,
-            PropertyOrganizationEntity project) {
+            PropertySpaceEntity project) {
         if (!customer.getProjectId().equals(link.getProjectId())) return Mono.empty();
         return Mono.zip(
                         houses.createQuery()
@@ -159,15 +152,9 @@ public class PropertyOwnerHouseCommandSupport {
                         pair -> {
                             var house = pair.getT1();
                             var space = pair.getT2();
-                            if (!house.getRootId().equals(space.getRootId())) return Mono.empty();
-                            return bindings.createQuery()
-                                    .where("id", space.getRootId())
-                                    .and("organizationId", project.getId())
-                                    .and("deleted", false)
-                                    .fetchOne()
-                                    .flatMap(
-                                            binding ->
-                                                    ancestors(space, new HashSet<>())
+                            if (!project.getId().equals(space.getRootId())
+                                    || !project.getId().equals(house.getRootId())) return Mono.empty();
+                            return ancestors(space, new HashSet<>())
                                                             .map(
                                                                     path -> {
                                                                         var info =
@@ -223,7 +210,7 @@ public class PropertyOwnerHouseCommandSupport {
                                                                                         List.of(
                                                                                                 payer)),
                                                                                 path);
-                                                                    }));
+                                                                    });
                         });
     }
 

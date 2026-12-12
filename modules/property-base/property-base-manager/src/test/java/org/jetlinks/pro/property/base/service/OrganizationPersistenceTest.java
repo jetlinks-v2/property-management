@@ -514,7 +514,7 @@ class OrganizationPersistenceTest {
     }
 
     @SpringBootConfiguration
-    @Import({PropertyOrganizationCommandSupport.class, CommandServiceEndpointRegister.class})
+    @Import({ArchiveScope.class, PropertyOrganizationCommandSupport.class, CommandServiceEndpointRegister.class})
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableEasyormRepository("org.jetlinks.pro.property.base.entity")
     @ImportAutoConfiguration({

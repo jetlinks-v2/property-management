@@ -78,7 +78,7 @@ class OwnerHousePersistenceTest {
         projects.save(project).block();
         var customer = new PropertyCustomerEntity();
         customer.setId("customer");
-        customer.setProjectId("project");
+        customer.setProjectId("root");
         customer.setUserId("owner");
         customer.setCustomerType("person");
         customer.setName("住户");
@@ -111,7 +111,7 @@ class OwnerHousePersistenceTest {
         bindings.save(binding).block();
         var house = new PropertyHouseEntity();
         house.setId("room");
-        house.setProjectId("project");
+        house.setProjectId("root");
         house.setRootId("root");
         house.setHouseType("commercial");
         house.setHouseState("occupied");
@@ -121,7 +121,7 @@ class OwnerHousePersistenceTest {
         houses.save(house).block();
         var link = new PropertyCustomerRelationshipEntity();
         link.setId("link");
-        link.setProjectId("project");
+        link.setProjectId("root");
         link.setSpaceId("room");
         link.setCustomerId("customer");
         link.setStartTime(1L);

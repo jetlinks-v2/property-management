@@ -33,19 +33,26 @@ class ArchiveExcelControllerTest {
             new ArchiveExcelService(scope, houses, customers, users, dictionary);
     final WebTestClient client =
             WebTestClient.bindToController(
-                            new PropertyHouseController(houses, excel, scope, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)),
-                            new PropertyCustomerController(customers, excel, scope, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)))
+                            new PropertyHouseController(houses, excel, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)),
+                            new PropertyCustomerController(customers, excel, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)))
                     .build();
 
     @BeforeEach
     void fixtures() {
         when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
-        doCallRealMethod().when(scope).forArchive(eq("project"), isNull(), any());
         when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         when(dictionary.items("house-type"))
                 .thenReturn(Mono.just(List.of(item("house-type", "住宅", "residential"))));
         when(dictionary.items("house-state"))
                 .thenReturn(Mono.just(List.of(item("house-state", "自住", "occupied"))));
+    }
+
+    @Test
+    void archiveTemplateRequiresProjectId() {
+        client.get().uri("/property/house/template.xlsx?rootId=space-root")
+                .exchange().expectStatus().isBadRequest();
+        client.get().uri("/property/customer/template.xlsx?rootId=space-root&customerType=person")
+                .exchange().expectStatus().isBadRequest();
     }
 
     @Test

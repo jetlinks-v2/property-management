@@ -44,15 +44,16 @@ class PropertyHouseholdPersistenceTest {
         spaces.deleteById(spaces.createQuery().fetch().map(PropertySpaceEntity::getId)).block();
         bindings.deleteById(bindings.createQuery().fetch().map(PropertySpaceBindingEntity::getId)).block();
         organizations.deleteById(organizations.createQuery().fetch().map(PropertyOrganizationEntity::getId)).block();
-        reset(directory);var project=new PropertyOrganizationInfo();project.setId("project");
+        reset(directory);var project=new PropertyOrganizationInfo();project.setId("root");
         when(directory.projects(any())).thenReturn(Flux.just(project));
-        when(directory.assertProject(anyString())).thenAnswer(call -> "project".equals(call.getArgument(0))
+        when(directory.assertProject(anyString())).thenAnswer(call -> "root".equals(call.getArgument(0))
             ? Mono.empty() : Mono.error(new AccessDenyException()));
         var org=new PropertyOrganizationEntity();org.setId("project");org.setName("项目");org.setVersion(0L);org.setDeleted(false);org.setOrganizationType(OrganizationType.project);organizations.insert(org).block();
         var root=new PropertySpaceBindingEntity();root.setId("root");root.setOrganizationId("project");root.setVersion(0L);root.setDeleted(false);bindings.insert(root).block();
+        spaces.insert(SpaceSnapshot.from(List.of(SpaceSnapshotTest.node("root", null, "项目"))).get("root")).block();
         for(String id:List.of("house","denied")){
             var space=new PropertySpaceEntity();space.setId(id);space.setName(id);space.setFullName(id);space.setRootId("root");space.setLeaf(true);space.setDeleted(false);spaces.insert(space).block();
-            var house=new PropertyHouseEntity();house.setId(id);house.setProjectId("project");house.setRootId("root");house.setHouseType("residential");house.setHouseState("delivered");house.setBillingArea(BigDecimal.TEN);house.setVersion(0L);house.setDeleted(false);houses.insert(house).block();
+            var house=new PropertyHouseEntity();house.setId(id);house.setProjectId("root");house.setRootId("root");house.setHouseType("residential");house.setHouseState("delivered");house.setBillingArea(BigDecimal.TEN);house.setVersion(0L);house.setDeleted(false);houses.insert(house).block();
         }
         person("alice");person("bob");relationship("alice-live","alice","house",false,null,1L);relationship("bob-live","bob","house",false,null,1L);
         relationship("alice-ended","alice","house",false,2L,1L);relationship("alice-deleted","alice","house",true,null,1L);
@@ -78,12 +79,12 @@ class PropertyHouseholdPersistenceTest {
         StepVerifier.create(support.query(query).contextWrite(access("admin",Set.of("house")))).expectError(AccessDenyException.class).verify();
     }
     @Test void httpControllersPreserveProjectAndDirection() {
-        var customer = new PropertyCustomerController(null, null, null, support);
-        var house = new PropertyHouseController(null, null, null, support);
-        assertEquals(Set.of("house", "denied"), customer.houses("project", "alice")
+        var customer = new PropertyCustomerController(null, null, support);
+        var house = new PropertyHouseController(null, null, support);
+        assertEquals(Set.of("house", "denied"), customer.houses("root", "alice")
             .contextWrite(access("admin", Set.of("house", "denied")))
             .map(row -> row.spaceId()).collect(java.util.stream.Collectors.toSet()).block());
-        assertEquals(Set.of("alice", "bob"), house.customers("project", "house")
+        assertEquals(Set.of("alice", "bob"), house.customers("root", "house")
             .contextWrite(access("admin", Set.of("house")))
             .map(row -> row.customerId()).collect(java.util.stream.Collectors.toSet()).block());
         StepVerifier.create(house.customers("foreign", "house")
@@ -92,14 +93,14 @@ class PropertyHouseholdPersistenceTest {
     @Test void unauthorizedProjectAndDirectoryFailuresDoNotFallback(){
         var query=command(false);query.setProjectId("foreign");
         StepVerifier.create(support.query(query).contextWrite(access("alice",Set.of("house")))).expectError(AccessDenyException.class).verify();
-        when(directory.assertProject("project")).thenReturn(Mono.error(new IllegalStateException("directory unavailable")));
+        when(directory.assertProject("root")).thenReturn(Mono.error(new IllegalStateException("directory unavailable")));
         StepVerifier.create(support.query(command(true)).contextWrite(access("alice",Set.of("house")))).expectErrorMessage("directory unavailable").verify();
     }
-    private QueryPropertyHouseholdsCommand command(boolean mine){var c=new QueryPropertyHouseholdsCommand();c.setProjectId("project");c.setMine(mine);return c;}
-    private void person(String id){var c=new PropertyCustomerEntity();c.setId(id);c.setProjectId("project");c.setUserId(id);c.setCustomerType("person");c.setName("同名");c.setTelephone("13800000000");c.setVersion(0L);c.setDeleted(false);customers.insert(c).block();}
-    private void relationship(String id,String customer,String space,boolean deleted,Long end,Long start){var r=new PropertyCustomerRelationshipEntity();r.setId(id);r.setProjectId("project");r.setCustomerId(customer);r.setSpaceId(space);r.setNature("owner");r.setVersion(0L);r.setDeleted(deleted);r.setStartTime(start);r.setEndTime(end);relations.insert(r).block();}
+    private QueryPropertyHouseholdsCommand command(boolean mine){var c=new QueryPropertyHouseholdsCommand();c.setProjectId("root");c.setMine(mine);return c;}
+    private void person(String id){var c=new PropertyCustomerEntity();c.setId(id);c.setProjectId("root");c.setUserId(id);c.setCustomerType("person");c.setName("同名");c.setTelephone("13800000000");c.setVersion(0L);c.setDeleted(false);customers.insert(c).block();}
+    private void relationship(String id,String customer,String space,boolean deleted,Long end,Long start){var r=new PropertyCustomerRelationshipEntity();r.setId(id);r.setProjectId("root");r.setCustomerId(customer);r.setSpaceId(space);r.setNature("owner");r.setVersion(0L);r.setDeleted(deleted);r.setStartTime(start);r.setEndTime(end);relations.insert(r).block();}
     private Context access(String userId,Set<String> allowed){var holder=mock(AssetsHolder.class);
-        when(holder.assertPermission(anyString(),anyCollection(),any())).thenAnswer(call->{Collection<?> ids=call.getArgument(1);return "organization".equals(call.getArgument(0))||allowed.containsAll(ids)?Mono.empty():Mono.error(new AccessDenyException());});
+        when(holder.assertPermission(anyString(),anyCollection(),any())).thenAnswer(call->{Collection<?> ids=call.getArgument(1);return "organization".equals(call.getArgument(0))||ids.stream().allMatch(id -> "root".equals(id) || allowed.contains(id))?Mono.empty():Mono.error(new AccessDenyException());});
         when(holder.filter(any(Flux.class),any(),any(Function.class),any())).thenAnswer(call->{Flux<PropertySpaceEntity> source=call.getArgument(0);return source.filter(row->allowed.contains(row.getId()));});
         var user=new SimpleUser();user.setId(userId);var auth=new SimpleAuthentication();auth.setUser(user);return Context.of(Authentication.class,auth,AssetsHolder.class,holder);}
     @Import({OrganizationPersistenceTest.Config.class,ArchiveScope.class,PropertyHouseholdCommandSupport.class})

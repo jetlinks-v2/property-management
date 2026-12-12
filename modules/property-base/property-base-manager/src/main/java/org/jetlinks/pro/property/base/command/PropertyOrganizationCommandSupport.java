@@ -27,12 +27,14 @@ import reactor.core.publisher.Flux;
         description = "供物业业务模块查询已标注类型的完整组织树")
 public class PropertyOrganizationCommandSupport {
     private final PropertyOrganizationService organizations;
+    private final org.jetlinks.pro.property.base.service.ArchiveScope scope;
     private final org.springframework.beans.factory.ObjectProvider<org.jetlinks.pro.property.base.service.PropertyProjectSealService> seals;
 
     /** 章与组织树共用组织公开服务，仍由基础服务校验项目类型和read资产权限。 */
     @CommandHandler(name = "获取项目章")
     public reactor.core.publisher.Mono<org.jetlinks.pro.property.base.organization.PropertyProjectSeal> projectSeal(GetPropertyProjectSealCommand command) {
-        return seals.getObject().read(command.getProjectId());
+        return scope.project(command.getProjectId())
+                .flatMap(project -> seals.getObject().read(project.organization().getId()));
     }
 
 

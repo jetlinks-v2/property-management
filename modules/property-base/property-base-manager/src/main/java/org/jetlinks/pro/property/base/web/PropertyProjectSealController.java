@@ -23,10 +23,10 @@ import reactor.core.publisher.Mono;
 /** 专用项目章维护动作，不开放组织通用编辑或文件物理删除能力。 */
 @RestController
 @RequestMapping("/property/organization")
-@Resource(id = "property-organization", name = "物业组织类型配置")
+@Resource(id = "property-organization", name = "物业组织配置")
 @Authorize
 @RequiredArgsConstructor
-@Tag(name = "物业组织类型配置")
+@Tag(name = "物业组织配置")
 public class PropertyProjectSealController {
     private final PropertyProjectSealService seals;
 

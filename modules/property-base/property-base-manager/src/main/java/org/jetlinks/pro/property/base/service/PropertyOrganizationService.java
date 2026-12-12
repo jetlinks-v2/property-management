@@ -45,12 +45,6 @@ public class PropertyOrganizationService {
         return assertAccess(id, CrudAssetPermission.read).then(active(id));
     }
 
-    Mono<Void> validateTypeUpdate(String id, OrganizationType type, long version) {
-        return assertAccess(id, CrudAssetPermission.save).then(typeTarget(id, type))
-                .flatMap(row -> row.getVersion() == version ? Mono.empty()
-                        : Mono.error(new BusinessException.NoStackTrace("error.property_org_version_conflict", 409)));
-    }
-
     private Mono<PropertyOrganizationEntity> typeTarget(String id, OrganizationType type) {
         return active(id).flatMap(old -> {
             if (old.getOrganizationType() == type) return Mono.just(old);

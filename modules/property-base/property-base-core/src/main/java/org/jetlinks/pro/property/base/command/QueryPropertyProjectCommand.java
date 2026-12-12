@@ -8,7 +8,7 @@ import reactor.core.publisher.Mono;
 import java.io.Serial;
 
 /**
- * 按稳定 ID 校验并读取物业项目，不接受名称匹配，不提升调用者的资产权限。 失效、未标注项目、无权限和来源不可用都直接失败，消费模块不得把失败转成可写的本地项目。
+ * 按空间根节点 ID 读取已绑定组织且有权访问的物业项目。
  *
  * @see PropertyProjectInfo
  * @since 2.20.0

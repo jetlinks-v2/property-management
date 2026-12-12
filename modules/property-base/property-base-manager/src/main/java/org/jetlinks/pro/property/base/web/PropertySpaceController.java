@@ -2,13 +2,16 @@ package org.jetlinks.pro.property.base.web;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.web.authorization.annotation.Authorize;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.ResourceAction;
+import org.jetlinks.pro.property.base.service.ArchiveScope;
 import org.jetlinks.pro.property.base.service.PropertySpaceService;
 import org.jetlinks.pro.property.base.service.SpaceSyncService;
 import org.jetlinks.pro.property.base.space.SpaceSyncResult;
@@ -27,12 +30,15 @@ import java.util.List;
 @RequiredArgsConstructor
 public class PropertySpaceController {
     private final PropertySpaceService spaces;
+    private final ArchiveScope scope;
     private final SpaceSyncService sync;
 
     @GetMapping("/_projects")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<List<PropertySpaceService.Project>> projects() {
-        return spaces.projects();
+    public Mono<List<ArchiveScope.ProjectOption>> projects(
+            @RequestParam(name = "organizationId", required = false) String organizationId,
+            @RequestParam(name = "includeDescendants", defaultValue = "false") boolean includeDescendants) {
+        return scope.projects(organizationId, includeDescendants);
     }
 
     @GetMapping("/_archive-tree")
@@ -62,6 +68,14 @@ public class PropertySpaceController {
         return spaces.bind(rootId, input.organizationId(), input.version());
     }
 
+    @PutMapping("/_bind")
+    @ResourceAction(id = "save", name = "关联空间")
+    public Mono<List<PropertySpaceService.SpaceView>> bindAll(@Valid @RequestBody BatchBindingUpdate input) {
+        return spaces.bindAll(input.organizationId(), input.items().stream()
+                .map(item -> new PropertySpaceService.RootBinding(item.rootId(), item.version()))
+                .toList());
+    }
+
     @GetMapping("/{rootId}/_tree")
     @ResourceAction(id = "query", name = "查询")
     public Mono<List<PropertySpaceService.SpaceView>> rootTree(@PathVariable String rootId) {
@@ -79,6 +93,12 @@ public class PropertySpaceController {
     public Mono<SpaceSyncStatus> status() {
         return sync.status();
     }
+
+    public record BatchBindingUpdate(
+            @NotBlank String organizationId,
+            @NotNull @Size(min = 1) List<@NotNull @Valid BindingItem> items) {}
+
+    public record BindingItem(@NotBlank String rootId, @NotNull @Min(0) Long version) {}
 
     public record BindingUpdate(
             @com.fasterxml.jackson.annotation.JsonProperty(required = true) String organizationId,

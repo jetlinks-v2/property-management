@@ -93,7 +93,7 @@ public class PropertyHouseCommandSupport {
     public Mono<PropertyHouseContext> queryHouseContext(QueryPropertyHouseContextCommand command) {
         Mono<Void> lock =
                 command.isForUpdate()
-                        ? scope.project(command.getProjectId(), CrudAssetPermission.read)
+                        ? scope.project(command.getProjectId())
                                 .then(TransactionSynchronizationManager.forCurrentTransaction())
                                 .onErrorMap(
                                         NoTransactionException.class,

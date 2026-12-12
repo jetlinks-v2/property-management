@@ -72,64 +72,6 @@ class UserPersistenceTest {
     }
 
     @Test
-    void organizationWorkbookUsesVisiblePathsAndUpdatesOnlyTheSelectedRows() throws Exception {
-        var parent = new PropertyOrganizationEntity();
-        parent.setId("division");
-        parent.setName("茶园");
-        parent.setVersion(0L);
-        parent.setDeleted(false);
-        var child = new PropertyOrganizationEntity();
-        child.setId("site");
-        child.setParentId("division");
-        child.setName("5G园区");
-        child.setVersion(0L);
-        child.setDeleted(false);
-        tree.insertBatch(List.of(parent, child)).block(WAIT);
-
-        var context = access(Set.of());
-        var holder = context.get(AssetsHolder.class);
-        when(holder.filter(any(Flux.class), eq(PropertyOrganizationService.ORGANIZATION), any(),
-                any(org.jetlinks.pro.assets.AssetPermission[].class))).thenAnswer(call -> {
-                    var permission = call.getArgument(3);
-                    if (permission == org.jetlinks.pro.assets.crud.CrudAssetPermission.save)
-                        return call.<Flux<Map<String, Object>>>getArgument(0)
-                                .filter(row -> row.get("organizationId").equals("site"));
-                    return call.getArgument(0);
-                });
-        when(holder.assertPermission(eq("organization"), anyCollection(), any()))
-                .thenAnswer(call -> Set.of("site").containsAll(call.<Collection<String>>getArgument(1))
-                        ? Mono.empty() : Mono.error(new AccessDenyException.NoStackTrace()));
-        var template = markings.organizationTemplate().contextWrite(context).block(WAIT);
-        assertEquals(1, template.data().rows().size());
-        assertEquals("茶园 / 5G园区", template.data().rows().get(0).get("organizationPath"));
-        assertEquals(List.of("项目", "外协单位"), template.options().get("newOrganizationType"));
-        var file = mock(org.springframework.http.codec.multipart.FilePart.class);
-        when(file.filename()).thenReturn("organizations.xlsx");
-        try (var book = readWorkbook(template)) {
-            var sheet = book.getSheetAt(0);
-            int field = template.data().columns().indexOf("newOrganizationType");
-            sheet.getRow(1).getCell(field, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
-                    .setCellValue("外协单位");
-            int idColumn = template.data().columns().indexOf("organizationId");
-            sheet.getRow(1).createCell(idColumn).setCellValue("division");
-            setWorkbook(file, book);
-            StepVerifier.create(markings.importOrganizations(file).contextWrite(context))
-                    .expectErrorSatisfies(error -> {
-                        var business = assertInstanceOf(BusinessException.class, error);
-                        assertEquals(403, business.getStatus());
-                        assertEquals(2, business.getArgs()[0]);
-                    })
-                    .verify(WAIT);
-            sheet.getRow(1).createCell(idColumn).setCellValue("site");
-            setWorkbook(file, book);
-            assertEquals(1, markings.importOrganizations(file).contextWrite(context).block(WAIT).count());
-        }
-        assertEquals(org.jetlinks.pro.property.base.organization.OrganizationType.external,
-                tree.findById("site").block(WAIT).getOrganizationType());
-        assertNull(tree.findById("division").block(WAIT).getOrganizationType());
-    }
-
-    @Test
     void identityWorkbookPrefillsAuthorizedUsersAndRollsBackStaleRows() throws Exception {
         snapshot(user("a"), user("b"), user("hidden"));
         sync.synchronize().block(WAIT);

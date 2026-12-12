@@ -55,6 +55,7 @@ class ArchivePersistenceTest {
     @Autowired PropertySpaceService spaceService;
     @Autowired PropertyOrganizationService organizationService;
     @Autowired PropertyHouseService houseService;
+    @Autowired PropertyCustomerService customerService;
     @Autowired PropertyDictionaryService dictionary;
     @Autowired ReactiveRepository<PropertyOrganizationEntity, String> organizations;
     @Autowired ReactiveRepository<PropertySpaceEntity, String> spaces;
@@ -73,46 +74,95 @@ class ArchivePersistenceTest {
     @Autowired SpaceOrganizationAssets organizationAssets;
 
     @Test
-    void archiveReadsAndWritesBySpaceWithoutOrganizationPermission() {
-        houseService.save("project", "room", write("room", 0L, "30.00"))
-                .contextWrite(all()).block(WAIT);
-        var spaceOnly = access(Set.of("room", "other"), Set.of());
-        var tree = spaceService.archiveTree().contextWrite(spaceOnly).block(WAIT);
-        assertEquals(Set.of("room", "other"), tree.stream()
-                .map(PropertySpaceService.SpaceView::getId).collect(java.util.stream.Collectors.toSet()));
-        assertTrue(tree.stream().allMatch(node -> node.getOrganizationId() == null));
-
-        var existing = scope.inRoot("tower", id -> houseService.detail(id, "room"))
-                .contextWrite(spaceOnly).block(WAIT);
-        assertEquals("project", existing.getProjectId());
-        assertEquals(new BigDecimal("30.00"), existing.getBillingArea());
-        StepVerifier.create(scope.inRoot("tower", id -> houseService.detail(id, "other"))
-                        .contextWrite(spaceOnly))
+    void archivesAreIsolatedByRootEvenWhenBothRootsBelongToTheSameOrganization() {
+        houseService.save("tower", "room", write("room", 0L, "30.00")).contextWrite(all()).block(WAIT);
+        houseService.save("single", "single", write("single", 0L, "20.00")).contextWrite(all()).block(WAIT);
+        customerSpace("tower-customer", "room", false, false);
+        customerSpace("single-customer", "single", false, false);
+        assertEquals("tower", houses.findById("room").block(WAIT).getProjectId());
+        assertEquals(new BigDecimal("30.00"),
+                houseService.detail("tower", "room").contextWrite(all()).block(WAIT).getBillingArea());
+        assertEquals(List.of("tower-customer"), customerService.query("tower", null, new QueryParamEntity())
+                .contextWrite(all()).block(WAIT).getData().stream().map(row -> row.getId()).toList());
+        assertEquals(List.of("single-customer"), customerService.query("single", null, new QueryParamEntity())
+                .contextWrite(all()).block(WAIT).getData().stream().map(row -> row.getId()).toList());
+        StepVerifier.create(houseService.detail("tower", "single").contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 404)).verify(WAIT);
-        StepVerifier.create(scope.inRoot("tower", id -> houseService.save(id, "middle", write("middle", 0L, "30.00")))
-                        .contextWrite(spaceOnly))
-                .expectErrorMatches(error -> error instanceof AccessDenyException).verify(WAIT);
-        StepVerifier.create(houseService.detail("project", "room").contextWrite(spaceOnly))
-                .expectErrorMatches(error -> error instanceof AccessDenyException).verify(WAIT);
+        StepVerifier.create(houseService.detail("project", "room").contextWrite(all()))
+                .expectErrorMatches(error -> status(error, 404)).verify(WAIT);
+        StepVerifier.create(houseService.detail("tower", "room")
+                        .contextWrite(access(SPACE_IDS, Set.of("other-project"))))
+                .expectError(AccessDenyException.class).verify(WAIT);
+    }
 
-        var unbound = SpaceSnapshot.from(List.of(SpaceSnapshotTest.node("unbound", null, "未关联空间")))
-                .get("unbound");
-        spaces.insert(unbound).block(WAIT);
-        var saved = scope.inRoot("unbound", id -> houseService.save(id, "unbound", write("unbound", 0L, "31.00")))
-                .contextWrite(access(Set.of("unbound"), Set.of())).block(WAIT);
-        assertEquals("unbound", saved.getProjectId());
+    @Test
+    void projectOptionsUseReadableOrganizationAndBoundRootPermissionsWithoutTypeMarks() {
+        organizations.createUpdate()
+                .setNull(PropertyOrganizationEntity::getOrganizationType)
+                .where(PropertyOrganizationEntity::getId, "other-project")
+                .execute().block(WAIT);
+        var projects = scope.projects().contextWrite(all()).block(WAIT);
+        assertEquals(Set.of("single", "tower", "other"),
+                projects.stream().map(ArchiveScope.ProjectOption::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals("project", projects.stream()
+                .filter(project -> project.id().equals("tower"))
+                .findFirst().orElseThrow().organizationId());
+        assertEquals(Set.of("single", "tower"),
+                scope.projects().contextWrite(access(SPACE_IDS, Set.of("project")))
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("single"),
+                scope.projects().contextWrite(access(Set.of("single"), Set.of("project")))
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(List.of("single", "tower"),
+                scope.projects("project", false).contextWrite(all())
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(List.of("single"),
+                scope.projects("project", false).contextWrite(access(Set.of("single", "other"), Set.of("project", "other-project")))
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(List.of(),
+                scope.projects("other-project", false).contextWrite(access(SPACE_IDS, Set.of("project")))
+                        .block(WAIT));
+    }
+
+    @Test
+    void projectOptionsIncludeAllDescendantsAndCheckOrganizationAndSpaceAccess() {
+        organizations.createUpdate().set("parentId", "project").where("id", "untyped").execute().block(WAIT);
+        organizations.createUpdate().set("parentId", "untyped").where("id", "other-project").execute().block(WAIT);
+
+        assertEquals(Set.of("single", "tower", "other"),
+                scope.projects("project", true).contextWrite(all())
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("single", "tower"),
+                scope.projects("project", false).contextWrite(all())
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(List.of("other"),
+                scope.projects("untyped", true).contextWrite(all())
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(Set.of("single", "other"),
+                scope.projects("project", true).contextWrite(access(Set.of("single", "other"), Set.of("project", "other-project")))
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(List.of("single"),
+                scope.projects("project", true).contextWrite(access(Set.of("single", "other"), Set.of("project", "untyped")))
+                        .block(WAIT).stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(List.of(),
+                scope.projects("untyped", true).contextWrite(access(SPACE_IDS, Set.of("other-project")))
+                        .block(WAIT));
     }
 
     @Test
     void financeTreeAndHousePageUseActiveCustomersAtAnyLevelWithoutChangingSourceLeaves() {
         for (var id : List.of("single", "middle", "room")) {
-            houseService.save("project", id, write(id, 0L, "30.00")).contextWrite(all()).block(WAIT);
+            houseService.save("single".equals(id) ? "single" : "tower", id, write(id, 0L, "30.00")).contextWrite(all()).block(WAIT);
         }
         customerSpace("parent", "middle", false, false);
         customerSpace("child", "room", false, false);
         customerSpace("ended", "single", true, false);
         customerSpace("deleted", "single", false, true);
-        var tree = spaceService.customerTree("project").contextWrite(all()).block(WAIT);
+        var tree = spaceService.customerTree("tower").contextWrite(all()).block(WAIT);
         assertEquals(List.of("tower"), tree.stream().map(PropertySpaceService.SpaceView::getId).toList());
         assertFalse(tree.get(0).getCustomerBound());
         var parent = tree.get(0).getChildren().get(0);
@@ -123,7 +173,7 @@ class ArchivePersistenceTest {
         assertTrue(parent.getChildren().get(0).getCustomerBound());
 
         var spacesCommand = new QueryPropertySpaceNodesCommand();
-        spacesCommand.setProjectId("project");
+        spacesCommand.setProjectId("tower");
         spacesCommand.setCustomerBound(true);
         var nodes = financeSpaceCommands.querySpaces(spacesCommand).contextWrite(all()).block(WAIT);
         assertEquals(Set.of("tower", "middle", "room"), nodes.stream().map(node -> node.id())
@@ -131,7 +181,7 @@ class ArchivePersistenceTest {
         assertFalse(nodes.stream().filter(node -> node.id().equals("middle")).findFirst().orElseThrow().leaf());
 
         var query = new QueryPropertyHousesCommand();
-        query.setProjectId("project");
+        query.setProjectId("tower");
         query.setCustomerBound(true);
         query.setPageSize(1);
         var first = financeHouseCommands.queryHouses(query).contextWrite(all()).block(WAIT);
@@ -141,25 +191,25 @@ class ArchivePersistenceTest {
         assertEquals(2, second.total());
         assertEquals(Set.of("middle", "room"), Set.of(first.data().get(0).spaceId(), second.data().get(0).spaceId()));
 
-        var limited = spaceService.customerTree("project")
-                .contextWrite(access(Set.of("room"), Set.of("project"))).block(WAIT);
+        var limited = spaceService.customerTree("tower")
+                .contextWrite(access(Set.of("tower", "room"), Set.of("project"))).block(WAIT);
         assertEquals(List.of("room"), limited.stream().map(PropertySpaceService.SpaceView::getId).toList());
-        StepVerifier.create(spaceService.customerTree("project")).expectError().verify(WAIT);
-        assertEquals(2, spaceService.tree("project").contextWrite(all()).block(WAIT).size());
+        StepVerifier.create(spaceService.customerTree("tower")).expectError().verify(WAIT);
+        assertEquals(1, spaceService.tree("tower").contextWrite(all()).block(WAIT).size());
 
         relationships.createUpdate().set("endTime", 2000L).where("id", "parent").execute().block(WAIT);
-        var refreshed = spaceService.customerTree("project").contextWrite(all()).block(WAIT);
+        var refreshed = spaceService.customerTree("tower").contextWrite(all()).block(WAIT);
         assertFalse(refreshed.get(0).getChildren().get(0).getCustomerBound());
         assertEquals("room", refreshed.get(0).getChildren().get(0).getChildren().get(0).getId());
         customers.createUpdate().set("deleted", true).where("id", "child").execute().block(WAIT);
-        assertTrue(spaceService.customerTree("project").contextWrite(all()).block(WAIT).isEmpty());
+        assertTrue(spaceService.customerTree("tower").contextWrite(all()).block(WAIT).isEmpty());
         assertEquals(0, financeHouseCommands.queryHouses(query).contextWrite(all()).block(WAIT).total());
     }
 
     private void customerSpace(String id, String space, boolean ended, boolean deleted) {
         var customer = new PropertyCustomerEntity();
         customer.setId(id);
-        customer.setProjectId("project");
+        customer.setProjectId("single".equals(space) ? "single" : "tower");
         customer.setUserId(id);
         customer.setCustomerType("person");
         customer.setName("测试客户");
@@ -169,7 +219,7 @@ class ArchivePersistenceTest {
         customers.insert(customer).block(WAIT);
         var relation = new PropertyCustomerRelationshipEntity();
         relation.setId(id);
-        relation.setProjectId("project");
+        relation.setProjectId("single".equals(space) ? "single" : "tower");
         relation.setCustomerId(id);
         relation.setSpaceId(space);
         relation.setStartTime(1000L);
@@ -182,36 +232,39 @@ class ArchivePersistenceTest {
     @Test
     void overviewMatchesAllVisibleLevelsAndRejectsMixedProjectScope() {
         houseService
-                .save("project", "single", write("single", 0L, "123.45"))
+                .save("single", "single", write("single", 0L, "123.45"))
                 .contextWrite(all())
                 .block(WAIT);
-        houseService.save("project", "middle", write("middle", 0L, "30.00"))
+        houseService.save("tower", "middle", write("middle", 0L, "30.00"))
                 .contextWrite(all()).block(WAIT);
         var command = new QueryPropertyHouseSummaryCommand();
-        command.setProjectIds(List.of("project", "project"));
+        command.setProjectIds(List.of("single", "tower", "tower"));
         var result =
                 financeHouseCommands.queryHouseSummary(command).contextWrite(all()).block(WAIT);
         assertEquals(4, result.houseCount());
         assertEquals(2, result.incompleteCount());
         assertEquals("153.45", result.billingArea());
         assertEquals(4, result.states().stream().mapToLong(s -> s.count()).sum());
-        var list = houseService.query("project", null, new QueryParamEntity()).contextWrite(all()).block(WAIT);
-        assertEquals(list.getTotal(), result.houseCount());
-        assertEquals(list.getData().stream().filter(row -> !row.getCompleted()).count(), result.incompleteCount());
-        houseService.delete("project", "middle", 1L).contextWrite(all()).block(WAIT);
+        var list = Flux.fromIterable(List.of("single", "tower"))
+                .concatMap(id -> houseService.query(id, null, new QueryParamEntity()))
+                .flatMapIterable(page -> page.getData()).contextWrite(all()).collectList().block(WAIT);
+        assertEquals(list.size(), result.houseCount());
+        assertEquals(list.stream().filter(row -> !row.getCompleted()).count(), result.incompleteCount());
+        houseService.delete("tower", "middle", 1L).contextWrite(all()).block(WAIT);
         var deleted = financeHouseCommands.queryHouseSummary(command).contextWrite(all()).block(WAIT);
         assertEquals(4, deleted.houseCount());
         assertEquals(3, deleted.incompleteCount());
         assertEquals("123.45", deleted.billingArea());
+        command.setProjectIds(List.of("tower"));
         var limited =
                 financeHouseCommands
                         .queryHouseSummary(command)
-                        .contextWrite(access(Set.of("room"), Set.of("project")))
+                        .contextWrite(access(Set.of("tower", "room"), Set.of("project")))
                         .block(WAIT);
-        assertEquals(1, limited.houseCount());
-        assertEquals(1, limited.incompleteCount());
+        assertEquals(2, limited.houseCount());
+        assertEquals(2, limited.incompleteCount());
         assertEquals("0.00", limited.billingArea());
-        command.setProjectIds(List.of("project", "other-project"));
+        command.setProjectIds(List.of("single", "other"));
         StepVerifier.create(
                         financeHouseCommands
                                 .queryHouseSummary(command)
@@ -243,10 +296,10 @@ class ArchivePersistenceTest {
 
     @Test
     void financeCommandsReadOnlyCompletedHousesAndKeepExistingDirectorySeparate() {
-        houseService.save("project", "single", write("single", 0L, "123.45"))
+        houseService.save("single", "single", write("single", 0L, "123.45"))
                 .contextWrite(all()).block(WAIT);
         var request = new QueryPropertyHousesCommand();
-        request.setProjectId("project");
+        request.setProjectId("single");
         var page = financeHouseCommands.queryHouses(request).contextWrite(all()).block(WAIT);
         assertEquals(1, page.total());
         assertEquals("single", page.data().get(0).spaceId());
@@ -255,9 +308,9 @@ class ArchivePersistenceTest {
         StepVerifier.create(financeHouseCommands.queryHouses(request).contextWrite(all()))
                 .expectErrorMatches(e -> status(e, 400)).verify(WAIT);
         var spaceRequest = new QueryPropertySpaceNodesCommand();
-        spaceRequest.setProjectId("project");
+        spaceRequest.setProjectId("single");
         var nodes = financeSpaceCommands.querySpaces(spaceRequest).contextWrite(all()).block(WAIT);
-        assertEquals(Set.of("single", "tower", "middle", "room"),
+        assertEquals(Set.of("single"),
                 nodes.stream().map(n -> n.id()).collect(java.util.stream.Collectors.toSet()));
         assertEquals("propertyService:directory", QueryPropertySpacesCommand.SERVICE_ID);
     }
@@ -265,10 +318,10 @@ class ArchivePersistenceTest {
     @Test
     void financeContextProviderOpensItsOwnTransactionAndRejectsIncompleteOrUnreadableHouse() {
         var request = new QueryPropertyHouseContextCommand();
-        request.setProjectId("project"); request.setSpaceId("single"); request.setForUpdate(true);
+        request.setProjectId("single"); request.setSpaceId("single"); request.setForUpdate(true);
         StepVerifier.create(financeHouseCommands.queryHouseContext(request).contextWrite(all()))
                 .expectErrorMatches(e -> status(e, 409)).verify(WAIT);
-        houseService.save("project", "single", write("single", 0L, "30.00"))
+        houseService.save("single", "single", write("single", 0L, "30.00"))
                 .contextWrite(all()).block(WAIT);
         // No caller transaction: the separately deployed provider owns the read transaction.
         var restored = new QueryPropertyHouseContextCommand();
@@ -375,7 +428,7 @@ class ArchivePersistenceTest {
                 .where("id", "room")
                 .execute()
                 .block(WAIT);
-        var single = houseService.detail("project", "single").contextWrite(all()).block(WAIT);
+        var single = houseService.detail("single", "single").contextWrite(all()).block(WAIT);
         assertEquals(
                 List.of(
                         new PropertySpaceEntity.SpaceSegment(
@@ -383,7 +436,7 @@ class ArchivePersistenceTest {
                 single.getSpaceSegments());
         var leaf =
                 houseService
-                        .query("project", "room", new QueryParamEntity())
+                        .query("tower", "room", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
@@ -420,12 +473,12 @@ class ArchivePersistenceTest {
     void everyAuthorizedLevelCanBeCompletedAndSubtreeIncludesCurrentNode() {
         var initial =
                 houseService
-                        .query("project", null, new QueryParamEntity())
+                        .query("tower", null, new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT);
-        assertEquals(4, initial.getTotal());
+        assertEquals(3, initial.getTotal());
         assertEquals(
-                Set.of("single", "tower", "middle", "room"),
+                Set.of("tower", "middle", "room"),
                 initial.getData().stream()
                         .map(PropertyHouseService.HouseView::getId)
                         .collect(java.util.stream.Collectors.toSet()));
@@ -433,25 +486,25 @@ class ArchivePersistenceTest {
                 initial.getData().stream().noneMatch(PropertyHouseService.HouseView::getCompleted));
         assertTrue(
                 houseService
-                        .save("project", "single", write("single", 0L, "10.25"))
+                        .save("single", "single", write("single", 0L, "10.25"))
                         .contextWrite(all())
                         .block(WAIT)
                         .getCompleted());
         assertTrue(
                 houseService
-                        .save("project", "room", write("room", 0L, "20"))
+                        .save("tower", "room", write("room", 0L, "20"))
                         .contextWrite(all())
                         .block(WAIT)
                         .getCompleted());
-        assertTrue(houseService.save("project", "middle", write("middle", 0L, "30"))
+        assertTrue(houseService.save("tower", "middle", write("middle", 0L, "30"))
                 .contextWrite(all()).block(WAIT).getCompleted());
-        var subtree = houseService.query("project", "middle", new QueryParamEntity())
+        var subtree = houseService.query("tower", "middle", new QueryParamEntity())
                 .contextWrite(all()).block(WAIT);
         assertEquals(Set.of("middle", "room"), subtree.getData().stream()
                 .map(PropertyHouseService.HouseView::getId).collect(java.util.stream.Collectors.toSet()));
-        assertEquals("middle", houseService.requireCompleted("project", "middle", CrudAssetPermission.save)
+        assertEquals("middle", houseService.requireCompleted("tower", "middle", CrudAssetPermission.save)
                 .contextWrite(all()).block(WAIT).getId());
-        StepVerifier.create(houseService.requireCompleted("project", "tower", CrudAssetPermission.save)
+        StepVerifier.create(houseService.requireCompleted("tower", "tower", CrudAssetPermission.save)
                 .contextWrite(all())).expectErrorMatches(error -> status(error, 409)).verify(WAIT);
         assertFalse(spaces.findById("middle").block(WAIT).getLeaf());
         assertEquals(3, houses.createQuery().count().block(WAIT));
@@ -459,35 +512,38 @@ class ArchivePersistenceTest {
 
     @Test
     void permissionFilteredTreeNeverTurnsIntermediateNodeIntoLeafAndProjectScopeCannotBeCrossed() {
-        var limited = access(Set.of("middle"), Set.of("project"));
-        var tree = spaceService.tree("project").contextWrite(limited).block(WAIT);
+        var limited = access(Set.of("tower", "middle"), Set.of("project"));
+        var tree = spaceService.tree("tower").contextWrite(limited).block(WAIT);
         assertEquals(1, tree.size());
-        assertEquals("middle", tree.get(0).getId());
-        assertTrue(tree.get(0).getChildren().isEmpty());
-        assertFalse(tree.get(0).getLeaf());
+        assertEquals("tower", tree.get(0).getId());
+        var middle = tree.get(0).getChildren().get(0);
+        assertEquals("middle", middle.getId());
+        assertTrue(middle.getChildren().isEmpty());
+        assertFalse(middle.getLeaf());
         assertEquals(
-                1,
+                2,
                 houseService
-                        .query("project", null, new QueryParamEntity())
+                        .query("tower", null, new QueryParamEntity())
                         .contextWrite(limited)
                         .block(WAIT)
                         .getTotal());
-        StepVerifier.create(houseService.detail("project", "room").contextWrite(limited))
+        StepVerifier.create(houseService.detail("tower", "room").contextWrite(limited))
                 .expectError(AccessDenyException.class)
                 .verify(WAIT);
-        StepVerifier.create(houseService.detail("project", "other").contextWrite(all()))
+        StepVerifier.create(houseService.detail("tower", "other").contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 404))
                 .verify(WAIT);
         StepVerifier.create(
-                        scope.project("other-project", CrudAssetPermission.read)
+                        scope.project("other")
                                 .contextWrite(limited))
                 .expectError(AccessDenyException.class)
                 .verify(WAIT);
-        StepVerifier.create(spaceService.tree("project"))
+        StepVerifier.create(spaceService.tree("tower"))
                 .expectError(UnAuthorizedException.class)
                 .verify(WAIT);
-        assertEquals(1, spaceService.projects().contextWrite(limited).block(WAIT).size());
-        assertTrue(spaceService.roots().contextWrite(limited).block(WAIT).isEmpty());
+        assertEquals(List.of("tower"), scope.projects().contextWrite(limited).block(WAIT)
+                .stream().map(ArchiveScope.ProjectOption::id).toList());
+        assertEquals(1, spaceService.roots().contextWrite(limited).block(WAIT).size());
     }
 
     @Test
@@ -530,23 +586,6 @@ class ArchivePersistenceTest {
                                 .contextWrite(access(SPACE_IDS, Set.of("project", "missing"))))
                 .expectErrorMatches(error -> status(error, 404))
                 .verify(WAIT);
-        StepVerifier.create(spaceService.bind("single", "untyped", 0).contextWrite(all()))
-                .expectErrorMatches(error -> status(error, 409))
-                .verify(WAIT);
-        organizations.createUpdate()
-                .set(PropertyOrganizationEntity::getOrganizationType, OrganizationType.external)
-                .where(PropertyOrganizationEntity::getId, "other-project")
-                .execute().block(WAIT);
-        StepVerifier.create(spaceService.bind("single", "other-project", 0).contextWrite(all()))
-                .expectErrorMatches(error -> status(error, 409)
-                        && "error.property_archive_organization_not_project".equals(error.getMessage()))
-                .verify(WAIT);
-        assertEquals("project", bindings.findById("single").block(WAIT).getOrganizationId());
-        assertEquals(0L, bindings.findById("single").block(WAIT).getVersion());
-        organizations.createUpdate()
-                .set(PropertyOrganizationEntity::getOrganizationType, OrganizationType.project)
-                .where(PropertyOrganizationEntity::getId, "other-project")
-                .execute().block(WAIT);
         StepVerifier.create(
                         spaceService
                                 .bind("single", "other-project", 0)
@@ -603,47 +642,63 @@ class ArchivePersistenceTest {
     }
 
     @Test
-    void organizationHasOnlyOneRootEvenWhenDifferentRootsBindConcurrently() {
+    void organizationCanBindDifferentRootsConcurrentlyWithoutTypeMarking() {
         bindings.deleteById(bindings.createQuery().fetch().map(PropertySpaceBindingEntity::getId))
                 .block(WAIT);
-        var outcomes =
-                Flux.merge(
-                                spaceService.bind("single", "project", 0).materialize(),
-                                spaceService.bind("tower", "project", 0).materialize())
-                        .contextWrite(all())
-                        .collectList()
-                        .block(WAIT);
-        oneWinner(outcomes);
-        var winner =
-                bindings.createQuery().where("organizationId", "project").fetchOne().block(WAIT);
-        assertNotNull(winner);
-        String loser = winner.getId().equals("single") ? "tower" : "single";
-        // 即使原关联空间对调用者不可见，也不能给同一组织再追加一个根。
-        StepVerifier.create(
-                        spaceService
-                                .bind(loser, "project", 0)
-                                .contextWrite(access(Set.of(loser), Set.of("project"))))
-                .expectErrorMatches(
-                        error ->
-                                error instanceof BusinessException e
-                                        && e.getStatus() == 409
-                                        && e.getMessage()
-                                                .equals(
-                                                        "error.property_archive_organization_already_bound"))
+        var linked = Flux.merge(
+                        spaceService.bind("single", "untyped", 0),
+                        spaceService.bind("tower", "untyped", 0))
+                .contextWrite(all())
+                .map(PropertySpaceService.SpaceView::getId)
+                .collectList()
+                .block(WAIT);
+        assertEquals(Set.of("single", "tower"), Set.copyOf(linked));
+        assertEquals(2, bindings.createQuery().where("organizationId", "untyped").count().block(WAIT));
+    }
+
+    @Test
+    void batchLinksUnassignedRootsWithoutTypeMarkingAndLeavesOccupiedRootsUntouched() {
+        bindings.deleteById("tower").block(WAIT);
+        var free = new PropertySpaceService.RootBinding("tower", 0);
+        var occupied = new PropertySpaceService.RootBinding("single", 0);
+        StepVerifier.create(spaceService.bindAll("untyped", List.of(free, occupied)).contextWrite(all()))
+                .expectErrorMatches(error -> status(error, 409)
+                        && error.getMessage().equals("error.property_archive_root_already_bound"))
                 .verify(WAIT);
-        spaceService.bind(winner.getId(), "project", 1).contextWrite(all()).block(WAIT);
-        assertEquals(
-                1, bindings.createQuery().where("organizationId", "project").count().block(WAIT));
-        spaceService.bind(winner.getId(), null, 2).contextWrite(all()).block(WAIT);
-        spaceService.bind(loser, "project", 0).contextWrite(all()).block(WAIT);
-        assertEquals(
-                loser,
-                bindings.createQuery()
-                        .where("organizationId", "project")
-                        .fetchOne()
-                        .block(WAIT)
-                        .getId());
-        assertNull(bindings.findById(winner.getId()).block(WAIT).getOrganizationId());
+        assertNull(bindings.findById("tower").block(WAIT));
+        assertEquals("project", bindings.findById("single").block(WAIT).getOrganizationId());
+
+        spaceService.bind("single", null, 0).contextWrite(all()).block(WAIT);
+        var cleared = new PropertySpaceService.RootBinding("single", 1);
+        StepVerifier.create(spaceService.bindAll("untyped", List.of(free, cleared))
+                        .contextWrite(access(Set.of("single"), Set.of("untyped"))))
+                .expectError(AccessDenyException.class)
+                .verify(WAIT);
+        assertNull(bindings.findById("single").block(WAIT).getOrganizationId());
+        assertNull(bindings.findById("tower").block(WAIT));
+
+        var linked = spaceService.bindAll("untyped", List.of(free, cleared)).contextWrite(all()).block(WAIT);
+        assertEquals(List.of("single", "tower"), linked.stream().map(PropertySpaceService.SpaceView::getId).toList());
+        assertEquals(2, bindings.createQuery().where("organizationId", "untyped").count().block(WAIT));
+    }
+
+    @Test
+    void failedAssetRegistrationRollsBackAllBatchBindingRows() {
+        bindings.deleteById("single").block(WAIT);
+        bindings.deleteById("tower").block(WAIT);
+        when(organizationAssets.change(eq("tower"), isNull(), eq("untyped")))
+                .thenReturn(Mono.error(new BusinessException.NoStackTrace("资产登记失败", 503)));
+        try {
+            var items = List.of(
+                    new PropertySpaceService.RootBinding("single", 0),
+                    new PropertySpaceService.RootBinding("tower", 0));
+            StepVerifier.create(spaceService.bindAll("untyped", items).contextWrite(all()))
+                    .expectErrorMatches(error -> status(error, 503)).verify(WAIT);
+            assertNull(bindings.findById("single").block(WAIT));
+            assertNull(bindings.findById("tower").block(WAIT));
+        } finally {
+            when(organizationAssets.change(eq("tower"), isNull(), eq("untyped"))).thenReturn(Mono.empty());
+        }
     }
 
     @Test
@@ -743,7 +798,7 @@ class ArchivePersistenceTest {
                 .expectErrorMatches(error -> status(error, 400))
                 .verify(WAIT);
         houseService
-                .save("project", "single", write("single", 0L, "10"))
+                .save("single", "single", write("single", 0L, "10"))
                 .contextWrite(all())
                 .block(WAIT);
         dictionary
@@ -752,14 +807,14 @@ class ArchivePersistenceTest {
                 .block(WAIT);
         StepVerifier.create(
                         houseService
-                                .save("project", "room", write("room", 0L, "20"))
+                                .save("tower", "room", write("room", 0L, "20"))
                                 .contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409))
                 .verify(WAIT);
         assertEquals(
                 2L,
                 houseService
-                        .save("project", "single", write("single", 1L, "11"))
+                        .save("single", "single", write("single", 1L, "11"))
                         .contextWrite(all())
                         .block(WAIT)
                         .getVersion());
@@ -772,14 +827,14 @@ class ArchivePersistenceTest {
         dictionary.updateType(kind.getId(), type(null, false, 0L)).contextWrite(all()).block(WAIT);
         StepVerifier.create(
                         houseService
-                                .save("project", "room", write("room", 0L, "20"))
+                                .save("tower", "room", write("room", 0L, "20"))
                                 .contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409))
                 .verify(WAIT);
         assertEquals(
                 3L,
                 houseService
-                        .save("project", "single", write("single", 2L, "12"))
+                        .save("single", "single", write("single", 2L, "12"))
                         .contextWrite(all())
                         .block(WAIT)
                         .getVersion());
@@ -800,22 +855,22 @@ class ArchivePersistenceTest {
             var input =
                     new PropertyHouseService.HouseWrite(
                             0L, "residential", "delivered", area, null, null, null, null, "single");
-            StepVerifier.create(houseService.save("project", "single", input).contextWrite(all()))
+            StepVerifier.create(houseService.save("single", "single", input).contextWrite(all()))
                     .expectErrorMatches(error -> status(error, 400))
                     .verify(WAIT);
         }
         assertEquals(0, houses.createQuery().count().block(WAIT));
         houseService
-                .save("project", "single", write("single", 0L, "10.00"))
+                .save("single", "single", write("single", 0L, "10.00"))
                 .contextWrite(all())
                 .block(WAIT);
         oneWinner(
                 Flux.merge(
                                 houseService
-                                        .save("project", "single", write("single", 1L, "21.25"))
+                                        .save("single", "single", write("single", 1L, "21.25"))
                                         .materialize(),
                                 houseService
-                                        .save("project", "single", write("single", 1L, "31.50"))
+                                        .save("single", "single", write("single", 1L, "31.50"))
                                         .materialize())
                         .contextWrite(all())
                         .collectList()
@@ -833,9 +888,9 @@ class ArchivePersistenceTest {
         StepVerifier.create(
                         houseService
                                 .importRows(
-                                        "project",
+                                        "tower",
                                         List.of(
-                                                write("single", 0L, "10"),
+                                                write("room", 0L, "10"),
                                                 write("middle", 0L, "-1")))
                                 .contextWrite(all()))
                 .expectError()
@@ -845,22 +900,22 @@ class ArchivePersistenceTest {
                 2,
                 houseService
                         .importRows(
-                                "project",
-                                List.of(write("single", 0L, "10"), write("middle", 0L, "20")))
+                                "tower",
+                                List.of(write("room", 0L, "10"), write("middle", 0L, "20")))
                         .contextWrite(all())
                         .block(WAIT)
                         .count());
         StepVerifier.create(
                         houseService
-                                .importRows("project", List.of(write("single", 1L, "999")))
+                                .importRows("tower", List.of(write("room", 1L, "999")))
                                 .contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409))
                 .verify(WAIT);
         assertEquals(
                 0,
                 new BigDecimal("10")
-                        .compareTo(houses.findById("single").block(WAIT).getBillingArea()));
-        assertEquals(1L, houses.findById("single").block(WAIT).getVersion());
+                        .compareTo(houses.findById("room").block(WAIT).getBillingArea()));
+        assertEquals(1L, houses.findById("room").block(WAIT).getVersion());
     }
 
     @Test
@@ -876,20 +931,20 @@ class ArchivePersistenceTest {
                         1000L,
                         "原备注",
                         "single");
-        houseService.save("project", "single", input).contextWrite(all()).block(WAIT);
-        houseService.delete("project", "single", 1).contextWrite(all()).block(WAIT);
+        houseService.save("single", "single", input).contextWrite(all()).block(WAIT);
+        houseService.delete("single", "single", 1).contextWrite(all()).block(WAIT);
 
-        var detail = houseService.detail("project", "single").contextWrite(all()).block(WAIT);
+        var detail = houseService.detail("single", "single").contextWrite(all()).block(WAIT);
         var listed =
                 houseService
-                        .query("project", "single", new QueryParamEntity())
+                        .query("single", "single", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
                         .get(0);
         var exported =
                 houseService
-                        .export("project", "single", new QueryParamEntity())
+                        .export("single", "single", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .get(0);
@@ -913,13 +968,13 @@ class ArchivePersistenceTest {
         assertEquals("原备注", deleted.getRemark());
         StepVerifier.create(
                         houseService
-                                .save("project", "single", write("single", 1L, "80"))
+                                .save("single", "single", write("single", 1L, "80"))
                                 .contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409))
                 .verify(WAIT);
         var saved =
                 houseService
-                        .save("project", "single", write("single", detail.getVersion(), "80"))
+                        .save("single", "single", write("single", detail.getVersion(), "80"))
                         .contextWrite(all())
                         .block(WAIT);
         assertTrue(saved.getCompleted());
@@ -931,19 +986,19 @@ class ArchivePersistenceTest {
     @Test
     void activeCustomerPreventsDeleteThenSoftDeletePreservesSourceAndBindingCannotMoveUsedRoot() {
         houseService
-                .save("project", "single", write("single", 0L, "10"))
+                .save("single", "single", write("single", 0L, "10"))
                 .contextWrite(all())
                 .block(WAIT);
         var relation = new PropertyCustomerRelationshipEntity();
         relation.setId("active");
-        relation.setProjectId("project");
+        relation.setProjectId("single");
         relation.setCustomerId("customer");
         relation.setSpaceId("single");
         relation.setStartTime(1000L);
         relation.setDeleted(false);
         relation.setVersion(0L);
         relationships.insert(relation).block(WAIT);
-        StepVerifier.create(houseService.delete("project", "single", 1).contextWrite(all()))
+        StepVerifier.create(houseService.delete("single", "single", 1).contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409))
                 .verify(WAIT);
         assertFalse(houses.findById("single").block(WAIT).getDeleted());
@@ -953,12 +1008,12 @@ class ArchivePersistenceTest {
                 .where("id", "active")
                 .execute()
                 .block(WAIT);
-        houseService.delete("project", "single", 1).contextWrite(all()).block(WAIT);
+        houseService.delete("single", "single", 1).contextWrite(all()).block(WAIT);
         assertTrue(houses.findById("single").block(WAIT).getDeleted());
         assertFalse(spaces.findById("single").block(WAIT).getDeleted());
         assertFalse(
                 houseService
-                        .detail("project", "single")
+                        .detail("single", "single")
                         .contextWrite(all())
                         .block(WAIT)
                         .getCompleted());
@@ -1134,10 +1189,10 @@ class ArchivePersistenceTest {
     @Test
     void referencedItemsCannotBeDeletedEvenWhenTheirBusinessRowsAreHistoricalOrSoftDeleted() {
         houseService
-                .save("project", "single", write("single", 0L, "10"))
+                .save("single", "single", write("single", 0L, "10"))
                 .contextWrite(all())
                 .block(WAIT);
-        houseService.delete("project", "single", 1).contextWrite(all()).block(WAIT);
+        houseService.delete("single", "single", 1).contextWrite(all()).block(WAIT);
         dictionary.createType(type("certificate-type", true, null)).contextWrite(all()).block(WAIT);
         dictionary.createType(type("customer-nature", true, null)).contextWrite(all()).block(WAIT);
         dictionary
@@ -1150,7 +1205,7 @@ class ArchivePersistenceTest {
                 .block(WAIT);
         var customer = new PropertyCustomerEntity();
         customer.setId("deleted-customer");
-        customer.setProjectId("project");
+        customer.setProjectId("single");
         customer.setUserId("historical-user");
         customer.setCustomerType("person");
         customer.setName("历史客户");
@@ -1161,7 +1216,7 @@ class ArchivePersistenceTest {
         customers.insert(customer).block(WAIT);
         var relation = new PropertyCustomerRelationshipEntity();
         relation.setId("ended-deleted");
-        relation.setProjectId("project");
+        relation.setProjectId("single");
         relation.setCustomerId(customer.getId());
         relation.setSpaceId("single");
         relation.setNature("owner");

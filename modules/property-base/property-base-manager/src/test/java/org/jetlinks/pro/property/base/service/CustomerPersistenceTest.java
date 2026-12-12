@@ -113,7 +113,7 @@ class CustomerPersistenceTest {
                 var house = new PropertyHouseEntity();
                 house.setId(id);
                 house.setRootId("root");
-                house.setProjectId("project");
+                house.setProjectId("root");
                 house.setHouseType("residential");
                 house.setHouseState("delivered");
                 house.setBillingArea(new BigDecimal("100.00"));
@@ -162,7 +162,7 @@ class CustomerPersistenceTest {
 
     @Test
     void nonLeafCustomerAssociationRequiresCompletedSpaceAndPreservesLeafFact() {
-        StepVerifier.create(service.create("project", person("alice", "root")).contextWrite(all()))
+        StepVerifier.create(service.create("root", person("alice", "root")).contextWrite(all()))
                 .expectErrorMatches(error -> error instanceof BusinessException e
                         && e.getMessage().equals("error.property_archive_house_incomplete"))
                 .verify(WAIT);
@@ -173,24 +173,24 @@ class CustomerPersistenceTest {
             dictionary.createItem(entry.getKey(), new PropertyDictionaryService.ItemRequest(
                     entry.getValue(), entry.getValue(), true, null, null)).contextWrite(all()).block(WAIT);
         }
-        houseService.save("project", "root", new PropertyHouseService.HouseWrite(
+        houseService.save("root", "root", new PropertyHouseService.HouseWrite(
                 0L, "residential", "delivered", BigDecimal.TEN, null, null, null, null, "root"))
                 .contextWrite(all()).block(WAIT);
-        var customer = service.create("project", person("alice", "root")).contextWrite(all()).block(WAIT);
+        var customer = service.create("root", person("alice", "root")).contextWrite(all()).block(WAIT);
         assertEquals("root", customer.getRelationships().get(0).getSpaceId());
         assertFalse(spaces.findById("root").block(WAIT).getLeaf());
-        var another = service.create("project", person("bob", "one")).contextWrite(all()).block(WAIT);
-        service.link("project", another.getId(), link("root")).contextWrite(all()).block(WAIT);
+        var another = service.create("root", person("bob", "one")).contextWrite(all()).block(WAIT);
+        service.link("root", another.getId(), link("root")).contextWrite(all()).block(WAIT);
         assertEquals(2, relationships.createQuery().where("spaceId", "root").count().block(WAIT));
     }
 
     @Test
     void publishedDirectoryAggregatesOnlyReadableCurrentRelationships() {
-        var alice = service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
-        service.link("project", alice.getId(), link("two")).contextWrite(all()).block(WAIT);
-        service.create("project", person("bob", "two")).contextWrite(all()).block(WAIT);
+        var alice = service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
+        service.link("root", alice.getId(), link("two")).contextWrite(all()).block(WAIT);
+        service.create("root", person("bob", "two")).contextWrite(all()).block(WAIT);
         var query = new QueryPropertyCustomersCommand();
-        query.setProjectId("project");
+        query.setProjectId("root");
         var rows = directory.query(query).contextWrite(all()).collectList().block(WAIT);
         assertEquals(2, rows.size());
         assertEquals(Set.of("one", "two"), new HashSet<>(rows.stream()
@@ -204,7 +204,7 @@ class CustomerPersistenceTest {
                 .expectError(AccessDenyException.class).verify();
         query.setSpaceId("one");
         var relation = alice.getRelationships().get(0);
-        service.deleteRelationship("project", relation.getId(), relation.getVersion()).contextWrite(all()).block(WAIT);
+        service.deleteRelationship("root", relation.getId(), relation.getVersion()).contextWrite(all()).block(WAIT);
         assertEquals(0, directory.query(query).contextWrite(all()).count().block(WAIT));
     }
 
@@ -219,21 +219,21 @@ class CustomerPersistenceTest {
     void createDeleteReaddRecordsHistoryAndKeepsTheCustomerProfile() {
         long before = System.currentTimeMillis();
         var created =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         var first = created.getRelationships().get(0);
         assertTrue(first.getStartTime() >= before);
         assertNull(first.getEndTime());
-        service.deleteRelationship("project", first.getId(), first.getVersion())
+        service.deleteRelationship("root", first.getId(), first.getVersion())
                 .contextWrite(all())
                 .block(WAIT);
         assertEquals(
                 0,
-                service.query("project", "one", new QueryParamEntity())
+                service.query("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getTotal());
         var history =
-                service.history("project", "one", new QueryParamEntity())
+                service.history("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT);
         assertEquals(1, history.getTotal());
@@ -246,17 +246,17 @@ class CustomerPersistenceTest {
         assertFalse(customers.findById(created.getId()).block(WAIT).getDeleted());
         assertEquals(
                 1,
-                service.profiles("project", new QueryParamEntity())
+                service.profiles("root", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getTotal());
         var again =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         assertEquals(created.getId(), again.getId());
         assertNotEquals(first.getId(), again.getRelationships().get(0).getId());
         assertEquals(
                 1,
-                service.history("project", "one", new QueryParamEntity())
+                service.history("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getTotal());
@@ -266,12 +266,12 @@ class CustomerPersistenceTest {
     void currentPaginationAndNatureArePerSpaceAndDeleteDoesNotTouchOtherSpaces() {
         tenantNature();
         var created =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         var link = person("alice", "two").link();
         link.setNature("tenant");
-        service.link("project", created.getId(), link).contextWrite(all()).block(WAIT);
+        service.link("root", created.getId(), link).contextWrite(all()).block(WAIT);
         var page =
-                service.query("project", null, new QueryParamEntity())
+                service.query("root", null, new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT);
         assertEquals(2, page.getTotal());
@@ -280,22 +280,22 @@ class CustomerPersistenceTest {
         tenant.and("nature", "eq", "tenant");
         assertEquals(
                 1,
-                service.query("project", null, tenant).contextWrite(all()).block(WAIT).getTotal());
+                service.query("root", null, tenant).contextWrite(all()).block(WAIT).getTotal());
         assertEquals(
                 0,
-                service.query("project", "one", tenant).contextWrite(all()).block(WAIT).getTotal());
-        service.deleteRelationship("project", created.getRelationships().get(0).getId(), 0)
+                service.query("root", "one", tenant).contextWrite(all()).block(WAIT).getTotal());
+        service.deleteRelationship("root", created.getRelationships().get(0).getId(), 0)
                 .contextWrite(all())
                 .block(WAIT);
         assertEquals(
                 1,
-                service.query("project", null, new QueryParamEntity())
+                service.query("root", null, new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getTotal());
         assertEquals(
                 "tenant",
-                service.query("project", "two", new QueryParamEntity())
+                service.query("root", "two", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
@@ -305,7 +305,7 @@ class CustomerPersistenceTest {
                         .getNature());
         assertEquals(
                 1,
-                service.history("project", "one", new QueryParamEntity())
+                service.history("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getTotal());
@@ -315,8 +315,8 @@ class CustomerPersistenceTest {
     void editingSpaceNatureUsesBothVersionsAndRollsBackProfileOnConflict() {
         tenantNature();
         var created =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
-        service.link("project", created.getId(), person("alice", "two").link())
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
+        service.link("root", created.getId(), person("alice", "two").link())
                 .contextWrite(all())
                 .block(WAIT);
         var request = person("alice", "one");
@@ -325,10 +325,10 @@ class CustomerPersistenceTest {
         request.setRelationshipId(created.getRelationships().get(0).getId());
         request.setRelationshipVersion(0L);
         request.setNature("tenant");
-        service.update("project", created.getId(), request).contextWrite(all()).block(WAIT);
+        service.update("root", created.getId(), request).contextWrite(all()).block(WAIT);
         assertEquals(
                 "tenant",
-                service.query("project", "one", new QueryParamEntity())
+                service.query("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
@@ -338,7 +338,7 @@ class CustomerPersistenceTest {
                         .getNature());
         assertEquals(
                 "owner",
-                service.query("project", "two", new QueryParamEntity())
+                service.query("root", "two", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
@@ -348,7 +348,7 @@ class CustomerPersistenceTest {
                         .getNature());
         request.setVersion(1L);
         request.setName("不能部分保存");
-        StepVerifier.create(service.update("project", created.getId(), request).contextWrite(all()))
+        StepVerifier.create(service.update("root", created.getId(), request).contextWrite(all()))
                 .expectErrorMatches(CustomerPersistenceTest::conflict)
                 .verify();
         assertEquals("本地修改", customers.findById(created.getId()).block(WAIT).getName());
@@ -363,7 +363,7 @@ class CustomerPersistenceTest {
                 .execute()
                 .block(WAIT);
         var created =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         assertEquals("来源姓名", created.getName());
         assertEquals("19123288779", created.getTelephone());
         var edit = person("alice", "one");
@@ -372,7 +372,7 @@ class CustomerPersistenceTest {
         edit.setTelephone("13800000000");
         edit.setEmail("local@example.com");
         edit.setNature(null);
-        service.update("project", created.getId(), edit).contextWrite(all()).block(WAIT);
+        service.update("root", created.getId(), edit).contextWrite(all()).block(WAIT);
         users.createUpdate()
                 .set("telephone", "13900000000")
                 .set("name", "来源新姓名")
@@ -381,7 +381,7 @@ class CustomerPersistenceTest {
                 .execute()
                 .block(WAIT);
         var reused =
-                service.create("project", person("alice", "two")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "two")).contextWrite(all()).block(WAIT);
         assertEquals("本地客户姓名", reused.getName());
         assertEquals("13800000000", reused.getTelephone());
         assertEquals("local@example.com", reused.getEmail());
@@ -392,7 +392,7 @@ class CustomerPersistenceTest {
         var second = person("bob", "two");
         second.setNature("missing");
         StepVerifier.create(
-                        service.importCustomers("project", List.of(person("alice", "one"), second))
+                        service.importCustomers("root", List.of(person("alice", "one"), second))
                                 .contextWrite(all()))
                 .expectErrorSatisfies(
                         error -> assertEquals(3, ((BusinessException) error).getArgs()[0]))
@@ -404,7 +404,7 @@ class CustomerPersistenceTest {
         same.setNature("tenant");
         assertEquals(
                 2,
-                service.importCustomers("project", List.of(person("alice", "one"), same))
+                service.importCustomers("root", List.of(person("alice", "one"), same))
                         .contextWrite(all())
                         .block(WAIT)
                         .count());
@@ -414,28 +414,28 @@ class CustomerPersistenceTest {
     @Test
     void inaccessibleSpaceCannotBeEditedDeletedReusedOrReadInHistory() {
         var created =
-                service.create("project", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         var record = created.getRelationships().get(0);
         var restricted = access(Set.of("two"), Set.of("alice"));
         StepVerifier.create(
-                        service.deleteRelationship("project", record.getId(), 0)
+                        service.deleteRelationship("root", record.getId(), 0)
                                 .contextWrite(restricted))
                 .expectError()
                 .verify();
         StepVerifier.create(
-                        service.create("project", person("alice", "two")).contextWrite(restricted))
+                        service.create("root", person("alice", "two")).contextWrite(restricted))
                 .expectError()
                 .verify();
         assertEquals(
                 0,
-                service.profiles("project", new QueryParamEntity())
+                service.profiles("root", new QueryParamEntity())
                         .contextWrite(restricted)
                         .block(WAIT)
                         .getTotal());
-        service.deleteRelationship("project", record.getId(), 0).contextWrite(all()).block(WAIT);
+        service.deleteRelationship("root", record.getId(), 0).contextWrite(all()).block(WAIT);
         assertEquals(
                 0,
-                service.history("project", null, new QueryParamEntity())
+                service.history("root", null, new QueryParamEntity())
                         .contextWrite(restricted)
                         .block(WAIT)
                         .getTotal());
@@ -445,11 +445,11 @@ class CustomerPersistenceTest {
     void duplicateConcurrentCreateHasOneWinnerAndStaleDeleteIsRejected() {
         var results =
                 Flux.merge(
-                                service.create("project", person("alice", "one"))
+                                service.create("root", person("alice", "one"))
                                         .contextWrite(all())
                                         .map(v -> "ok")
                                         .onErrorReturn("conflict"),
-                                service.create("project", person("alice", "one"))
+                                service.create("root", person("alice", "one"))
                                         .contextWrite(all())
                                         .map(v -> "ok")
                                         .onErrorReturn("conflict"))
@@ -457,20 +457,20 @@ class CustomerPersistenceTest {
                         .block(WAIT);
         assertEquals(1, results.stream().filter("ok"::equals).count());
         var current =
-                service.query("project", "one", new QueryParamEntity())
+                service.query("root", "one", new QueryParamEntity())
                         .contextWrite(all())
                         .block(WAIT)
                         .getData()
                         .get(0);
         var record = current.getRelationships().get(0);
         StepVerifier.create(
-                        service.deleteRelationship("project", record.getId(), 9)
+                        service.deleteRelationship("root", record.getId(), 9)
                                 .contextWrite(all()))
                 .expectErrorMatches(CustomerPersistenceTest::conflict)
                 .verify();
         assertFalse(relationships.findById(record.getId()).block(WAIT).getDeleted());
         users.createUpdate().set("owner", false).where("id", "bob").execute().block(WAIT);
-        StepVerifier.create(service.create("project", person("bob", "two")).contextWrite(all()))
+        StepVerifier.create(service.create("root", person("bob", "two")).contextWrite(all()))
                 .expectError()
                 .verify();
     }
@@ -479,18 +479,18 @@ class CustomerPersistenceTest {
     void companyRejectsPersonalNatureAndCertificates() {
         var company = person("company", "one");
         company.setCustomerType("company");
-        StepVerifier.create(service.create("project", company).contextWrite(all()))
+        StepVerifier.create(service.create("root", company).contextWrite(all()))
                 .expectError()
                 .verify();
         company.setNature(null);
         company.setCertificateNumber("forbidden");
-        StepVerifier.create(service.create("project", company).contextWrite(all()))
+        StepVerifier.create(service.create("root", company).contextWrite(all()))
                 .expectError()
                 .verify();
         company.setCertificateNumber(null);
         assertEquals(
                 "company",
-                service.create("project", company)
+                service.create("root", company)
                         .contextWrite(all())
                         .block(WAIT)
                         .getCustomerType());
@@ -538,7 +538,8 @@ class CustomerPersistenceTest {
                                             : "user".equals(type)
                                                     ? allowedUsers
                                                     : Set.of("project");
-                            return allowed.containsAll(ids)
+                            return ids.stream().allMatch(id -> allowed.contains(id)
+                                    || ("space".equals(type) && "root".equals(id)))
                                     ? Mono.empty()
                                     : Mono.error(new AccessDenyException.NoStackTrace());
                         });
