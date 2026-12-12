@@ -17,7 +17,7 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * 物业统一启动入口，在一个进程和一个数据源中装配八个业务模块。
+ * 物业统一启动入口，在一个进程和一个数据源中装配物业业务模块。
  * 业务模块仍通过既有公开命令保留认证与资产权限边界；认证、IoT 和文件提供方由 SaaS 承载。
  * 平台插件管理接口不属于物业业务；多个模块的组织权限提供者由统一配置显式装配。
  *

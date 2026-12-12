@@ -13,7 +13,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** 统一发布必须装入八个业务模块，并保留原路径的鉴权及二维码公开边界。 */
+/** 统一发布必须装入全部业务模块，并保留原路径的鉴权及二维码公开边界。 */
 class PropertyManagementAssemblyTest {
 
     @Test
@@ -24,7 +24,8 @@ class PropertyManagementAssemblyTest {
                         .introspect(PropertyManagementApplication.class), registry);
         for (var entity : List.of(
                 "org.jetlinks.pro.property.finance.entity.StandardEntity",
-                "org.jetlinks.pro.property.facility.entity.FacilityStandardEntity")) {
+                "org.jetlinks.pro.property.facility.entity.FacilityStandardEntity",
+                "org.jetlinks.pro.property.warehouse.entity.WarehouseStockEntity")) {
             var type = Class.forName(entity);
             assertTrue(java.util.Arrays.stream(registry.getBeanDefinitionNames())
                     .map(registry::getBeanDefinition)
@@ -42,7 +43,8 @@ class PropertyManagementAssemblyTest {
                 "org.jetlinks.pro.property", "org.jetlinks.pro.patrol", "org.jetlinks.pro.smartpark"));
         for (var name : List.of("propertyOrganizationService", "houseSettingService",
                 "decorationApplicationService", "patrolPointController", "repairOrderController",
-                "qualityTaskController", "facilityTaskController", "handoverProblemController")) {
+                "qualityTaskController", "facilityTaskController", "handoverProblemController",
+                "warehouseDirectoryController", "warehouseDocumentController", "warehouseMasterController")) {
             assertTrue(registry.containsBeanDefinition(name), name);
         }
         for (var legacy : List.of("org.jetlinks.pro.property.base.PropertyBaseApplication",
@@ -64,6 +66,8 @@ class PropertyManagementAssemblyTest {
                 assertTrue(routes.containsKey(path), path);
                 assertTrue(routes.get(path).path("authorize").asBoolean(), path);
             }
+            assertTrue(new PathPatternParser().parse("/property/**")
+                    .matches(PathContainer.parsePath("/property/warehouse/projects")));
             var publicQr = routes.get("/repair/public/qr/**");
             assertNotNull(publicQr);
             assertFalse(publicQr.path("authorize").asBoolean());
