@@ -43,7 +43,7 @@ public class QualityConfigurationManager {
     if(create)r.setSourceType(input.getConfigLevel()==1||companyOperation?1:2);
     r.setUniqueKey(r.getKind()+":"+r.getConfigLevel()+":"+Objects.toString(r.getProjectId(),"company")+":"+Objects.toString(r.getParentId(),"root")+":"+r.getName());
     if(r.getKind().equals("inspection-content"))r.setUniqueKey("inspection-content:"+r.getConfigLevel()+":"+r.getProjectId()+":"+r.getSourceType()+":"+text(r.getData(),"checkContentId"));
-    Mono<Void> project=r.getProjectId()==null?Mono.empty():directory.project(r.getProjectId()).doOnNext(p->{r.setProjectName(p.getName());r.setOrganizationId(p.getId());}).then();
+    Mono<Void> project=r.getProjectId()==null?Mono.empty():directory.project(r.getProjectId()).doOnNext(p->{r.setProjectName(p.getName());r.setOrganizationId(p.getOrganizationId());}).then();
     return project.then(validateReference(r)).then(prepareDimensions(r)).then(prepareTemplate(r)).then(validateEvaluation(r)).then(Mono.defer(()->persist(r,create)));
  }
  /** 项目是唯一业务维度；旧业态字段不再进入新的配置与快照。 */

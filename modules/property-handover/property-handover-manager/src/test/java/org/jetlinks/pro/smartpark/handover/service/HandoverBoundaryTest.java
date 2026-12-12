@@ -8,6 +8,7 @@ import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.core.command.CommandSupport;
 import org.jetlinks.pro.assets.*;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.assets.scope.AssetScope;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
@@ -96,6 +97,29 @@ class HandoverBoundaryTest {
     }
 
     @Test
+    void projectPermissionChecksItsBoundOrganization() {
+        var scope = new HandoverScope(mock(AssetManager.class));
+        var support = mock(CommandSupport.class);
+        when(support.execute(any(QueryPropertyProjectCommand.class)))
+                .thenAnswer(call -> {
+                    var command = call.<QueryPropertyProjectCommand>getArgument(0);
+                    assertEquals("space-root", command.getProjectId());
+                    return Mono.just(new org.jetlinks.pro.property.base.organization.PropertyProjectInfo(
+                            "space-root", "Project", "bound-org"));
+                });
+        try (var providers = mockStatic(CommandSupportManagerProviders.class)) {
+            providers.when(() -> CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID))
+                    .thenReturn(Mono.just(support));
+            StepVerifier.create(scope.project("space-root", CrudAssetPermission.save)
+                            .contextWrite(HandoverPersistenceFixture.access("tester", Set.of("bound-org"))))
+                    .verifyComplete();
+            StepVerifier.create(scope.project("space-root", CrudAssetPermission.save)
+                            .contextWrite(HandoverPersistenceFixture.access("tester", Set.of("space-root"))))
+                    .expectError(AccessDenyException.class).verify();
+        }
+    }
+
+    @Test
     void employeePagingTravelsInTheRealCommandPayloadWithoutDroppingLaterPages() {
         var scope = mock(HandoverScope.class);
         when(scope.project(anyString(), any())).thenReturn(Mono.empty());
@@ -103,6 +127,7 @@ class HandoverBoundaryTest {
         doAnswer(
                         call -> {
                             QueryPropertyEmployeePageCommand command = call.getArgument(0);
+                            assertEquals("project", command.getProjectId());
                             var query = command.getQuery();
                             assertEquals(2, query.getPageIndex());
                             assertEquals(150, query.getPageSize());

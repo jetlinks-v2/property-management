@@ -38,7 +38,7 @@ class FacilityExternalOrganizationsTest {
   }
 
   @Test
-  void keepsExternalUnitsAndTheirAncestorsWithoutMutatingTheAuthorizedTree() {
+  void keepsAllAuthorizedOrganizationBranches() {
     var vendor = org("vendor", OrganizationType.external, org("internal-child", null));
     var branch = org("branch", null, vendor);
     var root = org("root", null, org("project", OrganizationType.project), branch);
@@ -50,12 +50,12 @@ class FacilityExternalOrganizationsTest {
         assertEquals(1, rows.size());
         assertEquals("root", rows.get(0).getId());
         var children = rows.get(0).getChildren();
-        assertEquals(List.of("branch"), children.stream().map(PropertyOrganizationInfo::getId).toList());
-        var result = children.get(0).getChildren().get(0);
+        assertEquals(List.of("project", "branch"), children.stream().map(PropertyOrganizationInfo::getId).toList());
+        var result = children.get(1).getChildren().get(0);
         assertEquals("vendor", result.getId());
         assertEquals("branch", result.getParentId());
         assertEquals(OrganizationType.external, result.getOrganizationType());
-        assertTrue(result.getChildren().isEmpty());
+        assertEquals("internal-child", result.getChildren().get(0).getId());
         assertEquals(2, root.getChildren().size());
         assertEquals(1, vendor.getChildren().size());
       }).verifyComplete();
@@ -63,13 +63,13 @@ class FacilityExternalOrganizationsTest {
   }
 
   @Test
-  void noExternalUnitReturnsAnEmptyTree() {
+  void organizationsDoNotRequireALegacyType() {
     when(support.execute(any(QueryPropertyOrganizationTreeCommand.class)))
       .thenReturn(Flux.just(org("root", null, org("project", OrganizationType.project))));
     try (var commands = mockStatic(CommandSupportManagerProviders.class)) {
       commands.when(() -> CommandSupportManagerProviders.getCommandSupport(QueryPropertyOrganizationTreeCommand.SERVICE_ID))
         .thenReturn(Mono.just(support));
-      StepVerifier.create(options()).verifyComplete();
+      StepVerifier.create(options()).expectNextCount(1).verifyComplete();
     }
   }
 
@@ -84,7 +84,7 @@ class FacilityExternalOrganizationsTest {
         .thenReturn(Mono.just(support));
       StepVerifier.create(options()).assertNext(result -> {
         assertEquals("vendor", result.getId());
-        assertTrue(result.getChildren().isEmpty());
+        assertEquals("outside-scope", result.getParentId());
       }).verifyComplete();
     }
   }
@@ -101,13 +101,12 @@ class FacilityExternalOrganizationsTest {
   }
 
   @Test
-  void validationAcceptsOnlyExplicitlyMarkedExternalOrganizations() {
+  void validationAcceptsRealAuthorizedOrganizationIds() {
     doReturn(Flux.just(org("project", OrganizationType.project), org("unmarked", null),
       org("vendor", OrganizationType.external))).when(directory).organizations();
     StepVerifier.create(directory.externalOrganization("vendor")).verifyComplete();
-    for (var id : List.of("project", "unmarked", "missing")) {
-      StepVerifier.create(directory.externalOrganization(id)).expectError(BusinessException.class).verify();
-    }
+    StepVerifier.create(directory.externalOrganization("unmarked")).verifyComplete();
+    StepVerifier.create(directory.externalOrganization("missing")).expectError(BusinessException.class).verify();
   }
 
 }

@@ -2113,7 +2113,7 @@ class PatrolWorkflowTest {
         var service = pointTransfer(points);
         var context = org.jetlinks.pro.patrol.integration.ProjectTestContexts.project("app");
         var noSelection = identity.put(org.jetlinks.pro.patrol.integration.PatrolProjectContext.class,
-                new org.jetlinks.pro.patrol.integration.PatrolProjectContext(context.tree(), null, "app"));
+                new org.jetlinks.pro.patrol.integration.PatrolProjectContext(context.options(), null, "app"));
         var bytes = PatrolPointWorkbookTest.workbook("category", "Building", 2);
         StepVerifier.create(service.preview(bytes).contextWrite(noSelection))
                 .expectErrorMessage("error.patrol.project_required").verify();
@@ -2734,12 +2734,6 @@ class PatrolWorkflowTest {
         StepVerifier.create(holder.assertPermission0(org.jetlinks.pro.patrol.asset.PatrolAssetType.patrolPoint,
                 List.of(organizationOwned.getId()), org.jetlinks.pro.assets.crud.CrudAssetPermission.read))
                 .expectError(org.hswebframework.web.authorization.exception.AccessDenyException.class).verify();
-        var onlyOrganization = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        onlyOrganization.setId("project"); onlyOrganization.setName("No project label");
-        var organizationOnly = new org.jetlinks.pro.patrol.asset.PatrolProjectAssetsHolder(original,
-                new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(onlyOrganization), null, "app"), supplier, org.mockito.Mockito.mock(org.jetlinks.pro.assets.AssetBindManager.class));
-        assertEquals(0, points.count(organizationOnly.injectQuery(new org.hswebframework.web.api.crud.entity.QueryParamEntity(),
-                "patrolPoint", "id").block()).block());
         var empty = new org.jetlinks.pro.patrol.asset.PatrolProjectAssetsHolder(original,
                 new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(), null, "app"), supplier, org.mockito.Mockito.mock(org.jetlinks.pro.assets.AssetBindManager.class));
         assertEquals(0, points.count(empty.injectQuery(new org.hswebframework.web.api.crud.entity.QueryParamEntity(),
@@ -2780,16 +2774,11 @@ class PatrolWorkflowTest {
     }
 
     @Test
-    void projectScopeNeverIncludesInvisibleAncestorsOrAllowsNonProjectSelection() {
-        var group = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        group.setId("D"); group.setName("D"); group.setParentId("invisible-A");
-        var project = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        project.setId("E"); project.setName("E"); project.setOrganizationType(
-                org.jetlinks.pro.property.base.organization.OrganizationType.project); project.setChildren(List.of());
-        group.setChildren(List.of(project));
-        var context = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(group), null, "app");
+    void projectScopeRejectsOrganizationIdsAndUnknownProjects() {
+        var project = new org.jetlinks.pro.property.base.organization.PropertyProjectInfo("E", "E", "D");
+        var context = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(project), null, "app");
         assertEquals(Set.of("E"), context.projects());
-        assertEquals(Set.of("D", "E"), context.organizations());
+        assertEquals("D", context.organizationId("E"));
         org.junit.jupiter.api.Assertions.assertThrows(org.hswebframework.web.authorization.exception.AccessDenyException.class,
                 () -> context.requireProject("D"));
         org.junit.jupiter.api.Assertions.assertThrows(org.hswebframework.web.authorization.exception.AccessDenyException.class,
@@ -2813,16 +2802,9 @@ class PatrolWorkflowTest {
 
     @Test
     void allProjectsViewRejectsCrossProjectAndLegacyOrganizationReferences() {
-        var root = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        root.setId("company"); root.setName("Company");
-        var project = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        project.setId("project"); project.setName("Project"); project.setOrganizationType(
-                org.jetlinks.pro.property.base.organization.OrganizationType.project);
-        var other = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        other.setId("other"); other.setName("Other"); other.setOrganizationType(
-                org.jetlinks.pro.property.base.organization.OrganizationType.project);
-        root.setChildren(List.of(project, other));
-        var context = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(root), null, "app");
+        var project = new org.jetlinks.pro.property.base.organization.PropertyProjectInfo("project", "Project", "company");
+        var other = new org.jetlinks.pro.property.base.organization.PropertyProjectInfo("other", "Other", "company");
+        var context = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(List.of(project, other), null, "app");
         var auth = identity.put(org.jetlinks.pro.patrol.integration.PatrolProjectContext.class, context);
         var point = points.findById("point").block();
         categories.createUpdate().set("projectId", "other").where("id", "category").execute().block();
@@ -2847,7 +2829,7 @@ class PatrolWorkflowTest {
     @Test
     void everyBusinessConfigurationRequiresProjectAndCannotUseOrganizationAsOwner() {
         var projectContext = org.jetlinks.pro.patrol.integration.ProjectTestContexts.project("app");
-        var allProjects = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(projectContext.tree(), null, "app");
+        var allProjects = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(projectContext.options(), null, "app");
         var all = identity.put(org.jetlinks.pro.patrol.integration.PatrolProjectContext.class, allProjects);
         var configs = List.<org.jetlinks.pro.patrol.entity.PatrolConfigEntity>of(
                 new org.jetlinks.pro.patrol.entity.PatrolLevelEntity(), new PatrolStandardEntity(),
@@ -2873,11 +2855,9 @@ class PatrolWorkflowTest {
         assertEquals("project", example.getProjectId());
         assertEquals(null, example.getOwnerOrganizationId());
         var ordinaryEdit = new org.jetlinks.pro.patrol.entity.PatrolLevelEntity(); ordinaryEdit.setProjectId("other");
-        var root = new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
-        root.setId("other"); root.setName("Other");
-        root.setOrganizationType(org.jetlinks.pro.property.base.organization.OrganizationType.project);
+        var root = new org.jetlinks.pro.property.base.organization.PropertyProjectInfo("other", "Other", "other-org");
         var both = new org.jetlinks.pro.patrol.integration.PatrolProjectContext(
-                List.of(projectContext.tree().get(0), root), null, "app");
+                List.of(projectContext.options().get(0), root), null, "app");
         StepVerifier.create(PatrolOwnership.resolve(ordinaryEdit, configs.get(0), points).contextWrite(
                 identity.put(org.jetlinks.pro.patrol.integration.PatrolProjectContext.class, both)))
                 .expectErrorMatches(error -> error instanceof org.hswebframework.web.exception.BusinessException business
@@ -2920,7 +2900,7 @@ class PatrolWorkflowTest {
             assertEquals("app", bindings.get(0).getTargetId());
             assertEquals(List.of(result.getId()), bindings.get(0).getAssetIdList());
             assertEquals("org", bindings.get(1).getTargetType());
-            assertEquals("project", bindings.get(1).getTargetId());
+            assertEquals("project-org", bindings.get(1).getTargetId());
             var denied = new org.jetlinks.pro.patrol.entity.PatrolTagEntity();
             denied.setName("Foreign project tag"); denied.setProjectId("foreign");
             StepVerifier.create(controller.create(denied).contextWrite(context))

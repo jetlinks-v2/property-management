@@ -33,6 +33,9 @@ public class PropertyOrganizationInfo implements Serializable {
     @Schema(description = "上级组织 ID；上级可能不在调用者的数据权限范围内")
     private String parentId;
 
+    @Schema(description = "项目目录项绑定的组织 ID")
+    private String organizationId;
+
     @Schema(description = "同级排序值")
     private Long sortIndex;
 

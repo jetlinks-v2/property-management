@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.util.List;
-import java.util.Map;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.jetlinks.core.command.CommandSupport;
@@ -27,11 +26,11 @@ class FacilityProjectEmployeesTest {
     project.setId("project-a");
     doReturn(Mono.just(project)).when(directory).project("project-a");
     when(support.execute(any(QueryPropertyEmployeePageCommand.class))).thenAnswer(call -> {
-      var query = call.<QueryPropertyEmployeePageCommand>getArgument(0).getQuery();
+      var command = call.<QueryPropertyEmployeePageCommand>getArgument(0);
+      assertEquals("project-a", command.getProjectId());
+      var query = command.getQuery();
       assertEquals(200, query.getPageSize());
-      assertEquals("id", query.getTerms().get(0).getColumn());
-      assertEquals("property-user-org", query.getTerms().get(0).getTermType());
-      assertEquals(Map.of("orgId$in", List.of("project-a")), query.getTerms().get(0).getValue());
+      assertEquals(List.of(), query.getTerms());
       int start = query.getPageIndex() * 200;
       var rows = java.util.stream.IntStream.range(start, Math.min(start + 200, 201))
         .mapToObj(i -> new PropertyEmployeeInfo("user-" + i, "Employee " + i, null, List.of("project-a")))

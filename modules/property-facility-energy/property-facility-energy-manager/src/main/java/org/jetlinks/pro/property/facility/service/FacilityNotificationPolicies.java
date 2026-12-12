@@ -25,9 +25,9 @@ public class FacilityNotificationPolicies {
   }
 
   public Mono<NotificationPolicyEntity> read(String projectId) {
-    return directory.project(projectId).then(scope.current()).flatMap(context -> {
-      var row = FacilityScope.initialize(new NotificationPolicyEntity(), context);
-      row.setProjectId(projectId); row.setOrganizationId(projectId); row.setId(id(row));
+    return directory.project(projectId).zipWith(scope.current()).flatMap(pair -> {
+      var row = FacilityScope.initialize(new NotificationPolicyEntity(), pair.getT2());
+      row.setProjectId(projectId); row.setOrganizationId(pair.getT1().getOrganizationId()); row.setId(id(row));
       return store.findById(row.getId()).defaultIfEmpty(row);
     });
   }

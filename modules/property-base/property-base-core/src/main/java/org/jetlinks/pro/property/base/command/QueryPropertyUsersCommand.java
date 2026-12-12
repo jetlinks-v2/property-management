@@ -9,6 +9,16 @@ import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 public class QueryPropertyUsersCommand extends AbstractCommand<Flux<PropertyUserInfo>, QueryPropertyUsersCommand> {
     public static final String SERVICE_ID = "propertyService:directory";
 
+    /** Optional project scope. The ID is a space root, resolved by the directory owner. */
+    public void setProjectId(String projectId) {
+        with("projectId", projectId);
+    }
+
+    public String getProjectId() {
+        return getOrNull("projectId", String.class);
+    }
+
+
     @SuppressWarnings("unchecked")
     public java.util.List<String> getIds() {
         var ids = getOrNull("ids", java.util.List.class);

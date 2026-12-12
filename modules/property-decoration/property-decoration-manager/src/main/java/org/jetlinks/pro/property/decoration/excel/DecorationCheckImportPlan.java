@@ -3,7 +3,7 @@ package org.jetlinks.pro.property.decoration.excel;
 import org.hswebframework.web.bean.FastBeanCopier;
 import org.hswebframework.web.id.IDGenerator;
 import org.jetlinks.pro.property.base.dictionary.PropertyDictionaryItemInfo;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.decoration.model.DecorationModels;
 
 import java.util.ArrayList;
@@ -22,15 +22,15 @@ public final class DecorationCheckImportPlan {
     public record Group(Dimension dimension, List<DecorationCheckWorkbook.Entry> rows) {}
     public record Plan(int totalCount, int validCount, List<Group> groups, List<DecorationCheckWorkbook.Problem> errors) {}
 
-    public static Plan resolve(DecorationCheckWorkbook.Parsed parsed, List<PropertyOrganizationInfo> projects,
+    public static Plan resolve(DecorationCheckWorkbook.Parsed parsed, List<PropertyProjectInfo> projects,
                                List<PropertyDictionaryItemInfo> houses) {
         var errors = new ArrayList<>(parsed.errors());
         var grouped = new LinkedHashMap<Dimension, List<DecorationCheckWorkbook.Entry>>();
         var names = new HashMap<List<String>, Integer>();
         var orders = new HashMap<List<String>, Integer>();
         for (var row : parsed.entries()) {
-            var projectIds = projects.stream().filter(p -> normalize(p.getName()).equals(row.projectName()))
-                .map(PropertyOrganizationInfo::getId).distinct().toList();
+            var projectIds = projects.stream().filter(p -> normalize(p.name()).equals(row.projectName()))
+                .map(PropertyProjectInfo::id).distinct().toList();
             var houseTypes = houses.stream().filter(h -> normalize(h.value()).equals(row.houseType()) || normalize(h.text()).equals(row.houseType()))
                 .map(PropertyDictionaryItemInfo::value).distinct().toList();
             if (projectIds.size() != 1) problem(errors, row.rowNumber(), 1, row.projectName(), projectIds.isEmpty() ? "project" : "ambiguous_project");

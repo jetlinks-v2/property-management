@@ -694,6 +694,7 @@ public class FacilityReports {
     );
     return directory
       .project(input.getProjectId())
+      .doOnNext(project -> input.setOrganizationId(project.getOrganizationId()))
       .then(
         records.assertProject(input.getProjectId(), CrudAssetPermission.save)
       )
@@ -719,7 +720,7 @@ public class FacilityReports {
             require(old.isEmpty() || version == input.getVersion(), "conflict");
             row.setId(id);
             row.setProjectId(input.getProjectId());
-            row.setOrganizationId(input.getProjectId());
+            row.setOrganizationId(input.getOrganizationId());
             row.setEnergyType(input.getEnergyType());
             row.setYear(input.getYear());
             row.setMonth(input.getMonth());

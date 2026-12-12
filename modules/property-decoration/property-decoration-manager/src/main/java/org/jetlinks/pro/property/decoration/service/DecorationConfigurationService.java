@@ -58,7 +58,7 @@ public class DecorationConfigurationService {
                 .defaultIfEmpty(house == null || house.isBlank() ? "—" : house),
                 LocaleUtils.currentReactive().defaultIfEmpty(LocaleUtils.current()))
             .flatMap(tuple -> {
-                String projectName = Objects.toString(tuple.getT1().getName(), project);
+                String projectName = Objects.toString(tuple.getT1().name(), project);
                 var locale = tuple.getT3();
                 String typeName = LocaleUtils.resolveMessage("message.decoration.configuration.type." + type, locale, type);
                 String sceneName = LocaleUtils.resolveMessage("message.decoration.configuration.scene." + scene, locale, scene);

@@ -122,6 +122,7 @@ class SaasPersonDirectoryTest {
                 .verifyComplete();
         var captor = ArgumentCaptor.forClass(QueryPropertyEmployeePageCommand.class);
         verify(support).execute(captor.capture());
+        assertEquals("project", captor.getValue().getProjectId());
         var query = captor.getValue().getQuery();
         assertEquals(200, query.getPageSize());
         assertEquals(1000, request.getPageSize());
@@ -129,12 +130,7 @@ class SaasPersonDirectoryTest {
         var terms = flatten(query.getTerms()).toList();
         // 应用成员由 SaaS 管理，巡更不把技术租户当成园区项目再次筛选人员。
         assertTrue(terms.stream().noneMatch(term -> "tenantId".equals(term.getColumn())));
-        assertTrue(
-                terms.stream()
-                        .anyMatch(
-                                term ->
-                                        "status".equals(term.getColumn())
-                                                && Integer.valueOf(1).equals(term.getValue())));
+        assertTrue(terms.stream().noneMatch(term -> "property-user-org".equals(term.getTermType())));
         assertApplicationQuery();
         assertTrue(terms.stream().noneMatch(term -> "in-dimension".equals(term.getTermType())));
         assertTrue(terms.stream().anyMatch(term -> "in".equals(term.getTermType())
@@ -248,6 +244,7 @@ class SaasPersonDirectoryTest {
                 .expectNext(Map.of("operator", "13800000001")).verifyComplete();
         var captor = ArgumentCaptor.forClass(QueryPropertyEmployeePageCommand.class);
         verify(support).execute(captor.capture());
+        assertEquals("project", captor.getValue().getProjectId());
         var query = captor.getValue().getQuery();
         var terms = flatten(query.getTerms()).toList();
         assertEquals(200, query.getPageSize());

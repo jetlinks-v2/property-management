@@ -57,9 +57,9 @@ public final class PatrolProjectAssetsHolder extends ProxyAssetsHolder {
                     var actual = new HashSet<String>();
                     var projects = new LinkedHashMap<String, List<String>>();
                     for (var row : rows) {
-                        context.requireProject(row.getProjectId());
+                        var organizationId = context.organizationId(row.getProjectId());
                         actual.add(row.getId());
-                        projects.computeIfAbsent(row.getProjectId(), ignored -> new ArrayList<>())
+                        projects.computeIfAbsent(organizationId, ignored -> new ArrayList<>())
                                 .add(row.getId());
                     }
                     // 整批校验后再写绑定，防止混入其他应用或不可见项目时部分成功。

@@ -3,12 +3,15 @@ package org.jetlinks.pro.property.finance.service;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.jetlinks.core.command.CommandSupport;
 import org.jetlinks.pro.command.CommandSupportManagerProvider;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.command.register.CommandServiceEndpointRegister;
+import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
 import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
 import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
+import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import org.jetlinks.pro.property.finance.command.ApplyFinanceContractsCommand;
 import org.jetlinks.pro.property.finance.command.FinanceContractCommandSupport;
 import org.jetlinks.pro.property.finance.command.FinanceContractReportCommandSupport;
@@ -20,6 +23,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** 使用真实平台注册器复现本地收费命令遮蔽远程基础项目服务的故障。 */
@@ -69,6 +73,28 @@ class FinanceCommandRegistrationTest {
     }
 
     @Test
+    void allocationRecipientSearchAndSubmitUseTheProjectEmployeeDirectory() {
+        var remote = mock(CommandSupport.class);
+        doAnswer(call -> {
+            QueryPropertyEmployeePageCommand command = call.getArgument(0);
+            if (!"space-root".equals(command.getProjectId())) return Mono.just(PagerResult.empty());
+            var query = command.getQuery();
+            var employee = new PropertyEmployeeInfo("employee", "Employee", null, List.of("org"), "account");
+            return Mono.just(PagerResult.of(1, List.of(employee), query));
+        }).when(remote).execute(any(QueryPropertyEmployeePageCommand.class));
+        try (var providers = mockStatic(CommandSupportManagerProviders.class)) {
+            providers.when(() -> CommandSupportManagerProviders.getCommandSupport(
+                    QueryPropertyEmployeePageCommand.SERVICE_ID)).thenReturn(Mono.just(remote));
+            var source = new AllocationRecipientSource();
+            StepVerifier.create(source.require("space-root", "employee"))
+                    .expectNext(new AllocationRecipientSource.Recipient("employee", "account", "Employee"))
+                    .verifyComplete();
+            StepVerifier.create(source.options("outside", 0, 20, null))
+                    .assertNext(page -> assertEquals(0, page.getTotal())).verifyComplete();
+        }
+    }
+
+    @Test
     void localFinanceCommandsKeepRemoteBaseProjectReachable() {
         var providers = CommandSupportManagerProvider.supports;
         var previous = new LinkedHashMap<String, CommandSupportManagerProvider>();
@@ -86,7 +112,7 @@ class FinanceCommandRegistrationTest {
         when(remote.execute(any(QueryPropertyProjectCommand.class)))
                 .thenAnswer(call -> {
                     QueryPropertyProjectCommand command = call.getArgument(0);
-                    return Mono.just(new PropertyProjectInfo(command.getProjectId(), "测试项目"));
+                    return Mono.just(new PropertyProjectInfo(command.getProjectId(), "测试项目", command.getProjectId()));
                 });
         try (var context = new GenericApplicationContext()) {
             providers.register("propertyService", new CommandSupportManagerProvider() {

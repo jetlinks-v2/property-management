@@ -29,12 +29,12 @@ public class PatrolProjectWebFilter implements WebFilter {
     @Override public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         if (!exchange.getRequest().getPath().value().startsWith("/park/patrol/")) return chain.filter(exchange);
         String path = exchange.getRequest().getPath().value();
-        // 应用角色和全局预警无需基础组织树；沿用上游认证、应用 Scope 与 AssetsHolder。
+        // 应用角色和全局预警无需基础项目目录；沿用上游认证、应用 Scope 与 AssetsHolder。
         if (path.equals("/park/patrol/warnings") || path.startsWith("/park/patrol/warnings/")
                 || path.equals("/park/patrol/roles/_query"))
             return chain.filter(exchange);
         return Authentication.currentReactive().switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new))
-                .flatMap(auth -> Mono.zip(directory.organizations().collectList(), scope.current(),
+                .flatMap(auth -> Mono.zip(directory.projects().collectList(), scope.current(),
                         AssetsHolder.currentReactive().defaultIfEmpty(AssetsHolderProvider.compose(List.of()))))
                 .flatMap(data -> {
                     var context = new PatrolProjectContext(data.getT1(),

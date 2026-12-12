@@ -49,6 +49,7 @@ class QualityDirectoryMembersTest {
         var requested = new ArrayList<String>();
         doAnswer(call -> {
             QueryPropertyUsersCommand command = call.getArgument(0);
+            assertEquals("space-root", command.getProjectId());
             assertTrue(command.isEmployeesOnly());
             assertTrue(command.getIds().size() <= 200);
             requested.addAll(command.getIds());
@@ -60,7 +61,7 @@ class QualityDirectoryMembersTest {
                 });
             });
         }).when(foundation).execute(any(QueryPropertyUsersCommand.class));
-        StepVerifier.create(directory.employees("app").map(PropertyUserInfo::getId).collectList()
+        StepVerifier.create(directory.employees("app", "space-root").map(PropertyUserInfo::getId).collectList()
                 .contextWrite(context -> context.put("test-scope", "caller-scope")))
             .assertNext(result -> {
                 assertEquals(449, result.size()); assertFalse(result.contains("user-3"));
@@ -73,7 +74,7 @@ class QualityDirectoryMembersTest {
     void emptyMembershipNeverFallsBackToUnrestrictedEmployeeDirectory() {
         doReturn(Flux.just(binding("app", List.of())))
             .when(authentication).execute(any(GetDimensionUserBindCommand.class));
-        StepVerifier.create(directory.employees("app")).verifyComplete();
+        StepVerifier.create(directory.employees("app", "space-root")).verifyComplete();
         verifyNoInteractions(foundation);
     }
 
@@ -81,7 +82,7 @@ class QualityDirectoryMembersTest {
     void membershipFailureIsPropagatedWithoutReturningAnUnrestrictedOrCachedList() {
         var failure = new IllegalStateException("authentication unavailable");
         doReturn(Flux.error(failure)).when(authentication).execute(any(GetDimensionUserBindCommand.class));
-        StepVerifier.create(directory.employees("app")).expectErrorMatches(error -> error == failure).verify();
+        StepVerifier.create(directory.employees("app", "space-root")).expectErrorMatches(error -> error == failure).verify();
         verifyNoInteractions(foundation);
     }
 }

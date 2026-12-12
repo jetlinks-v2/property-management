@@ -7,7 +7,7 @@ import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.crud.query.QueryHelper;
 import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -27,7 +27,7 @@ public class DecorationOwnerHouseService {
     public Mono<List<House>> houses() {
         return scope.current().flatMap(ctx -> scope.projects().collectList().flatMap(projects ->
             authorizedHouses(projects).flatMap(homes -> {
-                var query = scope.query(new QueryParamEntity(), ctx, projects.stream().map(PropertyOrganizationInfo::getId).toList());
+                var query = scope.query(new QueryParamEntity(), ctx, projects.stream().map(PropertyProjectInfo::id).toList());
                 query.toNestQuery(n -> n.and("deleted", false).and("ownerUserId", ctx.userId()));
                 query.setPaging(false); query.getSorts().clear();
                 // 只聚合标量，不读取签署文书、附件、图纸或逐项审核详情。
@@ -59,17 +59,17 @@ public class DecorationOwnerHouseService {
         return DecorationApplicationService.identity(ctx.tenantId() + ":" + home.household().spaceId());
     }
 
-    private Mono<List<House>> authorizedHouses(List<PropertyOrganizationInfo> projects) {
+    private Mono<List<House>> authorizedHouses(List<PropertyProjectInfo> projects) {
         return scope.ownerHouses().flatMap(candidates -> {
             var spacesByProject = candidates.stream().map(row -> row.context().house())
                 .collect(Collectors.groupingBy(home -> home.projectId(),
                     Collectors.mapping(home -> home.spaceId(), Collectors.toSet())));
             // 只核验本人有关且有权的项目；旧关系命令继续过滤空间权限并提供真实房屋类型。
             // 限制并发、保留认证上下文；任一目录故障向上传播，不返回部分房屋。
-            return Flux.fromIterable(projects).filter(project -> spacesByProject.containsKey(project.getId()))
-                .flatMapSequential(project -> scope.households(project.getId(), true)
-                    .filter(home -> project.getId().equals(home.projectId()) && spacesByProject.get(project.getId()).contains(home.spaceId()))
-                    .map(home -> new House(home, project.getName(), 0, false)), 8, 1)
+            return Flux.fromIterable(projects).filter(project -> spacesByProject.containsKey(project.id()))
+                .flatMapSequential(project -> scope.households(project.id(), true)
+                    .filter(home -> project.id().equals(home.projectId()) && spacesByProject.get(project.id()).contains(home.spaceId()))
+                    .map(home -> new House(home, project.name(), 0, false)), 8, 1)
                 .distinct(home -> key(home.household().projectId(), home.household().spaceId())).collectList();
         });
     }

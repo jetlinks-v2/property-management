@@ -1,7 +1,7 @@
 package org.jetlinks.pro.property.decoration.excel;
 
 import org.jetlinks.pro.property.base.dictionary.PropertyDictionaryItemInfo;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.decoration.model.DecorationModels;
 import org.junit.jupiter.api.Test;
 
@@ -11,7 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DecorationCheckImportPlanTest {
-    private PropertyOrganizationInfo project(String id, String name) { var p = new PropertyOrganizationInfo(); p.setId(id); p.setName(name); return p; }
+    private PropertyProjectInfo project(String id, String name) { return new PropertyProjectInfo(id, name, id + "-org"); }
     private List<PropertyDictionaryItemInfo> houses() { return List.of(new PropertyDictionaryItemInfo("residential", "住宅", 1L)); }
     private DecorationCheckWorkbook.Entry entry(int row, String house, String name, Integer categorySort, Integer itemSort) {
         var item = new DecorationModels.CheckItem(); item.setCategory("安全"); item.setName(name); item.setInputType("text"); item.setExample("新判断标准");

@@ -276,7 +276,7 @@ public class RepairConfigurationManager {
   if(lock)query.forUpdate();
   return query.fetchOne().filter(row->Objects.equals(row.getExtension("tenantId"),ctx.tenantId()))
    .switchIfEmpty(Mono.error(new NotFoundException()))
-   .flatMap(row->AssetsHolder.assertPermission(org.jetlinks.pro.assets.AssetType.of("organization"),row.getBusinessProjectId(),CrudAssetPermission.read).thenReturn(row));
+   .flatMap(row->projects.project(row.getBusinessProjectId()).thenReturn(row));
  }
  public Mono<RepairConfigurationEntity> enabled(String id,String kind,String businessProjectId,RepairContext ctx){
   return get(id,ctx).doOnNext(row->{

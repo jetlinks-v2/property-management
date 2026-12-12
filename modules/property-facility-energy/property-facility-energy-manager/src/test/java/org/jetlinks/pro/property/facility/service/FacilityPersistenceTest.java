@@ -118,7 +118,8 @@ class FacilityPersistenceTest {
         .collect(java.util.stream.Collectors.toSet()));
     });
     when(directory.projects()).thenReturn(Flux.just(project("p-a"), project("p-b")));
-    when(scope.projectExists(anyString())).thenReturn(Mono.just(true));
+    when(directory.project(anyString())).thenAnswer(call -> Mono.just(project(call.getArgument(0))));
+    when(scope.organizationExists(anyString())).thenReturn(Mono.just(true));
     reset(faultExecution);
     when(faultExecution.asUser(any(), anyString(), any())).thenAnswer(call -> {
       String user = call.getArgument(1);
@@ -131,7 +132,6 @@ class FacilityPersistenceTest {
     when(notifier.enqueue(any(), any(), any())).thenReturn(Mono.empty());
     when(notifier.enqueueTarget(any(), any(), any())).thenReturn(Mono.empty());
     when(directory.taskAssignee(any(), anyString())).thenReturn(Mono.empty());
-    when(directory.employeeInfo(anyString())).thenReturn(Mono.empty());
     when(directory.projectEmployee(anyString(), anyString())).thenAnswer(call -> Mono.just(
       new org.jetlinks.pro.property.base.user.PropertyEmployeeInfo(call.getArgument(1), "Employee", null, List.of(call.<String>getArgument(0)))));
     when(scope.current()).thenReturn(
@@ -236,6 +236,7 @@ class FacilityPersistenceTest {
   private PropertyOrganizationInfo project(String id) {
     var project = new PropertyOrganizationInfo();
     project.setId(id);
+    project.setOrganizationId(id);
     return project;
   }
 
@@ -467,10 +468,12 @@ class FacilityPersistenceTest {
       store.save(row).block();
     }
     var live = spy(new FacilityDirectory());
+    doReturn(Flux.just(project("p"), project("other"))).when(live).projects();
+    doReturn(Mono.empty()).when(live).currentEmployee("other");
     var user = new org.hswebframework.web.authorization.simple.SimpleUser(); user.setId("worker");
     var auth = new org.hswebframework.web.authorization.simple.SimpleAuthentication(); auth.setUser(user);
     doReturn(Mono.just(new org.jetlinks.pro.property.base.user.PropertyEmployeeInfo("worker", "Worker", null, List.of("p"))))
-      .when(live).employeeInfo("worker");
+      .when(live).currentEmployee("p");
     when(directory.claimPool(any())).thenAnswer(call -> live.claimPool(call.getArgument(0))
       .contextWrite(c -> c.put(org.hswebframework.web.authorization.Authentication.class, auth)));
     var query = QueryParamEntity.newQuery().is("name", "pool-fixture").or().is("projectId", "other").orderByAsc("id").getParam();
@@ -480,10 +483,7 @@ class FacilityPersistenceTest {
     assertTrue(page.getData().stream().allMatch(t -> "p".equals(t.getProjectId()) && "open".equals(t.getState())));
     query.setPageIndex(1);
     assertEquals(1, as("worker", manager.query(query, false, true)).block().getData().size());
-    doReturn(Mono.just(new org.jetlinks.pro.property.base.user.PropertyEmployeeInfo("worker", "Worker", null, List.of())))
-      .when(live).employeeInfo("worker");
-    assertEquals(0, as("worker", manager.query(query, false, true)).block().getTotal());
-    doReturn(Mono.empty()).when(live).employeeInfo("worker");
+    doReturn(Mono.empty()).when(live).currentEmployee("p");
     assertEquals(0, as("worker", manager.query(query, false, true)).block().getTotal());
     store.createDelete().where("name", "pool-fixture").execute().block();
   }
@@ -491,7 +491,7 @@ class FacilityPersistenceTest {
   @Test
   void deniedDispatchAndRevokedMembershipNeverWriteOrLog() {
     task("double");
-    when(directory.taskAssignee(any(), eq("outside"))).thenReturn(Mono.error(new BusinessException("outside project")));
+    when(directory.projectEmployee(anyString(), eq("outside"))).thenReturn(Mono.error(new BusinessException("outside project")));
     var transfer = command(0); transfer.setUserId("outside");
     StepVerifier.create(as("dispatcher", manager.action("test", "transfer", transfer))).expectError(BusinessException.class).verify();
     assertEquals("open", store.findById("test").block().getState());
@@ -891,7 +891,7 @@ class FacilityPersistenceTest {
 
   @Test
   void movingProjectEndsBindingsPausesMappingsAndKeepsHistory() {
-    when(scope.projectExists("old-project")).thenReturn(Mono.just(false));
+    when(scope.organizationExists("old-project")).thenReturn(Mono.just(false));
     doReturn(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException()))
       .when(records).assertProject(eq("old-project"), any());
     var c = new FacilityContext("tenant", "app", "admin", "Admin");
@@ -924,17 +924,19 @@ class FacilityPersistenceTest {
     var project =
       new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
     project.setId("new-project");
+    project.setOrganizationId("new-org");
     project.setName("New project");
     when(directory.project("new-project")).thenReturn(Mono.just(project));
     doReturn(Mono.empty())
       .when(records)
-      .assertProject(eq("new-project"), any());
+      .assertOrganization(eq("new-org"), any());
     as(
       "admin",
       deviceManager.confirmProject(device.getId(), "new-project", 0)
     ).block();
     var saved = devices.findById(device.getId()).block();
     assertEquals("new-project", saved.getProjectId());
+    assertEquals("new-org", saved.getOrganizationId());
     assertEquals("active", saved.getSyncState());
     assertNull(saved.getSpaceId());
     assertNull(saved.getPendingProjectId());
@@ -972,8 +974,9 @@ class FacilityPersistenceTest {
     var project =
       new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
     project.setId("p");
+    project.setOrganizationId("org-p");
     when(directory.project("p")).thenReturn(Mono.just(project));
-    doReturn(Mono.empty()).when(records).assertProject(eq("p"), any());
+    doReturn(Mono.empty()).when(records).assertOrganization(eq("org-p"), any());
     as("admin", deviceManager.confirmProject(device.getId(), "p", 0)).block();
     var saved = devices.findById(device.getId()).block();
     assertEquals("house", saved.getSpaceId());
@@ -1292,6 +1295,7 @@ class FacilityPersistenceTest {
     assertEquals(0, rule.getNearRatio().compareTo(reloaded.getNearRatio()));
     var project = new PropertyOrganizationInfo();
     project.setId(rule.getProjectId());
+    project.setOrganizationId("org-" + rule.getProjectId());
     when(directory.project(rule.getProjectId())).thenReturn(Mono.just(project));
     reloaded.setEnabled(false);
     as("staff", ruleManager.save(reloaded)).block();
@@ -1853,6 +1857,7 @@ class FacilityPersistenceTest {
     var project =
       new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo();
     project.setId(rule.getProjectId());
+    project.setOrganizationId("org-" + rule.getProjectId());
     when(directory.project(rule.getProjectId())).thenReturn(Mono.just(project));
     doReturn(Mono.empty())
       .when(records)

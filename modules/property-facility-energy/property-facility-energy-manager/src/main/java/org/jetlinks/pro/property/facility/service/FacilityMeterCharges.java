@@ -85,7 +85,9 @@ public class FacilityMeterCharges {
     } catch (java.time.format.DateTimeParseException | NullPointerException invalid) {
       throw new org.hswebframework.web.exception.BusinessException("error.facility.meter_rule_invalid", 400);
     }
-    return records.assertProject(input.getProjectId(), CrudAssetPermission.save).then(standards(input.getProjectId()))
+    return directory.project(input.getProjectId())
+      .doOnNext(project -> input.setOrganizationId(project.getOrganizationId()))
+      .then(records.assertProject(input.getProjectId(), CrudAssetPermission.save)).then(standards(input.getProjectId()))
       .doOnNext(options -> {
         var standard = options.stream().filter(s -> s.id().equals(input.getStandardId()) && s.subjectId().equals(input.getSubjectId()))
           .findFirst().orElseThrow(() -> new org.hswebframework.web.exception.BusinessException("error.facility.meter_rule_invalid", 400));
@@ -115,7 +117,7 @@ public class FacilityMeterCharges {
               var history = new ArrayList<>(row.getHistory()); history.add(MeterChargeVersion.of(row, through)); row.setHistory(history);
             }
           }
-          row.setProjectId(input.getProjectId()); row.setOrganizationId(input.getProjectId());
+          row.setProjectId(input.getProjectId()); row.setOrganizationId(input.getOrganizationId());
           row.setEnergyType(input.getEnergyType()); row.setSubjectId(input.getSubjectId()); row.setStandardId(input.getStandardId());
           row.setUsageVariable(input.getUsageVariable()); row.setFixedValues(new TreeMap<>(input.getFixedValues()));
           row.setEffectiveFrom(input.getEffectiveFrom()); row.setEffectiveTo(input.getEffectiveTo()); row.setEnabled(input.getEnabled());

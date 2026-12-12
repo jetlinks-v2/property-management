@@ -117,8 +117,8 @@ class DecorationAssigneeServiceTest {
             SimpleDimension.of("app", "app", BusinessApplicationDimension.INSTANCE, Map.of()), Map.of());
         when(resolver.resolve(eq(scope), any(Authentication.class))).thenReturn(Mono.just(active));
         var person = new PropertyEmployeeInfo("candidate", "候选员工", "", List.of("project"));
-        when(directory.employees(any())).thenAnswer(call -> Mono.just(PagerResult.of(1, List.of(person),
-            call.<QueryParamEntity>getArgument(0))));
+        when(directory.employees(eq("project"), any())).thenAnswer(call -> Mono.just(PagerResult.of(1, List.of(person),
+            call.<QueryParamEntity>getArgument(1))));
         var service = new DecorationAssigneeService(directory, resolver) {
             @Override protected Mono<Authentication> authentication(String userId) { return Mono.just(candidate); }
             @Override protected Mono<List<String>> applicationMemberIds(String app, List<String> selected) {
@@ -165,14 +165,14 @@ class DecorationAssigneeServiceTest {
         var fixture = candidate(false);
         var input = QueryParamEntity.newQuery().where("name", "张三").or("id", "outsider").getParam();
         doAnswer(call -> {
-            QueryParamEntity query = call.getArgument(0);
+            QueryParamEntity query = call.getArgument(1);
             var relation = query.getTerms().stream().filter(term -> "in".equals(term.getTermType()) && "id".equals(term.getColumn())).findFirst();
             assertTrue(relation.isPresent(), query.getTerms().toString());
             assertEquals(List.of("candidate"), relation.orElseThrow().getValue());
             assertTrue(query.getTerms().stream().noneMatch(term -> term.getType() == org.hswebframework.ezorm.core.param.Term.Type.or));
             assertTrue(query.getTerms().stream().noneMatch(term -> "property-user-org".equals(term.getTermType())));
             return Mono.just(PagerResult.of(0, List.of(), query));
-        }).when(fixture.directory).employees(any());
+        }).when(fixture.directory).employees(eq("project"), any());
         var ctx = new DecorationScope.Context("tenant", "app", "manager", "指派人", auth("manager"));
         StepVerifier.create(fixture.service.query("project", input, ctx))
             .assertNext(page -> assertEquals(0, page.getTotal())).verifyComplete();
@@ -193,7 +193,7 @@ class DecorationAssigneeServiceTest {
         input.setPageIndex(0);
         StepVerifier.create(fixture.service.query("project", input, ctx))
             .assertNext(page -> { assertEquals(0, page.getTotal()); assertTrue(page.getData().isEmpty()); }).verifyComplete();
-        doReturn(Mono.just(PagerResult.of(1001, List.of(), input))).when(fixture.directory).employees(any());
+        doReturn(Mono.just(PagerResult.of(1001, List.of(), input))).when(fixture.directory).employees(eq("project"), any());
         StepVerifier.create(fixture.service.query("project", input, ctx))
             .expectErrorSatisfies(error -> assertEquals("error.decoration.assignee_search_too_broad", error.getMessage())).verify();
     }
@@ -203,8 +203,8 @@ class DecorationAssigneeServiceTest {
         var resolver = mock(AssetScopeResolverManager.class);
         var people = java.util.stream.IntStream.rangeClosed(1, 201)
             .mapToObj(i -> new PropertyEmployeeInfo("user-" + i, "员工" + i, "", List.of("child"))).toList();
-        when(directory.employees(any())).thenAnswer(call -> {
-            QueryParamEntity query = call.getArgument(0);
+        when(directory.employees(eq("project"), any())).thenAnswer(call -> {
+            QueryParamEntity query = call.getArgument(1);
             assertEquals(200, query.getPageSize());
             int start = query.getPageIndex() * 200;
             return Mono.just(PagerResult.of(201, people.subList(start, Math.min(201, start + 200)), query));
@@ -226,7 +226,7 @@ class DecorationAssigneeServiceTest {
                 new DecorationScope.Context("tenant", "app", "manager", "指派人", auth("manager"))))
             .assertNext(page -> { assertEquals(2, page.getTotal()); assertEquals("user-201", page.getData().get(0).id()); })
             .verifyComplete();
-        verify(directory, times(2)).employees(any());
+        verify(directory, times(2)).employees(eq("project"), any());
         verify(directory, never()).projects();
     }
 
@@ -241,7 +241,7 @@ class DecorationAssigneeServiceTest {
             .assertNext(page -> assertEquals(0, page.getTotal())).verifyComplete();
         StepVerifier.create(service.eligible("candidate", "project", ctx))
             .expectErrorSatisfies(error -> assertEquals("error.decoration.assignee_employee_scope_required", error.getMessage())).verify();
-        verify(directory, never()).employees(any());
+        verify(directory, never()).employees(eq("project"), any());
     }
 
 

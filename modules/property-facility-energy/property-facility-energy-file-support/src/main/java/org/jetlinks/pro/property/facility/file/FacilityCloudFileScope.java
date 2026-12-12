@@ -13,6 +13,9 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
+import org.jetlinks.pro.command.CommandSupportManagerProviders;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.io.file.FileInfo;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
@@ -53,10 +56,21 @@ public class FacilityCloudFileScope {
         var tenant = new TenantAssetsHolder(List.of(scope.tenant()), assets);
         return tenant.assertPermission0(AssetType.of("business_application"),
             List.of(scope.application()), CrudAssetPermission.read)
-          .then(tenant.assertPermission0(AssetType.of("organization"), List.of(project), CrudAssetPermission.read))
-          .then(AssetsHolder.assertPermission(AssetType.of("organization"), project, CrudAssetPermission.read))
+          .then(project(project))
+          .flatMap(value -> tenant.assertPermission0(AssetType.of("organization"),
+              List.of(value.organizationId()), CrudAssetPermission.read)
+            .then(AssetsHolder.assertPermission(AssetType.of("organization"), value.organizationId(), CrudAssetPermission.read)))
           .thenReturn(scope);
       });
+  }
+
+  Mono<PropertyProjectInfo> project(String projectId) {
+    var command = new QueryPropertyProjectCommand();
+    command.setProjectId(projectId);
+    return CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID)
+      .switchIfEmpty(Mono.error(new org.hswebframework.web.exception.BusinessException("error.facility.directory_unavailable", 503)))
+      .flatMap(support -> support.execute(command))
+      .switchIfEmpty(Mono.error(new AccessDenyException()));
   }
 
   static Optional<Scope> stored(FileInfo info) {

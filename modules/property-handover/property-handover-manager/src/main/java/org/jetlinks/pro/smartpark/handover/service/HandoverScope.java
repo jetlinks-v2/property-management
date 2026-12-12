@@ -11,6 +11,9 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
+import org.jetlinks.pro.command.CommandSupportManagerProviders;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
+import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.smartpark.handover.entity.HandoverApplicationEntity;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
@@ -58,7 +61,14 @@ public class HandoverScope {
 
     public Mono<Void> project(String projectId, CrudAssetPermission permission) {
         HandoverRules.require(HandoverRules.hasText(projectId), "project_required");
-        return AssetsHolder.assertPermission(AssetType.of("organization"), projectId, permission)
+        var command = new QueryPropertyProjectCommand();
+        command.setProjectId(projectId);
+        return CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID)
+                .switchIfEmpty(Mono.error(new BusinessException("error.handover.directory_unavailable", 503)))
+                .flatMap(support -> support.execute(command))
+                .switchIfEmpty(Mono.error(new AccessDenyException()))
+                .flatMap(project -> AssetsHolder.assertPermission(
+                        AssetType.of("organization"), project.organizationId(), permission))
                 .then();
     }
 

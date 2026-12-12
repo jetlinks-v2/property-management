@@ -47,14 +47,14 @@ class FacilityDeviceMovesTest {
       .thenReturn(Mono.error(new AccessDenyException()));
     StepVerifier.create(moves.validate(device(), "new")).expectError(AccessDenyException.class).verify();
     StepVerifier.create(moves.validate(device(), "removed")).expectError(AccessDenyException.class).verify();
-    verify(records, never()).assertPreviousProject(anyString());
+    verify(records, never()).assertPreviousOrganization(anyString());
     verifyNoInteractions(tasks, faults, bills);
   }
 
   @Test void recoveryRetainsTaskFaultAndBillGuards() {
-    var row = device();
+    var row = device(); row.setOrganizationId("removed");
     when(records.read(devices, "device", FacilityAssetType.facilityDevice, CrudAssetPermission.save)).thenReturn(Mono.just(row));
-    when(records.assertPreviousProject("removed")).thenReturn(Mono.empty());
+    when(records.assertPreviousOrganization("removed")).thenReturn(Mono.empty());
     pending(0, 0, 0);
     StepVerifier.create(moves.validate(row, "new")).verifyComplete();
     for (int blocked = 0; blocked < 3; blocked++) {

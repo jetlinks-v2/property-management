@@ -31,12 +31,12 @@ class RepairDirectoryTest {
             providers.when(() -> CommandSupportManagerProviders.getCommandSupport(QueryPropertyUsersCommand.SERVICE_ID))
                 .thenReturn(Mono.just(support));
             var directory = new RepairDirectory(null,null);
-            StepVerifier.create(directory.employee("u")).expectNext(user).verifyComplete();
+            StepVerifier.create(directory.employee("space-root", "u")).expectNext(user).verifyComplete();
             user.setIdentities(List.of("owner"));
-            StepVerifier.create(directory.employee("u")).expectErrorMatches(error ->
+            StepVerifier.create(directory.employee("space-root", "u")).expectErrorMatches(error ->
                 error instanceof BusinessException && error.getMessage().equals("error.repair.employee_required")).verify();
             user.setIdentities(List.of("employee"));user.setStatus((byte)0);
-            StepVerifier.create(directory.employee("u")).expectError(BusinessException.class).verify();
+            StepVerifier.create(directory.employee("space-root", "u")).expectError(BusinessException.class).verify();
             verify(support,times(3)).execute(any(QueryPropertyUsersCommand.class));
         }
     }

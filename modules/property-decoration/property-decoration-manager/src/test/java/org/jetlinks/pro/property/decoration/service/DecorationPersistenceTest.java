@@ -12,7 +12,7 @@ import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
 import org.jetlinks.pro.property.base.archive.PropertyOwnerHouse;
 import org.jetlinks.pro.property.base.archive.PropertyHouseContext;
 import org.jetlinks.pro.property.base.archive.PropertyHouseInfo;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import org.jetlinks.pro.property.decoration.entity.*;
 import org.jetlinks.pro.property.decoration.model.*;
@@ -599,7 +599,7 @@ class DecorationPersistenceTest {
         var noApplication=new PropertyHouseholdInfo("project","empty-house","一栋102","residential","customer","owner","业主","13800000000","empty-relationship","owner");
         when(scope.households("project",true)).thenReturn(Flux.just(own,duplicate,noApplication));
         // 111个有权项目仅1个有本人房屋；候选不能越过项目或旧关系命令的空间权限。
-        var projects=new ArrayList<PropertyOrganizationInfo>();projects.add(project("project"));
+        var projects=new ArrayList<PropertyProjectInfo>();projects.add(project("project"));
         for(int i=0;i<110;i++)projects.add(project("unrelated-"+i));
         when(scope.projects()).thenReturn(Flux.fromIterable(projects));
         when(scope.ownerHouses()).thenReturn(Mono.just(List.of(ownerHouse("project","house"),ownerHouse("project","house"),
@@ -1650,7 +1650,7 @@ class DecorationPersistenceTest {
         }
         return c;}
     private DecorationRequests.Config config(String kind){var c=new DecorationRequests.Config();c.setProjectId("project");c.setKind(kind);c.setHouseType(Set.of("agreement","materials","checks").contains(kind)?"residential":"");c.setDecorationType(Set.of("materials","checks").contains(kind)?"first":"");c.setScene("checks".equals(kind)?"daily":"");var content=new DecorationModels.Configuration();var agreement=new DecorationModels.Agreement();agreement.setTitle("装修协议");agreement.setContent("装修须知");agreement.setChargeItemId("deposit");agreement.setChargeItemName("装修保证金");agreement.setDeposit(new BigDecimal("1000"));content.setAgreement(agreement);c.setContent(content);return c;}
-    private PropertyOrganizationInfo project(String id){var p=new PropertyOrganizationInfo();p.setId(id);p.setName("项目");return p;}
+    private PropertyProjectInfo project(String id){return new PropertyProjectInfo(id, "Project", id + "-org");}
     private DecorationApplicationEntity cloneRow(DecorationApplicationEntity row){return new ObjectMapper().convertValue(row,DecorationApplicationEntity.class);}
     private static reactor.util.context.Context auth(String id,String... roles){var user=new SimpleUser();user.setId(id);user.setName(id);var authentication=new SimpleAuthentication();authentication.setUser(user);authentication.setDimensions(Arrays.stream(roles).map(role->(org.hswebframework.web.authorization.Dimension) org.hswebframework.web.authorization.simple.SimpleDimension.of(role,role,new org.hswebframework.web.authorization.DimensionType(){public String getId(){return "role";}public String getName(){return "角色";}},Map.of())).collect(java.util.stream.Collectors.toList()));return reactor.util.context.Context.of(Authentication.class,authentication);}
     private void assertCode(Mono<?> publisher,String code,String actor){StepVerifier.create(publisher.contextWrite(auth(actor))).expectErrorMatches(e->e.getMessage()!=null&&e.getMessage().contains("error.decoration."+code)).verify(WAIT);}

@@ -171,17 +171,17 @@ public class FacilityAllocations {
             .thenMany(Flux.fromIterable(inputs).concatMap(input -> {
               var row = rows.get(input.id());
               return directory.project(input.projectId()).flatMap(project ->
-            records.assertProject(project.getId(), CrudAssetPermission.save)
+            records.assertOrganization(project.getOrganizationId(), CrudAssetPermission.save)
               .then(devices.findById(row.getId())
                 .flatMap(asset -> moves.validate(asset, project.getId())
-                  .then(Mono.defer(() -> records.assertPreviousProject(row.getProjectId())))
+                  .then(Mono.defer(() -> records.assertPreviousOrganization(row.getOrganizationId())))
                   .thenReturn(true))
                 // 未形成设备资产的配置仍校验原项目，不能借目录刷新绕过原归属写权限。
                 .switchIfEmpty(Mono.defer(() -> (row.getProjectId() == null ? Mono.<Void>empty()
                   : records.assertProject(row.getProjectId(), CrudAssetPermission.save)).thenReturn(true))))
               .then(Mono.defer(() -> {
                 boolean changed = !Objects.equals(row.getProjectId(), project.getId());
-                row.setProjectId(project.getId()); row.setOrganizationId(project.getId()); row.setProjectName(project.getName());
+                row.setProjectId(project.getId()); row.setOrganizationId(project.getOrganizationId()); row.setProjectName(project.getName());
                 row.setProjectConfirmed(true);
                 if (changed || row.getAllocationSince() == null) row.setAllocationSince(System.currentTimeMillis());
                 return records.update(store, row, input.version());

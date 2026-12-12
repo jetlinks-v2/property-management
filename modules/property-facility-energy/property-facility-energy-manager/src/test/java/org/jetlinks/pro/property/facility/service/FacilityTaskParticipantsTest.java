@@ -11,7 +11,6 @@ import org.hswebframework.web.authorization.simple.SimpleUser;
 import org.hswebframework.web.exception.BusinessException;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
-import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 import org.jetlinks.pro.property.facility.entity.TaskEntity;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -32,17 +31,18 @@ class FacilityTaskParticipantsTest {
   }
 
   void employee(String id, String... organizations) {
-    doReturn(Mono.just(new PropertyUserInfo())).when(directory).employee(id);
-    doReturn(Mono.just(new PropertyEmployeeInfo(id, id, null, List.of(organizations))))
-      .when(directory).employeeInfo(id);
+    Mono<PropertyEmployeeInfo> result = List.of(organizations).contains("project-org")
+      ? Mono.just(new PropertyEmployeeInfo(id, id, null, List.of(organizations))) : Mono.empty();
+    if (id.equals("worker")) doReturn(result).when(directory).currentEmployee("project");
+    else doReturn(result).when(directory).projectEmployeeInfo("project", id);
   }
 
   @Test void everyLegacyModeUsesOnlyProjectMembersForClaimAndDispatch() {
-    employee("worker", "project"); employee("vendor-worker", "vendor"); employee("other", "other-project");
+    employee("worker", "project-org"); employee("vendor-worker", "vendor"); employee("other", "other-project");
     for (String mode : new String[] { null, "single", "double" }) {
-      StepVerifier.create(directory.taskAssignee(task(mode), "worker")).verifyComplete();
+      StepVerifier.create(directory.taskAssignee(task(mode), "worker").contextWrite(c -> c.put(Authentication.class, actor()))).verifyComplete();
       for (String outsider : List.of("vendor-worker", "other")) {
-        StepVerifier.create(directory.taskAssignee(task(mode), outsider))
+        StepVerifier.create(directory.taskAssignee(task(mode), outsider).contextWrite(c -> c.put(Authentication.class, actor())))
           .expectErrorMatches(e -> e instanceof BusinessException && e.getMessage().contains("project_employee_required")).verify();
       }
     }
@@ -50,24 +50,24 @@ class FacilityTaskParticipantsTest {
   }
 
   @Test void disabledOrRemovedEmployeeAndMissingIdentityCannotBeAssigned() {
-    employee("worker", "project");
-    doReturn(Mono.error(new BusinessException("disabled"))).when(directory).employee("worker");
-    StepVerifier.create(directory.taskAssignee(task(null), "worker")).expectError(BusinessException.class).verify();
+    employee("worker", "project-org");
+    doReturn(Mono.error(new BusinessException("disabled"))).when(directory).currentEmployee("project");
+    StepVerifier.create(directory.taskAssignee(task(null), "worker").contextWrite(c -> c.put(Authentication.class, actor()))).expectError(BusinessException.class).verify();
     employee("removed");
-    doReturn(Mono.empty()).when(directory).employeeInfo("removed");
-    StepVerifier.create(directory.taskAssignee(task(null), "removed")).expectError(BusinessException.class).verify();
+    doReturn(Mono.empty()).when(directory).projectEmployeeInfo("project", "removed");
+    StepVerifier.create(directory.taskAssignee(task(null), "removed").contextWrite(c -> c.put(Authentication.class, actor()))).expectError(BusinessException.class).verify();
   }
 
   @Test void claimCapabilityUsesLiveSelfMembershipAndRequiresOpenState() {
-    for (String organization : List.of("project", "vendor", "other-project")) {
+    for (String organization : List.of("project-org", "vendor", "other-project")) {
       employee("worker", organization);
       StepVerifier.create(directory.canClaim(task("double")).contextWrite(c -> c.put(Authentication.class, actor())))
-        .expectNext(organization.equals("project")).verifyComplete();
+        .expectNext(organization.equals("project-org")).verifyComplete();
     }
-    employee("worker", "project");
+    employee("worker", "project-org");
     var task = task(null); task.setState("claimed");
     StepVerifier.create(directory.canClaim(task)).expectNext(false).verifyComplete();
-    doReturn(Mono.empty()).when(directory).employeeInfo("worker");
+    doReturn(Mono.empty()).when(directory).currentEmployee("project");
     StepVerifier.create(directory.canClaim(task(null)).contextWrite(c -> c.put(Authentication.class, actor())))
       .expectNext(false).verifyComplete();
   }

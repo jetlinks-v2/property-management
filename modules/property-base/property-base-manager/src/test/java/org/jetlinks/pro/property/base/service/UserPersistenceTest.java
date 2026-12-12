@@ -490,7 +490,7 @@ class UserPersistenceTest {
         users.createUpdate().set("employee", true).in("id", List.of("staff", "hidden")).execute().block(WAIT);
         when(source.authorizedIds(anyList())).thenAnswer(call ->
                 Flux.fromIterable(call.<List<String>>getArgument(0)).filter(id -> Set.of("staff", "customer").contains(id)));
-        var provider = new org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport(users, orgs, new PropertyUserScope(users, source));
+        var provider = new org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport(users, orgs, new PropertyUserScope(users, source, mock(ArchiveScope.class)), mock(ArchiveScope.class));
         var command = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
         command.setQuery(QueryParamEntity.newQuery().is("id", "staff").or().is("id", "hidden").orderByAsc("id").getParam());
         var roundTrip = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
@@ -525,6 +525,56 @@ class UserPersistenceTest {
         var auth = new SimpleAuthentication();
         auth.setUser(user);
         return Context.of(AssetsHolder.class, holder, Authentication.class, auth);
+    }
+
+    @Test
+    void projectStaffFiltersOrganizationAndUserBeforePagingAndChecksSelfMembership() {
+        var child = new OrganizationInfo();
+        child.setId("child");
+        child.setName("下属组织");
+        var sibling = new OrganizationInfo();
+        sibling.setId("other");
+        sibling.setName("其他组织");
+        var allowed = user("staff");
+        allowed.setOrgList(List.of(child));
+        var hidden = user("hidden");
+        hidden.setOrgList(List.of(child));
+        var unrelated = user("unrelated");
+        unrelated.setOrgList(List.of(sibling));
+        snapshot(allowed, hidden, unrelated);
+        sync.synchronize().block(WAIT);
+        users.createUpdate().set("employee", true).in("id", List.of("staff", "hidden", "unrelated")).execute().block(WAIT);
+
+        var archive = mock(ArchiveScope.class);
+        when(archive.projectOrganizationIds("root")).thenReturn(Mono.just(List.of("park", "child")));
+        when(archive.projectOrganizationIds("missing"))
+                .thenReturn(Mono.error(new AccessDenyException.NoStackTrace()));
+        when(source.authorizedIds(anyList())).thenAnswer(call ->
+                Flux.fromIterable(call.<List<String>>getArgument(0)).filter(id -> !"hidden".equals(id)));
+        var userScope = new PropertyUserScope(users, source, archive);
+        var provider = new org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport(
+                users, orgs, userScope, archive);
+        var command = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
+        var query = new QueryParamEntity();
+        query.setPageSize(1);
+        command.setQuery(query);
+        command.setProjectId("root");
+        var context = access(Set.of("staff", "unrelated"));
+        var page = provider.query(command).contextWrite(context).block(WAIT);
+        assertEquals(1, page.getTotal());
+        assertEquals("staff", page.getData().get(0).id());
+        assertEquals("account-staff", page.getData().get(0).username());
+
+        var self = new org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand();
+        self.setProjectId("root");
+        ((SimpleUser) context.get(Authentication.class).getUser()).setId("unrelated");
+        StepVerifier.create(provider.current(self).contextWrite(context)).verifyComplete();
+        ((SimpleUser) context.get(Authentication.class).getUser()).setId("staff");
+        assertEquals("staff", provider.current(self).contextWrite(context).block(WAIT).id());
+
+        command.setProjectId("missing");
+        StepVerifier.create(provider.query(command).contextWrite(context))
+                .expectError(AccessDenyException.class).verify(WAIT);
     }
 
     @Import({

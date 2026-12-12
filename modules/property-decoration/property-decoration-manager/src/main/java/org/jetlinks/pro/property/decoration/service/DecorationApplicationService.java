@@ -114,7 +114,7 @@ public class DecorationApplicationService {
             scope.project(input.getProjectId()))
             .flatMap(tuple -> {
                 var row = new DecorationApplicationEntity(); row.setId(id); row.setApplicationId(ctx.applicationId()); row.setTenantId(ctx.tenantId());
-                row.setProjectId(input.getProjectId()); row.setProjectName(tuple.getT3().getName()); row.setSpaceId(home.spaceId()); row.setSpaceName(home.spaceName());
+                row.setProjectId(input.getProjectId()); row.setProjectName(tuple.getT3().name()); row.setSpaceId(home.spaceId()); row.setSpaceName(home.spaceName());
                 row.setCustomerId(home.customerId()); row.setOwnerUserId(home.userId()); row.setOwnerName(home.customerName()); row.setContactPhone(input.getContactPhone()); row.setRelationshipId(home.relationshipId());
                 row.setCreatorId(ctx.userId()); row.setCreatorName(ctx.userName()); row.setSource(mine ? "h5_owner" : "pc_admin"); row.setRequestDigest(digest);
                 row.setNumber("ZX-" + DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneId.of("Asia/Shanghai")).format(Instant.now()) + "-" + id.substring(0,8).toUpperCase(java.util.Locale.ROOT));

@@ -93,7 +93,7 @@ public class DecorationAssigneeService {
                                                                   QueryParamEntity output, DecorationScope.Context ctx) {
         query.setPageIndex(0);
         query.setPageSize(SCAN_PAGE_SIZE);
-        return directory.employees(query).flatMap(first -> {
+        return directory.employees(projectId, query).flatMap(first -> {
             if (first.getTotal() > MAX_CANDIDATES) {
                 return Mono.error(error("assignee_search_too_broad", 400));
             }
@@ -102,7 +102,7 @@ public class DecorationAssigneeService {
             return Flux.concat(Flux.fromIterable(first.getData()), Flux.range(1, Math.max(0, pages - 1))
                     .concatMap(index -> {
                         var next = query.clone(); next.setPageIndex(index);
-                        return directory.employees(next).flatMapMany(page -> {
+                        return directory.employees(projectId, next).flatMapMany(page -> {
                             if (page.getTotal() > MAX_CANDIDATES) {
                                 return Flux.error(error("assignee_search_too_broad", 400));
                             }
@@ -125,7 +125,7 @@ public class DecorationAssigneeService {
         return applicationMemberIds(ctx.applicationId(), List.of(userId))
             .filter(members -> members.contains(userId))
             .switchIfEmpty(Mono.error(error("assignee_employee_scope_required", 403)))
-            .flatMap(members -> directory.employees(employeeQuery(
+            .flatMap(members -> directory.employees(projectId, employeeQuery(
                 QueryParamEntity.newQuery().where("id", userId).getParam(), List.of(userId))))
             .flatMap(page -> Mono.justOrEmpty(page.getData().stream().filter(p -> userId.equals(p.id())).findFirst()))
             .switchIfEmpty(Mono.error(error("assignee_employee_scope_required", 403)))

@@ -204,8 +204,8 @@ public class HandoverConfigurationService {
             List<String> persons =
                     record.getPersonIds() == null ? List.of() : record.getPersonIds();
             HandoverRules.require(persons.size() <= 200, "user_limit");
-            check = check.thenMany(Flux.fromIterable(persons).concatMap(directory::user)).then();
-            if ("disclosure".equals(record.getStage())) check = check.then(directory.user(record.getProperties().get("receiverId"))
+            check = check.thenMany(Flux.fromIterable(persons).concatMap(id -> directory.user(record.getProjectId(), id))).then();
+            if ("disclosure".equals(record.getStage())) check = check.then(directory.user(record.getProjectId(), record.getProperties().get("receiverId"))
                 .doOnNext(user -> record.getProperties().put("receiverName", user.getName())).then());
         } else if (row instanceof HandoverItemEntity item) {
             HandoverRules.require(

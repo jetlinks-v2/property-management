@@ -30,7 +30,7 @@ public class FacilitySync {
   public Mono<JobEntity> configure(String projectId, boolean enabled) {
     return directory.project(projectId).flatMap(p ->
       records
-        .assertProject(projectId, CrudAssetPermission.save)
+        .assertOrganization(p.getOrganizationId(), CrudAssetPermission.save)
         .then(scope.current())
         .flatMap(c -> {
           String id = FacilityRecords.stableId(
@@ -50,7 +50,7 @@ public class FacilitySync {
               );
               row.setId(id);
               row.setProjectId(projectId);
-              row.setOrganizationId(projectId);
+              row.setOrganizationId(p.getOrganizationId());
               row.setProjectName(p.getName());
               row.setName(p.getName());
               row.setKind("sync");
@@ -71,12 +71,12 @@ public class FacilitySync {
 
   /** 手动同步不启用/重置已有的定时任务，也不释放其他执行者的租约。 */
   private Mono<JobEntity> manualJob(String projectId) {
-    return directory.project(projectId).flatMap(project -> records.assertProject(projectId, CrudAssetPermission.save)
+    return directory.project(projectId).flatMap(project -> records.assertOrganization(project.getOrganizationId(), CrudAssetPermission.save)
       .then(scope.current()).flatMap(context -> {
         String id = FacilityRecords.stableId(context.tenantId(), context.applicationId(), projectId, "sync");
         return jobs.findById(id).switchIfEmpty(Mono.defer(() -> {
           var row = FacilityScope.initialize(new JobEntity(), context);
-          row.setId(id); row.setProjectId(projectId); row.setOrganizationId(projectId); row.setProjectName(project.getName());
+          row.setId(id); row.setProjectId(projectId); row.setOrganizationId(project.getOrganizationId()); row.setProjectName(project.getName());
           row.setName(project.getName()); row.setKind("sync"); row.setEnabled(false); row.setState("idle"); row.setLeaseUntil(0L);
           return jobs.insert(row).thenReturn(row);
         }));
@@ -88,7 +88,7 @@ public class FacilitySync {
   /** 同步范围来自当前调用人的可写项目和已保存配置，与资产列表查询条件无关。 */
   public Mono<SyncSummary> synchronizeConfigured() {
     return allocations.refresh().thenMany(directory.projects())
-      .concatMap(project -> records.assertProject(project.getId(), CrudAssetPermission.save).thenReturn(project)
+      .concatMap(project -> records.assertOrganization(project.getOrganizationId(), CrudAssetPermission.save).thenReturn(project)
         .onErrorResume(org.hswebframework.web.authorization.exception.AccessDenyException.class, error -> Mono.empty()))
       .concatMap(project -> allocations.configured(project.getId()).hasElements().filter(Boolean::booleanValue)
         .flatMap(yes -> manualJob(project.getId()).flatMap(this::run))

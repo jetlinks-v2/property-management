@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -22,9 +23,23 @@ import java.util.Set;
 public class PropertyUserScope {
     private final ReactiveRepository<PropertyUserEntity, String> users;
     private final SaasUserSource source;
+    private final ArchiveScope archive;
 
     @Value("${property.user-sync.max-users:100000}")
     private int maxUsers = 100000;
+
+    /** 按空间根节点限定成员关系，再由平台求值用户资产范围。 */
+    public Mono<QueryParamEntity> query(QueryParamEntity input, String projectId) {
+        if (projectId == null) return query(input);
+        return archive.projectOrganizationIds(projectId).flatMap(ids -> {
+            var scoped = input.clone();
+            scoped.toNestQuery(q -> {
+                if (ids.isEmpty()) q.isNull("id").notNull("id");
+                else q.and("id", "property-user-org", Map.of("orgId$in", ids));
+            });
+            return query(scoped);
+        });
+    }
 
     /** 保留原筛选和分页；候选扫描受同步上限约束，空授权生成恒假条件。 */
     public Mono<QueryParamEntity> query(QueryParamEntity input) {

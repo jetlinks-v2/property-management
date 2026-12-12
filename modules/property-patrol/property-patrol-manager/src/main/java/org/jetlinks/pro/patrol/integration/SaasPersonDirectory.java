@@ -16,6 +16,7 @@ import org.jetlinks.sdk.server.auth.AuthCommandSupportTypes;
 import org.jetlinks.sdk.server.auth.UserDetail;
 import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
 import org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand;
+import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ResolvableType;
 import org.springframework.stereotype.Component;
@@ -82,33 +83,26 @@ public class SaasPersonDirectory {
         parameter.setPaging(true);
         parameter.setPageIndex(Math.max(0, parameter.getPageIndex()));
         return scope.current().zipWith(PatrolProjectContext.current())
-                .flatMap(
-                        contexts -> {
-                            var current = contexts.getT1();
-                            var projects = contexts.getT2();
-                            parameter.toNestQuery().and("status", 1);
-                            if (projects.employeeOrganizations().isEmpty()) parameter.toNestQuery(q -> q.isNull("id").notNull("id"));
-                            else parameter.toNestQuery(q -> q.and("id", "property-user-org",
-                                    Map.of("orgId$in", projects.employeeOrganizations())));
-                            // 应用成员关系只在认证服务中解析；不能把 in-dimension SQL 发送到物业基础数据库。
-                            return applicationMemberIds(current.applicationId()).map(ids -> {
-                                if (ids.isEmpty()) parameter.toNestQuery(q -> q.isNull("id").notNull("id"));
-                                else parameter.toNestQuery(q -> q.in("id", ids));
-                                return parameter;
-                            });
-                        })
-                .flatMap(
-                        parameterWithScope -> {
-                            var command = new QueryPropertyEmployeePageCommand();
-                            command.setQuery(parameterWithScope);
-                            return commandSupport
-                                    .get()
-                                    .switchIfEmpty(
-                                            Mono.error(
-                                                    new BusinessException(
-                                                            "error.patrol.person_service_unavailable")))
-                            .flatMap(support -> support.execute(command));
-                        })
+                .flatMap(contexts -> {
+                    var current = contexts.getT1();
+                    var projects = contexts.getT2();
+                    if (projects.projects().isEmpty()) {
+                        return Mono.just(PagerResult.<PropertyEmployeeInfo>empty());
+                    }
+                    // 应用成员关系由认证服务解析，项目成员关系由物业基础目录解析。
+                    return applicationMemberIds(current.applicationId()).flatMap(ids -> {
+                        if (ids.isEmpty()) {
+                            return Mono.just(PagerResult.<PropertyEmployeeInfo>empty());
+                        }
+                        parameter.toNestQuery(q -> q.in("id", ids));
+                        var command = new QueryPropertyEmployeePageCommand();
+                        command.setProjectId(projects.selectedProject());
+                        command.setQuery(parameter);
+                        return commandSupport.get()
+                                .switchIfEmpty(Mono.error(new BusinessException("error.patrol.person_service_unavailable")))
+                                .flatMap(support -> support.execute(command));
+                    });
+                })
                 .map(
                         page ->
                                 PagerResult.of(
@@ -157,8 +151,12 @@ public class SaasPersonDirectory {
 
     /** 本人身份来自基础服务，停用/移除员工身份后旧岗位和旧幂等键均不能继续执行。 */
     private Mono<Void> assertCurrentEmployee() {
-        return commandSupport.get().switchIfEmpty(Mono.error(new BusinessException("error.patrol.base_unavailable")))
-                .flatMap(support -> support.execute(new GetCurrentPropertyEmployeeCommand()))
+        return PatrolProjectContext.current().flatMap(projects -> {
+            var command = new GetCurrentPropertyEmployeeCommand();
+            command.setProjectId(projects.selectedProject());
+            return commandSupport.get().switchIfEmpty(Mono.error(new BusinessException("error.patrol.base_unavailable")))
+                    .flatMap(support -> support.execute(command));
+        })
                 .switchIfEmpty(Mono.error(new AccessDenyException.NoStackTrace())).then();
     }
 

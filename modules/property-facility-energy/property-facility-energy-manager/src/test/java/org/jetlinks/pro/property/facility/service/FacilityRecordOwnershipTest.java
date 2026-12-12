@@ -17,23 +17,23 @@ class FacilityRecordOwnershipTest {
   @Test
   void deletedPreviousProjectCanBeReassignedButExistingDeniedAndLookupFailureRemainDenied() {
     var scope = mock(FacilityScope.class);
-    var records = spy(new FacilityRecords(scope, null, null));
+    var records = spy(new FacilityRecords(scope, null, null, null));
     var denied = new org.hswebframework.web.authorization.exception.AccessDenyException();
-    doReturn(Mono.error(denied)).when(records).assertProject(anyString(), any());
-    when(scope.projectExists("removed")).thenReturn(Mono.just(false));
-    StepVerifier.create(records.assertPreviousProject("removed")).verifyComplete();
-    verify(records, never()).assertProject(eq("removed"), any());
-    when(scope.projectExists("existing")).thenReturn(Mono.just(true));
-    StepVerifier.create(records.assertPreviousProject("existing")).expectErrorMatches(error -> error == denied).verify();
-    when(scope.projectExists("failed")).thenReturn(Mono.error(new IllegalStateException("unavailable")));
-    StepVerifier.create(records.assertPreviousProject("failed")).expectError(IllegalStateException.class).verify();
-    StepVerifier.create(records.assertPreviousProject(null)).verifyComplete();
+    doReturn(Mono.error(denied)).when(records).assertOrganization(anyString(), any());
+    when(scope.organizationExists("removed")).thenReturn(Mono.just(false));
+    StepVerifier.create(records.assertPreviousOrganization("removed")).verifyComplete();
+    verify(records, never()).assertOrganization(eq("removed"), any());
+    when(scope.organizationExists("existing")).thenReturn(Mono.just(true));
+    StepVerifier.create(records.assertPreviousOrganization("existing")).expectErrorMatches(error -> error == denied).verify();
+    when(scope.organizationExists("failed")).thenReturn(Mono.error(new IllegalStateException("unavailable")));
+    StepVerifier.create(records.assertPreviousOrganization("failed")).expectError(IllegalStateException.class).verify();
+    StepVerifier.create(records.assertPreviousOrganization(null)).verifyComplete();
   }
 
   @Test
   void bindsValidatedProjectAndApplicationInsteadOfCreatorDefaults() {
     var bindings = mock(AssetBindManager.class);
-    var records = new FacilityRecords(null, null, bindings);
+    var records = new FacilityRecords(null, null, bindings, null);
     var task = new TaskEntity();
     task.setId("task");
     task.setOrganizationId("selected-project");

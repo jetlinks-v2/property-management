@@ -10,7 +10,7 @@ import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.command.*;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.base.archive.PropertyOwnerHouse;
 import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
@@ -35,14 +35,15 @@ public class DecorationScope {
             .switchIfEmpty(Mono.error(new AccessDenyException()))
             .map(tuple -> new Context(tuple.getT1(), tuple.getT3().id(), tuple.getT2().getUser().getId(), tuple.getT2().getUser().getName(), tuple.getT2()));
     }
-    public Flux<PropertyOrganizationInfo> projects() {
-        // 项目选择和列表范围使用同一份已授权组织树，仅识别显式标注为项目的节点。
-        // 不另走旧目录命令的强制租户过滤，避免平台应用的树与列表范围不一致。
-        return tree().expand(node -> Flux.fromIterable(node.getChildren() == null ? List.of() : node.getChildren()))
-            .filter(node -> node.getOrganizationType() == org.jetlinks.pro.property.base.organization.OrganizationType.project);
+    public Flux<PropertyProjectInfo> projects() {
+        var command = new QueryPropertyProjectOptionsCommand();
+        return support(QueryPropertyProjectOptionsCommand.SERVICE_ID, command).flatMapMany(s -> s.execute(command));
     }
-    public Mono<PropertyOrganizationInfo> project(String id) {
-        return projects().filter(p -> p.getId().equals(id)).next().switchIfEmpty(Mono.error(new AccessDenyException()));
+    public Mono<PropertyProjectInfo> project(String id) {
+        var command = new QueryPropertyProjectCommand();
+        command.setProjectId(id);
+        return support(QueryPropertyProjectCommand.SERVICE_ID, command).flatMap(s -> s.execute(command))
+            .switchIfEmpty(Mono.error(new AccessDenyException()));
     }
     /** 候选人权限按单个项目求值，避免为每个人读取、组装完整组织树。 */
     public Mono<Boolean> canReadProject(String id) {
@@ -53,10 +54,6 @@ public class DecorationScope {
             .hasElement()
             // 仅明确的无权结果排除候选人；目录缺失、网络和数据错误仍向上传播。
             .onErrorReturn(AccessDenyException.class, false);
-    }
-    public Flux<PropertyOrganizationInfo> tree() {
-        var command = new QueryPropertyOrganizationTreeCommand();
-        return support(QueryPropertyOrganizationTreeCommand.SERVICE_ID, command).flatMapMany(s -> s.execute(command));
     }
     public Flux<PropertyHouseholdInfo> households(String projectId, boolean mine) {
         var command = new QueryPropertyHouseholdsCommand(); command.setProjectId(projectId); command.setMine(mine);
@@ -87,15 +84,17 @@ public class DecorationScope {
             .switchIfEmpty(Mono.error(DecorationRules.error("employee_required", 403)));
     }
     /** 公开候选沿用基础员工分页命令，不复制员工主档。 */
-    public Mono<org.hswebframework.web.api.crud.entity.PagerResult<PropertyEmployeeInfo>> employees(QueryParamEntity query) {
-        var command = new QueryPropertyEmployeePageCommand(); command.setQuery(query);
+    public Mono<org.hswebframework.web.api.crud.entity.PagerResult<PropertyEmployeeInfo>> employees(String projectId, QueryParamEntity query) {
+        var command = new QueryPropertyEmployeePageCommand();
+        command.setQuery(query);
+        command.setProjectId(projectId);
         return support(QueryPropertyEmployeePageCommand.SERVICE_ID, command).flatMap(s -> s.execute(command));
     }
     public Mono<QueryParamEntity> query(QueryParamEntity input, Context context) {
-        return projects().map(PropertyOrganizationInfo::getId).collectList()
+        return projects().map(PropertyProjectInfo::id).collectList()
             .map(ids -> query(input, context, ids));
     }
-    /** 仅供本服务复用本次基础目录核验的项目范围，避免同一请求重复拉取组织树。 */
+    /** 仅供本服务复用本次基础目录核验的项目范围，避免同一请求重复拉取项目选项。 */
     QueryParamEntity query(QueryParamEntity input, Context context, List<String> projectIds) {
         var query = input.clone(); query.setTotal(null); query.setPaging(true);
         query.setPageIndex(Math.max(0, query.getPageIndex())); query.setPageSize(Math.max(1, Math.min(100, query.getPageSize())));

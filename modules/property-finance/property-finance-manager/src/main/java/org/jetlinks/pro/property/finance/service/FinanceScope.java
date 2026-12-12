@@ -39,7 +39,6 @@ public class FinanceScope {
     public Mono<PropertyProjectInfo> project(String id, CrudAssetPermission permission) {
         if (id == null || id.isBlank()) return Mono.error(error("project_required", 400));
         return authenticated()
-                .then(AssetsHolder.assertPermission(ORGANIZATION, id, permission))
                 .then(
                         Mono.defer(
                                 () -> {
@@ -53,7 +52,11 @@ public class FinanceScope {
                                                             error(
                                                                     "project_source_unavailable",
                                                                     503)))
-                                            .flatMap(support -> support.execute(command));
+                                            .flatMap(support -> support.execute(command))
+                                            .switchIfEmpty(Mono.error(error("project_forbidden", 403)))
+                                            .flatMap(project -> AssetsHolder.assertPermission(
+                                                    ORGANIZATION, project.organizationId(), permission)
+                                                    .thenReturn(project));
                                 }));
     }
 

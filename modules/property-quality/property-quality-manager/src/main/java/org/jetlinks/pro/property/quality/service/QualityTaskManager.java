@@ -20,7 +20,7 @@ import static org.jetlinks.pro.property.quality.service.QualityScope.require;imp
     require(create||previous.getTaskStatus()==0&&previous.getVersion().equals(input.getVersion()),"task_not_editable");
     if(!create)require(Objects.equals(previous.getProjectId(),input.getProjectId())&&Objects.equals(previous.getTaskLevel(),input.getTaskLevel()),"scope_immutable");
     input.setId(previous.getId());input.setApplicationId(c.applicationId());input.setTenantId(c.tenantId());input.setCreatorId(previous.getCreatorId());input.setCreatorName(previous.getCreatorName());input.setCreateTime(previous.getCreateTime());input.setModifyTime(System.currentTimeMillis());input.setDeleted(false);input.setVersion(previous.getVersion());input.setTaskStatus(0);input.setCompleteTime(null);
-    return directory.project(input.getProjectId()).doOnNext(p->{input.setProjectName(p.getName());input.setOrganizationId(p.getId());}).then(configurations.read(input.getTemplateId())).doOnNext(template->{
+    return directory.project(input.getProjectId()).doOnNext(p->{input.setProjectName(p.getName());input.setOrganizationId(p.getOrganizationId());}).then(configurations.read(input.getTemplateId())).doOnNext(template->{
      require(template.getKind().equals("template")&&template.getStatus()==1&&template.getConfigLevel().equals(input.getTaskLevel()),"invalid_reference");
      require(number(template.getData().getOrDefault("templateType",1))==1,"invalid_reference");
      require(Objects.equals(template.getProjectId(),input.getProjectId()),"reference_scope");

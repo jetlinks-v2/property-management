@@ -47,7 +47,10 @@ public class FacilityCycles {
       Set.of("inspection", "maintenance").contains(input.getKind()), "invalid_cycle");
     input.setRule(FacilityCycleRules.withoutWarnings(input.getRule()));
     FacilityCycleRules.validate(input);
-    return directory.project(input.getProjectId()).doOnNext(project -> input.setProjectName(project.getName()))
+    return directory.project(input.getProjectId()).doOnNext(project -> {
+      input.setProjectName(project.getName());
+      input.setOrganizationId(project.getOrganizationId());
+    })
       .then(records.assertProject(input.getProjectId(), CrudAssetPermission.save))
       .then(scope.current())
       .flatMap(context -> (input.getId() == null
@@ -62,7 +65,7 @@ public class FacilityCycles {
           row.setName(input.getName());
           row.setProjectName(input.getProjectName());
           row.setProjectId(input.getProjectId());
-          row.setOrganizationId(input.getProjectId());
+          row.setOrganizationId(input.getOrganizationId());
           row.setKind(input.getKind());
           row.setRule(input.getRule());
           row.setEnabled(Boolean.TRUE.equals(input.getEnabled()));

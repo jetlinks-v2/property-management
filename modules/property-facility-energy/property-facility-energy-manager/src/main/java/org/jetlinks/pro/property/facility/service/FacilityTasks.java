@@ -159,8 +159,8 @@ public class FacilityTasks {
                       !command.getUserId().isBlank(),
                     "employee_required"
                   );
-                  additional = directory.taskAssignee(task, command.getUserId()).then(directory.employeeInfo(command.getUserId())
-                    .doOnNext(person -> task.setAssigneeName(person.name())).then());
+                  additional = directory.projectEmployee(task.getProjectId(), command.getUserId())
+                    .doOnNext(person -> task.setAssigneeName(person.name())).then();
                   require(!Objects.equals(command.getUserId(), task.getAssigneeId()), "same_assignee");
                   task.setAssigneeId(command.getUserId());
                   task.setState("claimed");

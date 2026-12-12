@@ -162,6 +162,22 @@ public class ArchiveScope {
                 .switchIfEmpty(Mono.error(error("project_not_found", 404)));
     }
 
+    public Mono<List<String>> projectOrganizationIds(String projectId) {
+        return projectOrganizations(projectId)
+                .map(rows -> rows.stream().map(PropertyOrganizationEntity::getId).toList());
+    }
+
+    public Mono<List<PropertyOrganizationEntity>> projectOrganizations(String projectId) {
+        return project(projectId).flatMap(resolved -> organizations.createQuery()
+                .where("deleted", false)
+                .fetch()
+                .collectList()
+                .flatMap(rows -> AssetsHolder.filterAssets(
+                        Flux.fromIterable(organizationSubtree(rows, resolved.organization().getId())),
+                        ORGANIZATION, PropertyOrganizationEntity::getId, CrudAssetPermission.read)
+                        .collectList()));
+    }
+
     public Mono<String> archiveName(String projectId, CrudAssetPermission permission) {
         return project(projectId).flatMap(project -> spaces(project, null, permission)
                 .filter(nodes -> !nodes.isEmpty())

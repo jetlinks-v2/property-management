@@ -52,7 +52,8 @@ class FacilityDeviceWorkTest {
     var scope = mock(FacilityScope.class);
     var groups = mock(GroupStore.class);
     var manager = new FacilityConfiguration(null, groups, records, scope, directory, devices, null);
-    when(directory.project("project")).thenReturn(Mono.just(new PropertyOrganizationInfo()));
+    var project = new PropertyOrganizationInfo(); project.setOrganizationId("project-org");
+    when(directory.project("project")).thenReturn(Mono.just(project));
     when(records.assertProject("project", CrudAssetPermission.save)).thenReturn(Mono.empty());
     when(scope.current()).thenReturn(Mono.just(new FacilityContext("tenant", "app", "user", "User")));
     when(records.insert(eq(groups), any(GroupEntity.class), eq(FacilityAssetType.facilityGroup)))

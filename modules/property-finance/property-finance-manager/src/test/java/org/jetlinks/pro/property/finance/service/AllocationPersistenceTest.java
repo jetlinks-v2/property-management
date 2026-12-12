@@ -708,7 +708,7 @@ class AllocationPersistenceTest {
         AllocationRecipientSource recipients() {
             return new AllocationRecipientSource() {
                 @Override
-                public Mono<Recipient> require(String id) {
+                public Mono<Recipient> require(String projectId, String id) {
                     return "missing".equals(id)
                             ? Mono.error(error("allocation_recipient_invalid", 400))
                             : Mono.just(new Recipient(id, "recipient", "领用人"));

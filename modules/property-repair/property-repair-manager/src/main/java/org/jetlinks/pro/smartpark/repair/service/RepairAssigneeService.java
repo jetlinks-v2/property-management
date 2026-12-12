@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import java.util.List;
 
-/** 维修候选人与派单提交共用的实时资格判定，按目标人员授权而不是其所属组织判断。 */
+/** 项目员工候选与派单提交共用的工单处理权限判定。 */
 @Service
 @AllArgsConstructor
 public class RepairAssigneeService {

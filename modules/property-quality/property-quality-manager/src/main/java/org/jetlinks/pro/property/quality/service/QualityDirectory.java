@@ -48,7 +48,8 @@ public class QualityDirectory {
      * 成员关系只是必要条件，调用方仍逐人验证实时动作和项目/工单权限；不缓存权限快照。
      * 空成员列表不得发送空 IDs 目录命令（空 IDs 在基础契约中表示全量目录）。
      */
-    public Flux<PropertyUserInfo> employees(String applicationId) {
+    public Flux<PropertyUserInfo> employees(String applicationId, String projectId) {
+        if (projectId == null) return Flux.empty();
         var command = new GetDimensionUserBindCommand()
             .withDimension(BusinessApplicationDimension.TYPE, applicationId);
         return support(SdkServices.authService).flatMapMany(s -> s.execute(command))
@@ -57,7 +58,7 @@ public class QualityDirectory {
             .flatMapIterable(DimensionUserBindInfo::getUserId)
             .distinct().buffer(200).concatMap(ids -> {
                 var employees = new QueryPropertyUsersCommand();
-                employees.setEmployeesOnly(true); employees.setIds(ids);
+                employees.setEmployeesOnly(true); employees.setIds(ids); employees.setProjectId(projectId);
                 return support().flatMapMany(s -> s.execute(employees));
             });
     }
@@ -65,8 +66,14 @@ public class QualityDirectory {
         var command = new QueryPropertyUsersCommand(); command.setIds(List.of(id));
         return support().flatMapMany(s -> s.execute(command)).next();
     }
-    public Mono<PropertyUserInfo> employee(String id) {
-        return user(id).filter(p -> p.isEmployee() && p.getStatus() != null && p.getStatus() == 1)
+    public Mono<PropertyUserInfo> employee(String projectId, String id) {
+        if (projectId == null) return Mono.error(new BusinessException("error.quality.employee_required", 400));
+        var command = new QueryPropertyUsersCommand();
+        command.setIds(List.of(id));
+        command.setEmployeesOnly(true);
+        command.setProjectId(projectId);
+        return support().flatMapMany(s -> s.execute(command)).next()
+            .filter(p -> p.isEmployee() && p.getStatus() != null && p.getStatus() == 1)
             .switchIfEmpty(Mono.error(new BusinessException("error.quality.employee_required", 400)));
     }
     public Flux<PropertySpaceInfo> spaces(String projectId) {

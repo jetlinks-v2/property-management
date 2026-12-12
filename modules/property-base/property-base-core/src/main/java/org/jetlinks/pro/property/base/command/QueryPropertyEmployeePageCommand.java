@@ -16,6 +16,16 @@ import reactor.core.publisher.Mono;
 public class QueryPropertyEmployeePageCommand extends AbstractCommand<
         Mono<PagerResult<PropertyEmployeeInfo>>, QueryPropertyEmployeePageCommand> {
     public static final String SERVICE_ID = "propertyService:employee";
+
+    /** Optional project scope. The ID is a space root, resolved by the directory owner. */
+    public void setProjectId(String projectId) {
+        with("projectId", projectId);
+    }
+
+    public String getProjectId() {
+        return getOrNull("projectId", String.class);
+    }
+
     /** 参数必须进入 AbstractCommand 属性，保证远程序列化不会丢失筛选与分页。 */
     public void setQuery(QueryParamEntity query) { with("query", query); }
     public QueryParamEntity getQuery() {

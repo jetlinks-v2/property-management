@@ -3,6 +3,7 @@
 <artifactId>property-facility-energy-file-support</artifactId>
 <dependencies>
 <dependency><groupId>org.jetlinks.pro</groupId><artifactId>property-facility-energy-core</artifactId><version>${project.version}</version></dependency>
+<dependency><groupId>org.jetlinks.pro</groupId><artifactId>property-base-core</artifactId><version>${project.version}</version></dependency>
 <dependency><groupId>org.jetlinks.pro</groupId><artifactId>common-component</artifactId></dependency>
 <dependency><groupId>org.jetlinks.pro</groupId><artifactId>io-component</artifactId></dependency>
 <dependency><groupId>org.jetlinks.pro</groupId><artifactId>assets-component</artifactId></dependency>

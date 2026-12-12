@@ -129,9 +129,9 @@ public class PropertyProjectSealService {
     }
     public Mono<PropertyProjectSeal> read(String id) {
         return organizationServices.getObject().detail(id).flatMap(row -> {
+            if (row.getProjectSealFileId() == null) return Mono.empty();
             if (row.getOrganizationType() != OrganizationType.project)
                 return Mono.error(ArchiveScope.error("seal_project_only", 409));
-            if (row.getProjectSealFileId() == null) return Mono.empty();
             return storageProviders.getObject().read(row.getProjectSealFileId()).publishOn(Schedulers.boundedElastic())
                 .map(bytes -> new PropertyProjectSeal(id, imageType(bytes), bytes));
         });

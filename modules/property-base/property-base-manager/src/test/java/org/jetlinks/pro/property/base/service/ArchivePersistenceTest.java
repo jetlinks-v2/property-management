@@ -154,6 +154,18 @@ class ArchivePersistenceTest {
     }
 
     @Test
+    void projectOrganizationScopeUsesBoundRootAndFiltersUnreadableDescendants() {
+        organizations.createUpdate().set("parentId", "project").where("id", "untyped").execute().block(WAIT);
+        organizations.createUpdate().set("parentId", "untyped").where("id", "other-project").execute().block(WAIT);
+        var visible = scope.projectOrganizationIds("tower")
+                .contextWrite(access(Set.of("tower"), Set.of("project", "other-project"))).block(WAIT);
+        assertEquals(Set.of("project", "other-project"), Set.copyOf(visible));
+        StepVerifier.create(scope.projectOrganizationIds("tower")
+                        .contextWrite(access(Set.of("tower"), Set.of("other-project"))))
+                .expectError(AccessDenyException.class).verify(WAIT);
+    }
+
+    @Test
     void financeTreeAndHousePageUseActiveCustomersAtAnyLevelWithoutChangingSourceLeaves() {
         for (var id : List.of("single", "middle", "room")) {
             houseService.save("single".equals(id) ? "single" : "tower", id, write(id, 0L, "30.00")).contextWrite(all()).block(WAIT);

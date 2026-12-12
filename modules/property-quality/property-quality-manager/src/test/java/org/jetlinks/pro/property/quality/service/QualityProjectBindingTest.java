@@ -60,7 +60,7 @@ class QualityProjectBindingTest {
             var manager = new QualityTaskManager(tasks, schedules, scope, configurations, directory,
                 mock(QualityLog.class), mock(QualityTaskCandidates.class));
             when(scope.current()).thenReturn(Mono.just(new QualityContext("tenant", "app", "user", "用户")));
-            var project = new PropertyOrganizationInfo(); project.setId("project-b"); project.setName("项目B");
+            var project = new PropertyOrganizationInfo(); project.setId("project-b"); project.setOrganizationId("org-b"); project.setName("项目B");
             when(directory.project("project-b")).thenReturn(Mono.just(project));
             var template = configuration("template");
             template.setConfigLevel(level); template.setProjectId("project-a");
@@ -70,6 +70,7 @@ class QualityProjectBindingTest {
             task.setProjectId("project-b"); task.setTemplateId("template-a");
             task.setLineAssignees(List.of(Map.of("subjectParentId", "line", "inspectorId", "user")));
             StepVerifier.create(manager.save(task)).expectError(BusinessException.class).verify();
+            assertEquals("org-b", task.getOrganizationId());
             verifyNoInteractions(tasks, schedules);
         }
     }

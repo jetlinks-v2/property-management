@@ -37,6 +37,7 @@ public class FacilityConfiguration {
     return files
       .validate(input.getAttachments(), input.getProjectId())
       .then(directory.project(input.getProjectId()))
+      .doOnNext(project -> input.setOrganizationId(project.getOrganizationId()))
       .then(
         records.assertProject(input.getProjectId(), CrudAssetPermission.save)
       )
@@ -61,7 +62,7 @@ public class FacilityConfiguration {
           );
           long v = row.getVersion();
           row.setProjectId(input.getProjectId());
-          row.setOrganizationId(input.getProjectId());
+          row.setOrganizationId(input.getOrganizationId());
           row.setName(input.getName());
           row.setKind(input.getKind());
           row.setCheckItems(input.getCheckItems());
@@ -85,6 +86,7 @@ public class FacilityConfiguration {
     );
     return directory
       .project(input.getProjectId())
+      .doOnNext(project -> input.setOrganizationId(project.getOrganizationId()))
       .then(
         records.assertProject(input.getProjectId(), CrudAssetPermission.save)
       )
@@ -121,7 +123,7 @@ public class FacilityConfiguration {
           );
           long v = row.getVersion();
           row.setProjectId(input.getProjectId());
-          row.setOrganizationId(input.getProjectId());
+          row.setOrganizationId(input.getOrganizationId());
           row.setName(input.getName());
           row.setDeviceIds(input.getDeviceIds().stream().distinct().toList());
           row.setLocation(input.getLocation());

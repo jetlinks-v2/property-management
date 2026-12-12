@@ -11,4 +11,12 @@ import reactor.core.publisher.Mono;
 public class GetCurrentPropertyEmployeeCommand extends AbstractCommand<
         Mono<PropertyEmployeeInfo>, GetCurrentPropertyEmployeeCommand> {
     public static final String SERVICE_ID = QueryPropertyEmployeePageCommand.SERVICE_ID;
+
+    public void setProjectId(String projectId) {
+        with("projectId", projectId);
+    }
+
+    public String getProjectId() {
+        return getOrNull("projectId", String.class);
+    }
 }

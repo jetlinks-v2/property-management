@@ -5,11 +5,9 @@ import static org.jetlinks.pro.property.facility.service.FacilityScope.require;
 import java.time.*;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
-import org.jetlinks.pro.assets.AssetType;
-import org.jetlinks.pro.assets.AssetsHolder;
-import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
 import org.jetlinks.pro.property.facility.entity.*;
 import org.jetlinks.pro.property.facility.model.OwnerEnergyMeter;
 import org.springframework.stereotype.Service;
@@ -34,8 +32,13 @@ public class FacilityOwnerEnergy {
       require(!month.isAfter(current) && !month.isBefore(current.minusMonths(11)), "invalid_period");
       var command = new QueryCurrentPropertyHousesCommand();
       command.setProjectId(project); command.setSpaceId(space);
+      var projectCommand = new QueryPropertyProjectCommand();
+      projectCommand.setProjectId(project);
       return scope.current().flatMap(c ->
-        AssetsHolder.assertPermission(AssetType.of("organization"), project, CrudAssetPermission.read)
+        CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID)
+          .switchIfEmpty(Mono.error(new org.hswebframework.web.exception.BusinessException("error.facility.owner_energy_unavailable",503)))
+          .flatMap(s -> s.execute(projectCommand))
+          .switchIfEmpty(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException()))
           .then(CommandSupportManagerProviders.getCommandSupport(QueryCurrentPropertyHousesCommand.SERVICE_ID)
             .switchIfEmpty(Mono.error(new org.hswebframework.web.exception.BusinessException("error.facility.owner_energy_unavailable",503)))
             .flatMap(s -> s.execute(command)))

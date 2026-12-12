@@ -61,7 +61,10 @@ public class FacilityPlans {
     input.setExternalOrganizationId(null);
     Mono<Void> refs = directory
       .project(input.getProjectId())
-      .doOnNext(project -> input.setProjectName(project.getName()))
+      .doOnNext(project -> {
+        input.setProjectName(project.getName());
+        input.setOrganizationId(project.getOrganizationId());
+      })
       .then(records.assertProject(input.getProjectId(), CrudAssetPermission.save))
       .thenMany(Flux.defer(() -> directory.projectEmployees(input.getProjectId())))
       .filter(person -> input.getReviewerId().equals(person.id())).next()
@@ -116,7 +119,7 @@ public class FacilityPlans {
           );
           long v = row.getVersion();
           row.setProjectId(input.getProjectId());
-          row.setOrganizationId(input.getProjectId());
+          row.setOrganizationId(input.getOrganizationId());
           row.setName(input.getName());
           row.setProjectName(input.getProjectName());
           row.setCycleName(input.getCycleName());

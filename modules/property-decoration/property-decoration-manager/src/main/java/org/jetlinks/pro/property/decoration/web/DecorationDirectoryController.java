@@ -12,11 +12,11 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import java.util.Map;
-/** 公开基础只读目录；项目树保留层级，业务项目和SaaS会话入口编码分开。 */
+/** 公开基础只读目录；项目使用已绑定的空间根节点。 */
 @RestController @Authorize @RequiredArgsConstructor
 @RequestMapping("/decoration/directory") @Resource(id="decoration-directory",name="装修办理目录")
 public class DecorationDirectoryController {
@@ -40,7 +40,7 @@ public class DecorationDirectoryController {
         return scope.current().thenMany(scope.dictionaryItems("house-type"));
     }
     @GetMapping("/projects") @QueryAction
-    public Flux<PropertyOrganizationInfo> projects() { return scope.current().thenMany(scope.tree()); }
+    public Flux<PropertyProjectInfo> projects() { return scope.current().thenMany(scope.projects()); }
     @GetMapping("/households/{projectId}") @ResourceAction(id="manage",name="管理端查询房屋关联")
     public Flux<PropertyHouseholdInfo> households(@PathVariable String projectId) { return scope.current().then(scope.employee()).thenMany(scope.households(projectId, false)); }
     @GetMapping("/mine/households/{projectId}") @QueryAction

@@ -228,7 +228,7 @@ public class HandoverProblemService {
                     check.then(directory.space(request.getProjectId(), request.getSpaceId()))
                             .then();
         if (HandoverRules.hasText(request.getInitiatorId()))
-            check = check.then(directory.user(request.getInitiatorId())).then();
+            check = check.then(directory.user(request.getProjectId(), request.getInitiatorId())).then();
         if (!"SITE_INSPECTION".equals(request.getSource())) {
             HandoverRules.require(HandoverRules.hasText(request.getItemId()), "item_required");
             check =
@@ -371,7 +371,7 @@ public class HandoverProblemService {
                         : (p.getInitiatorId() == null ? c.userId() : p.getInitiatorId()));
         Mono<Void> metadata =
                 directory
-                        .user(p.getInitiatorId())
+                        .user(p.getProjectId(), p.getInitiatorId())
                         .doOnNext(u -> p.setInitiatorName(u.getName()))
                         .then();
         if (HandoverRules.hasText(request.getSpaceId()))

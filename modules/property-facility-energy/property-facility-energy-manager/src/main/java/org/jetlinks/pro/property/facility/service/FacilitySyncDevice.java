@@ -45,7 +45,7 @@ public class FacilitySyncDevice {
       }).switchIfEmpty(Mono.defer(() -> scope.current().flatMap(context -> {
         var row = FacilityScope.initialize(new DeviceEntity(), context);
         row.setId(allocation.getId()); row.setCloudDeviceId(source.getId()); row.setName(source.getName());
-        row.setProjectId(allocation.getProjectId()); row.setOrganizationId(allocation.getProjectId()); row.setProjectName(allocation.getProjectName());
+        row.setProjectId(allocation.getProjectId()); row.setOrganizationId(allocation.getOrganizationId()); row.setProjectName(allocation.getProjectName());
         row.setProjectConfirmed(true); row.setAllocationSince(now);
         FacilitySync.mergeSource(row, source, candidates, now);
         return records.insert(store, row, FacilityAssetType.facilityDevice).thenReturn(new Result(true));

@@ -48,13 +48,13 @@ class PatrolProjectAssetBindingTest {
                 holder.bindAssets(PatrolAssetType.patrolTag, List.of("one", "two"))
                         .contextWrite(identity).block();
                 assertEquals(4, repository.createQuery().count().block());
-                var own = organization(manager, "project");
+                var own = organization(manager, "project-org");
                 assertEquals(Set.of("one", "two"), new HashSet<>(own.filter("patrolTag", List.of("one", "two"),
                         false, CrudAssetPermission.read).collectList().block()));
                 assertTrue(organization(manager, "other-project").filter("patrolTag", List.of("one", "two"),
                         false, CrudAssetPermission.read).collectList().block().isEmpty());
                 // 重复登记不能把已有的只读组织授权覆盖成全权限。
-                var key = DimensionAssetBindingEntity.generateId("org", "project", "patrolTag", "one");
+                var key = DimensionAssetBindingEntity.generateId("org", "project-org", "patrolTag", "one");
                 repository.createUpdate().set("permission", CrudAssetPermission.read.getMask()).where("id", key).execute().block();
                 holder.bindAssets("patrolTag", List.of("one")).contextWrite(identity).block();
                 assertEquals(CrudAssetPermission.read.getMask(), repository.findById(key).block().getPermission());
@@ -86,7 +86,7 @@ class PatrolProjectAssetBindingTest {
                 row.setScopeKey(id.equals("other-application") ? "foreign" : "app");
                 row.setProjectId(id.equals("outside") ? "outside-project" : "project"); tags.insert(row).block();
                 var binding = new AssetBindRequest(); binding.setTargetType("org");
-                binding.setTargetId(row.getProjectId()); binding.setAssetType("patrolTag");
+                binding.setTargetId("outside-project".equals(row.getProjectId()) ? "outside-org" : "project-org"); binding.setAssetType("patrolTag");
                 binding.setAssetIdList(List.of(id)); binding.setRelation(AssetRelation.owner); binding.setAllPermission(true);
                 manager.bindAssets(Flux.just(binding)).block();
             }
@@ -94,7 +94,7 @@ class PatrolProjectAssetBindingTest {
             var dimensions = new ArrayList<org.hswebframework.web.authorization.Dimension>();
             dimensions.add(SimpleDimension.of("company", "Company", OrgDimensionType.org,
                     Map.of("bindAssets", true, "direct", true)));
-            dimensions.add(SimpleDimension.of("project", "Project", OrgDimensionType.org, Map.of("bindAssets", false)));
+            dimensions.add(SimpleDimension.of("project-org", "Project", OrgDimensionType.org, Map.of("bindAssets", false)));
             for (int i=0; i<5; i++) dimensions.add(SimpleDimension.of("role-"+i, "Role", SimpleDimensionType.of("role"), Map.of()));
             auth.setDimensions(dimensions);
             var support = new org.jetlinks.pro.assets.impl.supports.OrgIncludeChildrenAssetsAccessSupport(mock(AssetManager.class));

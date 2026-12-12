@@ -9,7 +9,7 @@ import org.hswebframework.web.authorization.simple.SimpleAuthentication;
 import org.hswebframework.web.authorization.simple.SimplePermission;
 import org.hswebframework.web.authorization.simple.SimpleUser;
 import org.jetlinks.pro.property.base.dictionary.PropertyDictionaryItemInfo;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import org.jetlinks.pro.property.decoration.entity.DecorationAttachmentEntity;
 import org.jetlinks.pro.property.decoration.entity.DecorationConfigurationEntity;
@@ -65,7 +65,7 @@ class DecorationConfigurationImportPersistenceTest {
         files.deleteById(files.createQuery().fetch().map(DecorationAttachmentEntity::getId)).block(WAIT);
         reset(scope, storage);
         when(scope.current()).thenAnswer(call -> Authentication.currentReactive().map(auth -> new DecorationScope.Context("tenant", "app", auth.getUser().getId(), auth.getUser().getName(), auth)));
-        var project = new PropertyOrganizationInfo(); project.setId("project"); project.setName("项目");
+        var project = new PropertyProjectInfo("project", "项目", "org");
         when(scope.projects()).thenReturn(Flux.just(project));
         when(scope.project(anyString())).thenAnswer(call -> "project".equals(call.getArgument(0)) ? Mono.just(project) : Mono.error(new AccessDenyException()));
         when(scope.employee()).thenReturn(Mono.just(new PropertyEmployeeInfo("admin", "管理员", "", List.of("project"))));
@@ -194,7 +194,7 @@ class DecorationConfigurationImportPersistenceTest {
             var enteredFirst = Sinks.<Boolean>one(); var enteredSecond = Sinks.<Boolean>one();
             var firstGate = Sinks.<Boolean>one(); var secondGate = Sinks.<Boolean>one();
             var calls = new java.util.concurrent.atomic.AtomicInteger();
-            var project = new PropertyOrganizationInfo(); project.setId("project"); project.setName("项目");
+            var project = new PropertyProjectInfo("project", "项目", "org");
             when(scope.project("project")).thenAnswer(call -> Mono.defer(() -> {
                 int index = calls.incrementAndGet();
                 if (index == 1) { enteredFirst.tryEmitValue(true); return firstGate.asMono().thenReturn(project); }

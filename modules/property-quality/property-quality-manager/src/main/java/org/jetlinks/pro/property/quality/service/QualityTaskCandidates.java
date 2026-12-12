@@ -23,7 +23,7 @@ public class QualityTaskCandidates {
         return scope.current().flatMapMany(context -> directory.project(projectId).flatMapMany(project -> {
             var task = QualityScope.initialize(new QualityTaskEntity(), context);
             task.setProjectId(project.getId());
-            return QualityCandidateScan.filter(directory.employees(task.getApplicationId()), person -> eligible(task, person, role));
+            return QualityCandidateScan.filter(directory.employees(task.getApplicationId(), task.getProjectId()), person -> eligible(task, person, role));
         }));
     }
 
@@ -39,7 +39,7 @@ public class QualityTaskCandidates {
     }
 
     public Mono<PropertyUserInfo> assertEligible(QualityTaskEntity task, String userId) {
-        return directory.employee(userId).filterWhen(person -> eligible(task, person, task.getCheckRole()))
+        return directory.employee(task.getProjectId(), userId).filterWhen(person -> eligible(task, person, task.getCheckRole()))
             .switchIfEmpty(Mono.error(new AccessDenyException()));
     }
 

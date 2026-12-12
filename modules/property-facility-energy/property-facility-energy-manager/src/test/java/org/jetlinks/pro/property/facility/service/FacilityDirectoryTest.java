@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.facility.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -12,11 +13,8 @@ import org.jetlinks.core.command.CommandSupport;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand;
 import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
-import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 import org.junit.jupiter.api.Test;
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -32,16 +30,13 @@ class FacilityDirectoryTest {
     return auth;
   }
 
-  private void prepare(String organization) {
-    var external = new PropertyOrganizationInfo();
-    external.setId("external");
-    external.setOrganizationType(org.jetlinks.pro.property.base.organization.OrganizationType.external);
-    external.setChildren(List.of());
-    doReturn(Flux.just(external)).when(directory).organizations();
-    doReturn(Mono.just(new PropertyUserInfo())).when(directory).employee("contractor");
-    when(support.execute(any(GetCurrentPropertyEmployeeCommand.class))).thenReturn(
-      Mono.just(new PropertyEmployeeInfo("contractor", "Contractor", null, List.of(organization)))
-    );
+  private void prepare(boolean member) {
+    when(support.execute(any(GetCurrentPropertyEmployeeCommand.class))).thenAnswer(call -> {
+      var command = call.<GetCurrentPropertyEmployeeCommand>getArgument(0);
+      assertEquals("space-root", command.getProjectId());
+      return member ? Mono.just(new PropertyEmployeeInfo("contractor", "Contractor", null,
+        List.of("bound-org"))) : Mono.empty();
+    });
     when(support.execute(any(QueryPropertyEmployeePageCommand.class))).thenReturn(
       Mono.error(new AssertionError("Self execution must not query the employee directory"))
     );
@@ -87,12 +82,12 @@ class FacilityDirectoryTest {
   }
 
   private org.jetlinks.pro.property.facility.entity.TaskEntity task() {
-    var task = new org.jetlinks.pro.property.facility.entity.TaskEntity(); task.setProjectId("external"); return task;
+    var task = new org.jetlinks.pro.property.facility.entity.TaskEntity(); task.setProjectId("space-root"); return task;
   }
 
   @Test
   void projectActorUsesCurrentIdentityWithoutDirectoryPermission() {
-    prepare("external");
+    prepare(true);
     try (var commands = mockStatic(CommandSupportManagerProviders.class)) {
       commands.when(() -> CommandSupportManagerProviders.getCommandSupport(
         QueryPropertyEmployeePageCommand.SERVICE_ID)).thenReturn(Mono.just(support));
@@ -105,7 +100,7 @@ class FacilityDirectoryTest {
 
   @Test
   void currentIdentityMustBelongToTheTaskProjectOrganization() {
-    prepare("internal");
+    prepare(false);
     try (var commands = mockStatic(CommandSupportManagerProviders.class)) {
       commands.when(() -> CommandSupportManagerProviders.getCommandSupport(
         QueryPropertyEmployeePageCommand.SERVICE_ID)).thenReturn(Mono.just(support));

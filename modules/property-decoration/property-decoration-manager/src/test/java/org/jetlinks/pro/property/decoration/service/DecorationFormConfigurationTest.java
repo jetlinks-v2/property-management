@@ -2,7 +2,7 @@ package org.jetlinks.pro.property.decoration.service;
 
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.exception.BusinessException;
-import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.decoration.entity.DecorationConfigurationEntity;
 import org.jetlinks.pro.property.decoration.model.DecorationModels;
 import org.jetlinks.pro.property.decoration.model.DecorationRequests;
@@ -32,7 +32,7 @@ class DecorationFormConfigurationTest {
     }
 
     private void stub(DecorationConfigurationEntity agreement, Mono<DecorationConfigurationEntity> materials) {
-        var project = new PropertyOrganizationInfo(); project.setName("演示园区");
+        var project = new PropertyProjectInfo("project", "演示园区", "org");
         when(scope.project("project")).thenReturn(Mono.just(project));
         when(scope.dictionaryItems("house-type")).thenReturn(Flux.just(new PropertyDictionaryItemInfo("residential", "住宅", 1L)));
         when(repository.findById(DecorationConfigurationService.key("app", "project", "agreement", "residential", "", "")))

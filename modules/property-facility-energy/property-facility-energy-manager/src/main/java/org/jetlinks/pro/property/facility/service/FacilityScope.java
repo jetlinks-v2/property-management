@@ -69,7 +69,7 @@ public class FacilityScope {
   }
 
   /** 原始资产元数据只判断旧组织是否存在；不能用权限过滤后的项目选项推断删除。 */
-  Mono<Boolean> projectExists(String id) {
+  Mono<Boolean> organizationExists(String id) {
     return manager.getAssets(AssetType.of("organization"), List.of(id))
       .any(asset -> id.equals(asset.getId()));
   }

@@ -44,6 +44,7 @@ public class PropertyDirectoryCommandSupport {
                     var info = new PropertyOrganizationInfo();
                     info.setId(project.id());
                     info.setName(project.name());
+                    info.setOrganizationId(project.organizationId());
                     info.setChildren(List.of());
                     return info;
                 });
@@ -79,7 +80,7 @@ public class PropertyDirectoryCommandSupport {
                     return Flux.error(new AccessDenyException());
                 // 应用入口没有显式租户；userScope 仍由平台 Holder 校验应用 Scope 与原 user 权限。
                 // 显式选择了租户时继续叠加租户边界，不从应用 ID 或操作者推断租户。
-                return userScope.query(query).flatMapMany(q -> {
+                return userScope.query(query, command.getProjectId()).flatMapMany(q -> {
                     var readable = users.createQuery().setParam(q).fetch();
                     return tenant == null ? readable : new TenantAssetsHolder(List.of(tenant), assetManager)
                         .filter(readable, AssetType.of("user"), PropertyUserEntity::getId,

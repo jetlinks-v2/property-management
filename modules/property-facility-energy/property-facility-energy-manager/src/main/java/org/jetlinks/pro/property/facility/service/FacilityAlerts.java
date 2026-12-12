@@ -121,6 +121,7 @@ public class FacilityAlerts {
     if (Set.of("offline", "stale").contains(input.getRuleType())) require(input.getThreshold().signum() > 0, "invalid_rule");
     Mono<Void> refs = directory
       .project(input.getProjectId())
+      .doOnNext(project -> input.setOrganizationId(project.getOrganizationId()))
       .then(
         records.assertProject(input.getProjectId(), CrudAssetPermission.save)
       );
@@ -192,7 +193,7 @@ public class FacilityAlerts {
         row.setCycleId(taskRule ? input.getCycleId() : null);
         row.setLegacySchedule(legacy);
         row.setProjectId(input.getProjectId());
-        row.setOrganizationId(input.getProjectId());
+        row.setOrganizationId(input.getOrganizationId());
         row.setName(input.getName());
         row.setRuleType(input.getRuleType());
         row.setEnergyType(input.getEnergyType());

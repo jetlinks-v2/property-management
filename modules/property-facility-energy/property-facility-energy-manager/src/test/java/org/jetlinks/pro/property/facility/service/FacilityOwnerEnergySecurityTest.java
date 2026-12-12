@@ -15,6 +15,8 @@ import org.jetlinks.pro.assets.impl.DynamicCustomDimensionAssetsHolder;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.facility.entity.DeviceEntity;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.*;
@@ -27,10 +29,11 @@ class FacilityOwnerEnergySecurityTest {
   final DeviceStore devices=mock(DeviceStore.class);
   final FacilityOwnerEnergy service=new FacilityOwnerEnergy(scope,devices,mock(MappingStore.class),mock(FacilityReadings.class));
   final CommandSupport support=mock(CommandSupport.class);
+  final CommandSupport projects=mock(CommandSupport.class);
   Context access(boolean readable) {
     var bindings=mock(AssetBindManager.class);
     when(bindings.getBindings(anyString(),anyCollection(),any(AssetType.class),anyCollection())).thenAnswer(call -> readable
-      ? Flux.just(new SimpleAssetBinding(SimpleDimensionType.of("test"),"owner-role",AssetType.of("organization"),"project-a",CrudAssetPermission.read.getMask(),null))
+      ? Flux.just(new SimpleAssetBinding(SimpleDimensionType.of("test"),"owner-role",AssetType.of("organization"),"org-a",CrudAssetPermission.read.getMask(),null))
       : Flux.empty());
     return Context.of(AssetsHolder.class,new DynamicCustomDimensionAssetsHolder(mock(AssetManager.class),bindings,"organization",
       type -> Flux.just(SimpleDimension.of("owner-role","Owner",SimpleDimensionType.of("test"),Map.of()))));
@@ -41,6 +44,12 @@ class FacilityOwnerEnergySecurityTest {
   }
   @Test void commandUsesExactOwnerRoomAndTenantAndNeverQueriesForeignRoom() {
     when(scope.current()).thenReturn(Mono.just(new FacilityContext("tenant-a","charge-app","owner","业主")));
+    when(projects.execute(any(QueryPropertyProjectCommand.class))).thenAnswer(call -> {
+      var command = call.<QueryPropertyProjectCommand>getArgument(0);
+      assertEquals("project-a", command.getProjectId());
+      return AssetsHolder.assertPermission(AssetType.of("organization"), "org-a", CrudAssetPermission.read)
+          .thenReturn(new PropertyProjectInfo("project-a", "Project", "org-a"));
+    });
     when(support.execute(any(QueryCurrentPropertyHousesCommand.class))).thenAnswer(call -> {
       QueryCurrentPropertyHousesCommand c=call.getArgument(0);assertEquals("project-a",c.getProjectId());assertEquals("room-a",c.getSpaceId());
       return Mono.just(List.of(house("room-a")));
@@ -48,6 +57,7 @@ class FacilityOwnerEnergySecurityTest {
     @SuppressWarnings("unchecked") ReactiveQuery<DeviceEntity> query=mock(ReactiveQuery.class,RETURNS_SELF);
     when(devices.createQuery()).thenReturn(query);when(query.fetch()).thenReturn(Flux.empty());
     try(var commands=mockStatic(CommandSupportManagerProviders.class)) {
+      commands.when(()->CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID)).thenReturn(Mono.just(projects));
       commands.when(()->CommandSupportManagerProviders.getCommandSupport(QueryCurrentPropertyHousesCommand.SERVICE_ID)).thenReturn(Mono.just(support));
       String month=YearMonth.now(ZoneId.of("Asia/Shanghai")).toString();
       StepVerifier.create(service.query("project-a","room-a",month).contextWrite(access(true))).expectNext(List.of()).verifyComplete();

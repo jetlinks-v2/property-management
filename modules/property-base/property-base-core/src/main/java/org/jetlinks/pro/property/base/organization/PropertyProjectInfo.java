@@ -5,4 +5,8 @@ package org.jetlinks.pro.property.base.organization;
  *
  * @since 2.20.0
  */
-public record PropertyProjectInfo(String id, String name) {}
+public record PropertyProjectInfo(String id, String name, String organizationId) {
+    public PropertyProjectInfo(String id, String name) {
+        this(id, name, null);
+    }
+}

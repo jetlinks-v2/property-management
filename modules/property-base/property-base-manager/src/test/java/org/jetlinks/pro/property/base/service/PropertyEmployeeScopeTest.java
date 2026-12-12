@@ -36,7 +36,7 @@ class PropertyEmployeeScopeTest {
         var input = new QueryParamEntity();
         input.setPageSize(1000);
         command.setQuery(input);
-        StepVerifier.create(new PropertyEmployeeCommandSupport(users, orgs, scope).query(command))
+        StepVerifier.create(new PropertyEmployeeCommandSupport(users, orgs, scope, mock(ArchiveScope.class)).query(command))
                 .expectError(AccessDenyException.class).verify();
         verify(scope).query(any());
         verifyNoInteractions(users, orgs);

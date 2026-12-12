@@ -74,7 +74,7 @@ class PatrolRecordExportJobsTest {
 
     @Test void statusAndDownloadAreBoundToUserApplicationAndSelectedProject() {
         var status = jobs.start(job -> Mono.never()).contextWrite(identity).block();
-        var otherProject = new PatrolProjectContext(ProjectTestContexts.project("app").tree(), null, "app");
+        var otherProject = new PatrolProjectContext(ProjectTestContexts.project("app").options(), null, "app");
         for (var context : List.of(identity("bob", "app", true), identity("alice", "another-app", true),
                 identity.put(PatrolProjectContext.class, otherProject))) {
             StepVerifier.create(jobs.status(status.id()).contextWrite(context)).expectError(NotFoundException.class).verify();

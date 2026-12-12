@@ -63,8 +63,7 @@ public class HandoverDirectory {
                 .expand(
                         p ->
                                 Flux.fromIterable(
-                                        p.getChildren() == null ? List.of() : p.getChildren()))
-                .filter(p -> p.getOrganizationType() == OrganizationType.external);
+                                        p.getChildren() == null ? List.of() : p.getChildren()));
     }
 
     public Mono<PropertyOrganizationInfo> external(String projectId, String id) {
@@ -85,9 +84,11 @@ public class HandoverDirectory {
         return currentEmployee().switchIfEmpty(Mono.error(new AccessDenyException())).then();
     }
 
-    public Mono<PropertyUserInfo> user(String id) {
+    public Mono<PropertyUserInfo> user(String projectId, String id) {
         var command = new QueryPropertyUsersCommand();
         command.setIds(List.of(id));
+        command.setEmployeesOnly(true);
+        command.setProjectId(projectId);
         return support(QueryPropertyUsersCommand.SERVICE_ID)
                 .flatMapMany(s -> s.execute(command))
                 .filter(u -> u.getStatus() != null && u.getStatus() == 1)
@@ -104,6 +105,7 @@ public class HandoverDirectory {
         if (HandoverRules.hasText(keyword)) query.toQuery().like("name", "%" + keyword + "%");
         var command = new QueryPropertyEmployeePageCommand();
         command.setQuery(query);
+        command.setProjectId(projectId);
         return scope.project(projectId, org.jetlinks.pro.assets.crud.CrudAssetPermission.read)
                 .then(
                         support(QueryPropertyEmployeePageCommand.SERVICE_ID)

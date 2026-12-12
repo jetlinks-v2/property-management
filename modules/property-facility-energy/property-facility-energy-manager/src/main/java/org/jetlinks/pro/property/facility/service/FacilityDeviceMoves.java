@@ -23,7 +23,7 @@ public class FacilityDeviceMoves {
     return records.read(devices, device.getId(), FacilityAssetType.facilityDevice, CrudAssetPermission.save)
       .flatMap(current -> {
         if (Objects.equals(current.getProjectId(), projectId)) return Mono.empty();
-        return records.assertPreviousProject(current.getProjectId()).then(Mono.zip(
+        return records.assertPreviousOrganization(current.getOrganizationId()).then(Mono.zip(
           tasks.createQuery().where("tenantId", current.getTenantId()).and("applicationId", current.getApplicationId())
             .and("deleted", false).and("deviceId", current.getId()).notIn("state", List.of("completed", "closed", "cancelled")).count(),
           faults.createQuery().where("tenantId", current.getTenantId()).and("applicationId", current.getApplicationId())

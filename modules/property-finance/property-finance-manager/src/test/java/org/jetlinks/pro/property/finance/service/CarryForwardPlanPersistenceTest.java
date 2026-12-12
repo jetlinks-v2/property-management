@@ -5,6 +5,10 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
+import org.jetlinks.core.command.CommandSupport;
+import org.jetlinks.pro.command.CommandSupportManagerProviders;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.finance.carry.CarryForwardPlanInput;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.junit.jupiter.api.*;
@@ -562,21 +566,30 @@ class CarryForwardPlanPersistenceTest {
                         standards);
         StepVerifier.create(secured.create(fixture.project, input())).expectError().verify(WAIT);
         var holder = org.mockito.Mockito.mock(org.jetlinks.pro.assets.AssetsHolder.class);
-        org.mockito.Mockito.when(
-                        holder.assertPermission(
-                                org.mockito.ArgumentMatchers.anyString(),
-                                org.mockito.ArgumentMatchers.anyCollection(),
-                                org.mockito.ArgumentMatchers.any()))
-                .thenReturn(Mono.error(FinanceScope.error("permission_denied", 403)));
-        StepVerifier.create(
-                        secured.create(fixture.project, input())
-                                .contextWrite(
-                                        fixture.allowed()
-                                                .put(
-                                                        org.jetlinks.pro.assets.AssetsHolder.class,
-                                                        holder)))
-                .expectErrorMatches(e -> TaxItemPersistenceTest.status(e, 403))
-                .verify(WAIT);
+        org.mockito.Mockito.when(holder.assertPermission(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyCollection(),
+                        org.mockito.ArgumentMatchers.any(org.jetlinks.pro.assets.AssetPermission[].class)))
+                .thenAnswer(call -> {
+                    assertEquals("organization", call.getArgument(0));
+                    Collection<?> ids = call.getArgument(1);
+                    assertIterableEquals(List.of("bound-org"), ids);
+                    return Mono.error(FinanceScope.error("permission_denied", 403));
+                });
+        var support = org.mockito.Mockito.mock(CommandSupport.class);
+        org.mockito.Mockito.when(support.execute(org.mockito.ArgumentMatchers.any(QueryPropertyProjectCommand.class)))
+                .thenAnswer(call -> {
+                    var command = call.<QueryPropertyProjectCommand>getArgument(0);
+                    assertEquals(fixture.project, command.getProjectId());
+                    return Mono.just(new PropertyProjectInfo(fixture.project, "Project", "bound-org"));
+                });
+        try (var providers = org.mockito.Mockito.mockStatic(CommandSupportManagerProviders.class)) {
+            providers.when(() -> CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectCommand.SERVICE_ID))
+                    .thenReturn(Mono.just(support));
+            StepVerifier.create(secured.create(fixture.project, input())
+                            .contextWrite(fixture.allowed().put(org.jetlinks.pro.assets.AssetsHolder.class, holder)))
+                    .expectErrorMatches(e -> TaxItemPersistenceTest.status(e, 403))
+                    .verify(WAIT);
+        }
         assertEquals(
                 0, plans.createQuery().where("projectId", fixture.project).count().block(WAIT));
     }

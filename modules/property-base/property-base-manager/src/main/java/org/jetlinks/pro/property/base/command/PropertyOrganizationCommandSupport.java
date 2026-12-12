@@ -6,6 +6,7 @@ import org.jetlinks.core.annotation.command.CommandHandler;
 import org.jetlinks.pro.annotation.command.CommandService;
 import org.jetlinks.pro.property.base.entity.PropertyOrganizationEntity;
 import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.organization.PropertyProjectSeal;
 import org.jetlinks.pro.property.base.organization.OrganizationType;
 import org.jetlinks.pro.property.base.service.PropertyOrganizationService;
 import org.springframework.stereotype.Component;
@@ -34,7 +35,8 @@ public class PropertyOrganizationCommandSupport {
     @CommandHandler(name = "获取项目章")
     public reactor.core.publisher.Mono<org.jetlinks.pro.property.base.organization.PropertyProjectSeal> projectSeal(GetPropertyProjectSealCommand command) {
         return scope.project(command.getProjectId())
-                .flatMap(project -> seals.getObject().read(project.organization().getId()));
+                .flatMap(project -> seals.getObject().read(project.organization().getId())
+                        .map(seal -> new PropertyProjectSeal(project.root().getId(), seal.mediaType(), seal.content())));
     }
 
 

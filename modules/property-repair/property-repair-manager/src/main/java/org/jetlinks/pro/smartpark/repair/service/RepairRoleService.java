@@ -29,8 +29,7 @@ public class RepairRoleService {
         return permitted(userId,null,action,order,context);
     }
     private Mono<Boolean> permitted(String userId,String roleId,String action,RepairOrderEntity order,RepairContext context){
-        return people.withUser(userId, context, () -> people.user(userId)
-            .filter(person -> person.isEmployee() && person.getStatus() != null && person.getStatus() == 1)
+        return people.withUser(userId, context, () -> people.findProjectEmployee(order.getBusinessProjectId(), userId)
             .flatMap(person -> org.hswebframework.web.authorization.Authentication.currentReactive())
             .filter(auth -> auth.hasPermission("repair-order", action)
                 && (roleId == null || auth.getDimensions("role").stream().anyMatch(role -> roleId.equals(role.getId()))))

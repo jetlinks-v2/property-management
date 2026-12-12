@@ -194,8 +194,8 @@ public class FacilityDevices {
         "conflict"
       );
       return directory.project(projectId).flatMap(project ->
-        records.assertPreviousProject(row.getProjectId())
-        .then(records.assertProject(projectId, CrudAssetPermission.save)).then(
+        records.assertPreviousOrganization(row.getOrganizationId())
+        .then(records.assertOrganization(project.getOrganizationId(), CrudAssetPermission.save)).then(
           Mono.defer(() -> {
             boolean moved = !projectId.equals(row.getProjectId());
             String previousOrganization = row.getOrganizationId();
@@ -230,7 +230,7 @@ public class FacilityDevices {
             row.setProjectConfirmed(true);
             if (moved) row.setAllocationSince(System.currentTimeMillis());
             row.setProjectId(projectId);
-            row.setOrganizationId(projectId);
+            row.setOrganizationId(project.getOrganizationId());
             row.setProjectName(project.getName());
             // Project ownership does not override activation owned by the Cloud source.
             row.setSyncState("notActive".equals(row.getSourceState()) ? "inactive" : "active");

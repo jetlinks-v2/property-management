@@ -50,12 +50,12 @@ class MeterConfigurationPersistenceTest {
     });
     project=UUID.randomUUID().toString();
     when(scope.current()).thenReturn(Mono.just(new FacilityContext("tenant","app","worker","测试员")));
-    when(scope.projectExists(anyString())).thenReturn(Mono.just(true));
+    when(scope.organizationExists(anyString())).thenReturn(Mono.just(true));
     doAnswer(call -> Mono.just(FacilityScope.applicationQuery(call.getArgument(0),
       new FacilityContext("tenant","app","worker","测试员")))).when(scope).query(any(),any(),anyString());
     when(scope.assertRecord(any(),any(),anyString(),any())).thenReturn(Mono.empty());
     doReturn(Mono.empty()).when(records).assertProject(anyString(),any());
-    var p=new PropertyOrganizationInfo(); p.setId(project); p.setName("测试项目"); when(directory.project(project)).thenReturn(Mono.just(p));
+    var p=new PropertyOrganizationInfo(); p.setId(project); p.setOrganizationId(project); p.setName("测试项目"); when(directory.project(project)).thenReturn(Mono.just(p));
     doReturn(Mono.just(List.of(new MeterBillingModels.Standard("standard",0L,"subject","水费","水表用量","单价 × 用量",BigDecimal.ONE,
       "2024-01-01",null,List.of(new MeterBillingModels.Variable("VOLUME","用量",false)))))).when(charges).standards(project);
   }
@@ -430,7 +430,7 @@ class MeterConfigurationPersistenceTest {
     assertEquals(project,faults.findById(fault.getId()).block(WAIT).getProjectId());
   }
   private PropertyOrganizationInfo sourceProject(String id) {
-    var p = new PropertyOrganizationInfo(); p.setId(id); p.setName(id);
+    var p = new PropertyOrganizationInfo(); p.setId(id); p.setOrganizationId(id); p.setName(id);
     when(directory.project(id)).thenReturn(Mono.just(p)); return p;
   }
   private org.jetlinks.sdk.server.device.DeviceInfo sourceDevice(String id) {

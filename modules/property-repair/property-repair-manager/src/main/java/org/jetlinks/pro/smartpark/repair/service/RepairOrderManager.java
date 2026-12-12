@@ -53,7 +53,7 @@ public class RepairOrderManager {
  private final RepairFormOptionsService formOptions;
  @Transactional
  public Mono<RepairOrderEntity> create(CreateRepairRequest request){
-  return contexts.current().flatMap(ctx -> employee(ctx.userId(),ctx)
+  return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
    .then(Mono.zip(extensions.project(request.getBusinessProjectId()),configurations.enabled(request.getCategoryId(),"category",request.getBusinessProjectId(),ctx),configurations.enabled(request.getChannelId(),"channel",request.getBusinessProjectId(),ctx),formOptions.load(ctx,request.getBusinessProjectId())))
    .flatMap(tuple -> {tuple.getT4().normalize(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
     .then(creation.create(request,tuple.getT1(),tuple.getT2(),tuple.getT3(),ctx,
@@ -75,7 +75,7 @@ public class RepairOrderManager {
  }
  @Transactional
  public Mono<RepairOrderEntity> action(String id,String action,RepairActionRequest request){
-  return contexts.current().flatMap(ctx->employee(ctx.userId(),ctx).then(ownedOrder(id,ctx))
+  return contexts.current().flatMap(ctx->people.employee(ctx.userId()).then(ownedOrder(id,ctx))
    .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order))
    .flatMap(order->processes.findById(processId(id,request.getRequestId())).flatMap(process->{
     RepairFlowRules.require(Objects.equals(process.getActorId(),ctx.userId())&&Objects.equals(process.getAction(),action),"request_conflict");return Mono.just(order);
@@ -94,7 +94,7 @@ public class RepairOrderManager {
     case "dispatch" -> assign(order,ctx,request);
     case "accept" -> candidates.accept(order,ctx);
     case "transfer" -> transfer(order,ctx,request,flow);
-    case "grab" -> employee(ctx.userId(),ctx).flatMap(person->assignees.assertCanHandle(person,order,ctx))
+    case "grab" -> people.employee(order.getBusinessProjectId(), ctx.userId()).flatMap(person->assignees.assertCanHandle(person,order,ctx))
      .doOnNext(person->{order.setAssignedUserId(ctx.userId());order.setAssignedUserName(ctx.userName());}).then();
     case "changeCategory" -> changeCategory(order,ctx,request);
     case "follow" -> prepareFollow(order,ctx,request,flow);
@@ -136,14 +136,14 @@ public class RepairOrderManager {
    })));
   });
  }
- /** 候选列表按目标工单检查每人的真实处理授权；无需与工单组织具有相同人员归属。 */
+ /** 候选与提交共用项目员工目录，并按目标工单逐一检查处理授权。 */
  public Flux<RepairAssignee> assignees(String id){return assignees(id,"",0);}
  /** 搜索先缩小目录候选，再逐人核验；只限制返回数量，提交时仍重新校验目标人员。 */
  public Flux<RepairAssignee> assignees(String id,String search,int limit){
   return contexts.current().flatMapMany(ctx->read(id).flatMapMany(order->{
    RepairFlowRules.require(java.util.Set.of(0,6,7,1).contains(order.getStatus()),"invalid_state");
    String text=search==null?"":search.trim().toLowerCase(java.util.Locale.ROOT);
-   Flux<RepairAssignee> candidates=people.employees()
+   Flux<RepairAssignee> candidates=people.employeesFor(order)
     .filter(person->text.isEmpty() || person.getId().toLowerCase(java.util.Locale.ROOT).contains(text)
      || java.util.Objects.toString(person.getName(),"").toLowerCase(java.util.Locale.ROOT).contains(text))
     // filterWhen 的 bufferSize 不会并发订阅；受控并发校验授权并保持目录顺序。
@@ -177,7 +177,7 @@ public class RepairOrderManager {
  }
  private Mono<Void> assign(RepairOrderEntity order,RepairContext ctx,RepairActionRequest request){
   RepairFlowRules.require(request.getAssignedUserId()!=null&&!request.getAssignedUserId().isBlank(),"assignee_required");
-  return employee(request.getAssignedUserId(),ctx)
+  return people.employee(order.getBusinessProjectId(), request.getAssignedUserId())
    .flatMap(person->assignees.assertCanHandle(person,order,ctx))
    .doOnNext(person->{order.setAssignedUserId(person.getId());order.setAssignedUserName(display(person.getName(),person.getName()));
     order.setCandidateRoleId(null);order.setCandidateSource(null);}).then();
@@ -193,9 +193,6 @@ public class RepairOrderManager {
  private Mono<Void> callbackActor(RepairOrderEntity order,RepairContext ctx,String role){
   if(role.isBlank()){RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");return Mono.empty();}
   return roles.assertRole(role,"callback",order,ctx);
- }
- private Mono<PropertyUserInfo> employee(String id,RepairContext ctx){
-  return people.employee(id);
  }
  private Mono<PropertySpaceInfo> validateSpace(CreateRepairRequest request){
   if(request.getSpaceId()==null||request.getSpaceId().isBlank())return Mono.just(new PropertySpaceInfo());

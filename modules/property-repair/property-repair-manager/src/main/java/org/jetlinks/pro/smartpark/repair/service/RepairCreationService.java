@@ -27,7 +27,7 @@ public class RepairCreationService {
         return Mono.defer(() -> {
             RepairOrderEntity order=new RepairOrderEntity();order.setId(IDGenerator.MD5.generate());
             order.setExtension("tenantId",ctx.tenantId());order.setApplicationId(ctx.applicationId());
-            order.setBusinessProjectId(project.getId());order.setOrganizationId(project.getId());
+            order.setBusinessProjectId(project.getId());order.setOrganizationId(project.getOrganizationId());
             order.setBusinessProjectName(display(project.getName(),project.getName()));
             order.setNumber("BS-"+java.time.format.DateTimeFormatter.ofPattern("yyMMddHHmmss").format(java.time.LocalDateTime.now())+"-"+order.getId().substring(0,8));
             order.setCategoryId(category.getId());order.setCategoryName(category.getName());

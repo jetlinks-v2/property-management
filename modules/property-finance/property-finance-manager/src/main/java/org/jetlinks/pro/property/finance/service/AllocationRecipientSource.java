@@ -4,9 +4,7 @@ import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import org.hswebframework.web.api.crud.entity.*;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
-import org.jetlinks.sdk.server.auth.UserDetail;
-import org.jetlinks.sdk.server.auth.cmd.QueryUserDetailPageCommand;
-import org.jetlinks.sdk.server.commons.cmd.QueryPagerCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Mono;
@@ -14,18 +12,18 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.*;
 
-/** 领用账号只通过SaaS公开命令读取；保留认证和租户，不复用后台同步的全权限上下文。 */
+/** 领用人来自基础项目员工目录，保留调用者的组织和用户资产权限。 */
 @Component
 public class AllocationRecipientSource {
     public record Recipient(String id, String username, String name) {}
 
-    public Mono<Recipient> require(String id) {
+    public Mono<Recipient> require(String projectId, String id) {
         if (id == null || id.isBlank() || id.length() > 64)
             return Mono.error(error("allocation_recipient_invalid", 400));
         var q = new QueryParamEntity();
         q.setPageSize(1);
         q.and("id", "eq", id);
-        return page(q).flatMap(
+        return page(projectId, q).flatMap(
                         p -> {
                             if (p.getTotal() != 1
                                     || p.getData() == null
@@ -36,7 +34,7 @@ public class AllocationRecipientSource {
                         });
     }
 
-    public Mono<PagerResult<Recipient>> options(int pageIndex, int pageSize, String keywords) {
+    public Mono<PagerResult<Recipient>> options(String projectId, int pageIndex, int pageSize, String keywords) {
         var q = new QueryParamEntity();
         q.setPageIndex(Math.max(0, pageIndex));
         q.setPageSize(Math.max(1, Math.min(50, pageSize)));
@@ -49,17 +47,16 @@ public class AllocationRecipientSource {
                             n.and("name", "like", "%" + keywords.trim() + "%")
                                     .or("username", "like", "%" + keywords.trim() + "%"));
         }
-        return page(q);
+        return page(projectId, q);
     }
 
-    private Mono<PagerResult<Recipient>> page(QueryParamEntity query) {
+    private Mono<PagerResult<Recipient>> page(String projectId, QueryParamEntity query) {
         query.setPaging(true);
         query.setForUpdate(false);
-        query.toNestQuery(n -> n.and("status", 1));
-        var command = new QueryUserDetailPageCommand();
-        command.withConverter(QueryPagerCommand.of(UserDetail.class)::createResponseData);
-        command.withQueryParam(query);
-        return CommandSupportManagerProviders.getCommandSupport("authService:user")
+        var command = new QueryPropertyEmployeePageCommand();
+        command.setProjectId(projectId);
+        command.setQuery(query);
+        return CommandSupportManagerProviders.getCommandSupport(QueryPropertyEmployeePageCommand.SERVICE_ID)
                 .switchIfEmpty(Mono.error(error("allocation_user_source_unavailable", 503)))
                 .flatMap(s -> s.execute(command))
                 .map(
@@ -68,20 +65,19 @@ public class AllocationRecipientSource {
                                 throw error("allocation_user_source_unavailable", 502);
                             var out = new ArrayList<Recipient>();
                             for (var u : p.getData()) {
-                                if (u.getId() == null
-                                        || u.getId().length() > 64
-                                        || u.getUsername() == null
-                                        || u.getUsername().isBlank()
-                                        || u.getUsername().length() > 128
-                                        || !Integer.valueOf(1).equals(u.getStatus()))
+                                if (u.id() == null
+                                        || u.id().length() > 64
+                                        || u.username() == null
+                                        || u.username().isBlank()
+                                        || u.username().length() > 128)
                                     throw error("allocation_user_source_unavailable", 502);
                                 var name =
-                                        u.getName() == null || u.getName().isBlank()
-                                                ? u.getUsername()
-                                                : u.getName();
+                                        u.name() == null || u.name().isBlank()
+                                                ? u.username()
+                                                : u.name();
                                 if (name.length() > 128)
                                     throw error("allocation_user_source_unavailable", 502);
-                                out.add(new Recipient(u.getId(), u.getUsername(), name));
+                                out.add(new Recipient(u.id(), u.username(), name));
                             }
                             return PagerResult.of(p.getTotal(), out, query);
                         })

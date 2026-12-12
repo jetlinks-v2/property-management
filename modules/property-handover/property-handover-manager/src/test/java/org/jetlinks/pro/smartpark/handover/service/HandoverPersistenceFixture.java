@@ -11,6 +11,7 @@ import org.hswebframework.web.authorization.simple.SimpleUser;
 import org.hswebframework.web.crud.annotation.EnableEasyormRepository;
 import org.hswebframework.web.crud.configuration.*;
 import org.jetlinks.pro.assets.*;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.organization.OrganizationType;
 import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
@@ -133,12 +134,12 @@ public final class HandoverPersistenceFixture {
                             project.setName(call.getArgument(0));
                             return Mono.just(project);
                         });
-        when(directory.user(anyString()))
+        when(directory.user(anyString(), anyString()))
                 .thenAnswer(
                         call -> {
                             var user = new PropertyUserInfo();
-                            user.setId(call.getArgument(0));
-                            user.setName(call.getArgument(0));
+                            user.setId(call.getArgument(1));
+                            user.setName(call.getArgument(1));
                             user.setStatus((byte) 1);
                             return Mono.just(user);
                         });
@@ -192,6 +193,11 @@ public final class HandoverPersistenceFixture {
                                                                     auth.getUser().getName())))
                     .when(scope)
                     .current();
+            doAnswer(call -> {
+                String project = call.getArgument(0);
+                CrudAssetPermission permission = call.getArgument(1);
+                return AssetsHolder.assertPermission(AssetType.of("organization"), project, permission);
+            }).when(scope).project(anyString(), any());
             return scope;
         }
 

@@ -19,6 +19,7 @@ public class FacilityRecords {
   private final FacilityScope scope;
   private final ProcessStore processes;
   private final AssetBindManager bindings;
+  private final FacilityDirectory directory;
 
   public <T extends FacilityEntity> Mono<T> read(
     org.hswebframework.web.crud.service.GenericReactiveCrudService<
@@ -145,18 +146,19 @@ public class FacilityRecords {
   }
 
   public Mono<Void> assertProject(String id, CrudAssetPermission permission) {
-    return AssetsHolder.assertPermission(
-      AssetType.of("organization"),
-      id,
-      permission
-    );
+    return directory.project(id)
+      .flatMap(project -> assertOrganization(project.getOrganizationId(), permission));
+  }
+
+  Mono<Void> assertOrganization(String id, CrudAssetPermission permission) {
+    return AssetsHolder.assertPermission(AssetType.of("organization"), id, permission);
   }
 
   /** 调用方必须先校验设备可写；仅缺失旧组织可修复归属，存在但无权及取数失败仍拒绝。 */
-  Mono<Void> assertPreviousProject(String id) {
+  Mono<Void> assertPreviousOrganization(String id) {
     if (id == null) return Mono.empty();
-    return scope.projectExists(id).flatMap(exists -> exists
-      ? assertProject(id, CrudAssetPermission.save) : Mono.empty());
+    return scope.organizationExists(id).flatMap(exists -> exists
+      ? assertOrganization(id, CrudAssetPermission.save) : Mono.empty());
   }
 
   public static String stableId(String... values) {

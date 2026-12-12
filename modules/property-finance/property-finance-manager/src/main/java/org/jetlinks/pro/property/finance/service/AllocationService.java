@@ -95,7 +95,7 @@ public class AllocationService {
     public Mono<PagerResult<AllocationRecipientSource.Recipient>> recipients(
             String project, int pageIndex, int pageSize, String keywords) {
         return scope.project(project, CrudAssetPermission.save)
-                .then(recipients.options(pageIndex, pageSize, keywords));
+                .then(recipients.options(project, pageIndex, pageSize, keywords));
     }
 
     public Mono<PagerResult<AllocationBookEntity>> query(String project, QueryParamEntity input) {
@@ -166,7 +166,7 @@ public class AllocationService {
                     String batch = UUID.randomUUID().toString();
                     // 所有来源先完成预检；后续唯一键或审计失败，整个批次在同一事务回滚。
                     return Flux.fromIterable(input)
-                            .concatMap(i -> prepare(i, null))
+                            .concatMap(i -> prepare(project, i, null))
                             .collectList()
                             .flatMapMany(prepared -> lockPools(Flux.fromIterable(prepared)
                                     .map(template -> poolKey(actor.tenant(), project, template.row())))
@@ -219,7 +219,7 @@ public class AllocationService {
         validate(input, false);
         version(old.getVersion(), input.version());
         return unused(old.getId())
-                .then(prepare(input, old))
+                .then(prepare(old.getProjectId(), input, old))
                 .flatMap(prepared -> lockPools(Flux.just(
                                 poolKey(old.getTenantId(), old.getProjectId(), old),
                                 poolKey(old.getTenantId(), old.getProjectId(), prepared.row())))
@@ -392,7 +392,7 @@ public class AllocationService {
                                         : Mono.empty());
     }
 
-    private Mono<Prepared> prepare(AllocationInput input, AllocationBookEntity old) {
+    private Mono<Prepared> prepare(String project, AllocationInput input, AllocationBookEntity old) {
         boolean sameRecipient =
                 old != null && Objects.equals(input.recipientId(), old.getRecipientId());
         Mono<AllocationRecipientSource.Recipient> recipient =
@@ -402,7 +402,7 @@ public class AllocationService {
                                         old.getRecipientId(),
                                         old.getRecipientUsername(),
                                         old.getRecipientName()))
-                        : recipients.require(input.recipientId());
+                        : recipients.require(project, input.recipientId());
         Mono<String> type =
                 label(
                         "bill_type",

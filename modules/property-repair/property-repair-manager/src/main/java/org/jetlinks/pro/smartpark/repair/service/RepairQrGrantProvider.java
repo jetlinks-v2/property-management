@@ -64,9 +64,7 @@ public class RepairQrGrantProvider {
     private Mono<Grant> load(RepairConfigurationEntity qr, AssetsHolder holder, String tenant) {
         Mono<PropertyOrganizationInfo> project = holder.assertPermission0(RepairAssetType.repairConfiguration,List.of(qr.getId()),CrudAssetPermission.save).checkpoint("qr/configuration-save")
             .then(tenantScope.assertOwned(AssetType.of("business_application"),qr.getApplicationId()).checkpoint("qr/tenant-application"))
-            .then(tenantScope.assertOwned(AssetType.of("organization"),qr.getBusinessProjectId()).checkpoint("qr/tenant-project"))
-            .then(holder.assertPermission0(AssetType.of("organization"),List.of(qr.getBusinessProjectId()),CrudAssetPermission.read).checkpoint("qr/project-read"))
-            .then(organizations.project(qr.getBusinessProjectId()));
+            .then(organizations.project(qr.getBusinessProjectId()).checkpoint("qr/project-read"));
         QueryParamEntity configurationQuery = QueryParamEntity.newQuery().where("applicationId",qr.getApplicationId())
             .and("businessProjectId",qr.getBusinessProjectId()).and("enabled",true)
             .in("kind",List.of("category","label","description","channel")).doPaging(0,20_001).getParam();

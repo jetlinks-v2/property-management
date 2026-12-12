@@ -26,7 +26,11 @@ import reactor.util.context.Context;
 /** Real holder allow/deny and actual Spring SPI advice; only asset storage and binary storage are substituted. */
 class FacilityCloudFilesTest {
   final AssetManager assets = mock(AssetManager.class);
-  final FacilityCloudFileScope scope = new FacilityCloudFileScope(assets);
+  final FacilityCloudFileScope scope = new FacilityCloudFileScope(assets) {
+    @Override Mono<org.jetlinks.pro.property.base.organization.PropertyProjectInfo> project(String id) {
+      return Mono.just(new org.jetlinks.pro.property.base.organization.PropertyProjectInfo(id, "Project", "project-org"));
+    }
+  };
   String organizationOwner = "worker";
   boolean employeePermissions = true;
 
