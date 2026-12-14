@@ -136,6 +136,10 @@ public class PropertySpaceService {
 
     @Transactional
     public Mono<SpaceView> bind(String rootId, String organizationId, long version) {
+        return bind(rootId, organizationId, version, false);
+    }
+
+    private Mono<SpaceView> bind(String rootId, String organizationId, long version, boolean unassignedOnly) {
         if (version < 0) return Mono.error(error("version_required", 400));
         // 入口的绑定空间动作授权关系变更，资产读取权限限定可操作的空间和项目。
         return scope.authenticated()
@@ -156,43 +160,21 @@ public class PropertySpaceService {
                                                                 organizationId))
                                         .then(lockRoot(rootId))
                                         .then(binding(rootId))
-                                        .flatMap(
-                                                current ->
-                                                        applyBinding(
-                                                                auth,
-                                                                rootId,
-                                                                organizationId,
-                                                                version,
-                                                                current)));
+                                        .flatMap(current -> {
+                                            if (unassignedOnly && current.getOrganizationId() != null) {
+                                                return Mono.error(error("root_already_bound", 409));
+                                            }
+                                            return applyBinding(auth, rootId, organizationId, version, current);
+                                        }));
     }
 
     @Transactional
     public Mono<List<SpaceView>> bindAll(String organizationId, List<RootBinding> items) {
-        var sorted = items.stream().sorted(Comparator.comparing(RootBinding::rootId)).toList();
-        if (sorted.stream().map(RootBinding::rootId).distinct().count() != sorted.size()) {
-            return Mono.error(error("duplicate_roots", 400));
+        if (items.size() != 1) {
+            return Mono.error(error("single_root_required", 400));
         }
-        return scope.authenticated()
-                .flatMap(auth -> lockOrganizations(null, organizationId)
-                        .thenMany(Flux.fromIterable(sorted)
-                                .concatMap(item -> AssetsHolder.assertPermission(
-                                                ArchiveScope.SPACE, item.rootId(), CrudAssetPermission.read)
-                                        .then(lockRoot(item.rootId()))
-                                        .then(binding(item.rootId()))
-                                        .flatMap(current -> {
-                                            if (current.getOrganizationId() != null) {
-                                                return Mono.error(error("root_already_bound", 409));
-                                            }
-                                            return validateBinding(current, organizationId, item.version());
-                                        })))
-                        // 先校验并锁定整批项目，再保存关联和资产归属。
-                        .thenMany(Flux.fromIterable(sorted).concatMap(item ->
-                                persistBinding(auth, item.rootId(), organizationId, item.version())))
-                        .collectList()
-                        .flatMap(views -> Flux.fromIterable(sorted)
-                                .concatMap(item -> organizationAssets
-                                        .change(item.rootId(), null, organizationId))
-                                .then(Mono.just(views))));
+        var item = items.get(0);
+        return bind(item.rootId(), organizationId, item.version(), true).map(List::of);
     }
 
     private Mono<Void> lockOrganizations(String previous, String next) {
@@ -228,12 +210,19 @@ public class PropertySpaceService {
             PropertySpaceBindingEntity current, String organizationId, long version) {
         if (current.getVersion() != version) return Mono.error(error("version_conflict", 409));
         if (Objects.equals(current.getOrganizationId(), organizationId)) return Mono.empty();
-        return houses.createQuery()
+        // 目标组织已加行锁，同一组织的关联请求串行检查。
+        Mono<Void> available = organizationId == null ? Mono.empty() : bindings.createQuery()
+                .where("organizationId", organizationId)
+                .count()
+                .flatMap(count -> count == 0
+                        ? Mono.empty()
+                        : Mono.error(error("organization_already_bound", 409)));
+        return available.then(houses.createQuery()
                 .where("rootId", current.getId())
                 .count()
                 .flatMap(count -> count == 0
                         ? Mono.empty()
-                        : Mono.error(error("binding_in_use", 409)));
+                        : Mono.error(error("binding_in_use", 409))));
     }
 
     private Mono<SpaceView> persistBinding(

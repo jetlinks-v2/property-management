@@ -96,7 +96,7 @@ public class PropertySpaceController {
 
     public record BatchBindingUpdate(
             @NotBlank String organizationId,
-            @NotNull @Size(min = 1) List<@NotNull @Valid BindingItem> items) {}
+            @NotNull @Size(min = 1, max = 1) List<@NotNull @Valid BindingItem> items) {}
 
     public record BindingItem(@NotBlank String rootId, @NotNull @Min(0) Long version) {}
 

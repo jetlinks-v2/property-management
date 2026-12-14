@@ -654,63 +654,46 @@ class ArchivePersistenceTest {
     }
 
     @Test
-    void organizationCanBindDifferentRootsConcurrentlyWithoutTypeMarking() {
-        bindings.deleteById(bindings.createQuery().fetch().map(PropertySpaceBindingEntity::getId))
-                .block(WAIT);
-        var linked = Flux.merge(
-                        spaceService.bind("single", "untyped", 0),
-                        spaceService.bind("tower", "untyped", 0))
-                .contextWrite(all())
-                .map(PropertySpaceService.SpaceView::getId)
-                .collectList()
-                .block(WAIT);
-        assertEquals(Set.of("single", "tower"), Set.copyOf(linked));
-        assertEquals(2, bindings.createQuery().where("organizationId", "untyped").count().block(WAIT));
+    void onlyOneRootCanBindToAnOrganizationAcrossBothEndpoints() {
+        bindings.deleteById("single").block(WAIT);
+        bindings.deleteById("tower").block(WAIT);
+        var signals = Flux.merge(
+                        spaceService.bind("single", "untyped", 0).materialize(),
+                        spaceService.bindAll("untyped", List.of(new PropertySpaceService.RootBinding("tower", 0)))
+                                .map(views -> views.get(0)).materialize())
+                .contextWrite(all()).collectList().block(WAIT);
+        oneWinner(signals);
+        assertEquals(1, bindings.createQuery().where("organizationId", "untyped").count().block(WAIT));
+        var winner = signals.stream().filter(Signal::isOnNext).findFirst().orElseThrow().get();
+        var available = winner.getId().equals("single") ? "tower" : "single";
+        StepVerifier.create(spaceService.bind(available, "untyped", 0).contextWrite(all()))
+                .expectErrorMatches(error -> status(error, 409)
+                        && "error.property_archive_organization_already_bound".equals(error.getMessage()))
+                .verify(WAIT);
+        spaceService.bind(winner.getId(), null, winner.getVersion()).contextWrite(all()).block(WAIT);
+        assertEquals("untyped", spaceService.bind(available, "untyped", 0).contextWrite(all()).block(WAIT)
+                .getOrganizationId());
     }
 
     @Test
-    void batchLinksUnassignedRootsWithoutTypeMarkingAndLeavesOccupiedRootsUntouched() {
+    void existingBindingEndpointAcceptsOneUnassignedRoot() {
         bindings.deleteById("tower").block(WAIT);
         var free = new PropertySpaceService.RootBinding("tower", 0);
         var occupied = new PropertySpaceService.RootBinding("single", 0);
         StepVerifier.create(spaceService.bindAll("untyped", List.of(free, occupied)).contextWrite(all()))
+                .expectErrorMatches(error -> status(error, 400)).verify(WAIT);
+        StepVerifier.create(spaceService.bindAll("untyped", List.of(occupied)).contextWrite(all()))
                 .expectErrorMatches(error -> status(error, 409)
-                        && error.getMessage().equals("error.property_archive_root_already_bound"))
+                        && "error.property_archive_root_already_bound".equals(error.getMessage()))
                 .verify(WAIT);
+        StepVerifier.create(spaceService.bindAll("untyped", List.of(free))
+                        .contextWrite(access(Set.of("single"), Set.of("untyped"))))
+                .expectError(AccessDenyException.class).verify(WAIT);
         assertNull(bindings.findById("tower").block(WAIT));
         assertEquals("project", bindings.findById("single").block(WAIT).getOrganizationId());
 
-        spaceService.bind("single", null, 0).contextWrite(all()).block(WAIT);
-        var cleared = new PropertySpaceService.RootBinding("single", 1);
-        StepVerifier.create(spaceService.bindAll("untyped", List.of(free, cleared))
-                        .contextWrite(access(Set.of("single"), Set.of("untyped"))))
-                .expectError(AccessDenyException.class)
-                .verify(WAIT);
-        assertNull(bindings.findById("single").block(WAIT).getOrganizationId());
-        assertNull(bindings.findById("tower").block(WAIT));
-
-        var linked = spaceService.bindAll("untyped", List.of(free, cleared)).contextWrite(all()).block(WAIT);
-        assertEquals(List.of("single", "tower"), linked.stream().map(PropertySpaceService.SpaceView::getId).toList());
-        assertEquals(2, bindings.createQuery().where("organizationId", "untyped").count().block(WAIT));
-    }
-
-    @Test
-    void failedAssetRegistrationRollsBackAllBatchBindingRows() {
-        bindings.deleteById("single").block(WAIT);
-        bindings.deleteById("tower").block(WAIT);
-        when(organizationAssets.change(eq("tower"), isNull(), eq("untyped")))
-                .thenReturn(Mono.error(new BusinessException.NoStackTrace("资产登记失败", 503)));
-        try {
-            var items = List.of(
-                    new PropertySpaceService.RootBinding("single", 0),
-                    new PropertySpaceService.RootBinding("tower", 0));
-            StepVerifier.create(spaceService.bindAll("untyped", items).contextWrite(all()))
-                    .expectErrorMatches(error -> status(error, 503)).verify(WAIT);
-            assertNull(bindings.findById("single").block(WAIT));
-            assertNull(bindings.findById("tower").block(WAIT));
-        } finally {
-            when(organizationAssets.change(eq("tower"), isNull(), eq("untyped"))).thenReturn(Mono.empty());
-        }
+        var linked = spaceService.bindAll("untyped", List.of(free)).contextWrite(all()).block(WAIT);
+        assertEquals(List.of("tower"), linked.stream().map(PropertySpaceService.SpaceView::getId).toList());
     }
 
     @Test
