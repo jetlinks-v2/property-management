@@ -281,7 +281,7 @@ public class WarehouseDocuments {
         doc.setCreatedAt(System.currentTimeMillis());
         doc.setVersion(0);
         required(doc.getWarehouseId(), "warehouse_required");
-        if (kind == WarehouseKind.IN || kind == WarehouseKind.OUT || kind == WarehouseKind.RETURN || kind == WarehouseKind.RESTOCK) {
+        if (kind == WarehouseKind.OUT || kind == WarehouseKind.RETURN || kind == WarehouseKind.RESTOCK) {
             required(doc.getRemark(), "remark_required");
         }
         if (kind == WarehouseKind.PURCHASE) {

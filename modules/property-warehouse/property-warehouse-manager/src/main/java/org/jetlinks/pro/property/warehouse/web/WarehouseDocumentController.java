@@ -16,6 +16,7 @@ import org.jetlinks.pro.property.warehouse.service.WarehouseDocumentRead;
 import org.jetlinks.pro.property.warehouse.service.WarehouseDocuments;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/property/warehouse/documents")
@@ -31,8 +32,9 @@ public class WarehouseDocumentController {
     public Mono<PagerResult<Detail>> query(@PathVariable WarehouseKind kind,
             @RequestParam(required = false) String projectId, @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String warehouseId, @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize) {
-        return read.query(kind, new WarehouseListQuery(projectId, keyword, warehouseId, null, status, null, null, pageIndex, pageSize));
+            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam Map<String, String> columns) {
+        return read.query(kind, new WarehouseListQuery(projectId, keyword, warehouseId, null, status, null, null, pageIndex, pageSize, columns));
     }
 
     @GetMapping("/detail/{id}")

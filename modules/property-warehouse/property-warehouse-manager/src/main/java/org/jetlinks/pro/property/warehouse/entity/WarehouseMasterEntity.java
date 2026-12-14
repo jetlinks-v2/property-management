@@ -16,7 +16,7 @@ import java.math.BigDecimal;
 import java.sql.JDBCType;
 import java.util.Map;
 
-/** 仓储基础档案的资产权限归属业务项目。历史引用使用记录 ID，编码可以维护。 */
+/** 仓储基础档案的资产权限归属业务项目，编码创建时由系统生成。 */
 @Getter
 @Setter
 @Asset(type = "space", idProperty = "projectId")

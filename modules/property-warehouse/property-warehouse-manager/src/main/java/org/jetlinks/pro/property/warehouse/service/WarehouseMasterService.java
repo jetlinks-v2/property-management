@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.warehouse.service;
 
+import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
@@ -13,6 +14,10 @@ import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentLineEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseMasterEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseStockEntity;
 import org.jetlinks.pro.property.warehouse.model.WarehouseMasterRequests;
+import org.jetlinks.pro.property.warehouse.model.WarehouseColumnFilters;
+import org.jetlinks.pro.property.warehouse.model.WarehouseMasterRequests.ImportIssue;
+import org.jetlinks.pro.property.warehouse.model.WarehouseMasterRequests.ImportResult;
+import org.jetlinks.pro.property.warehouse.model.WarehouseMasterRequests.ImportRow;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +26,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -40,8 +47,12 @@ public class WarehouseMasterService {
     private static final Set<String> KINDS = Set.of(SUPPLIER, WAREHOUSE, CATEGORY, MATERIAL);
     private static final Set<String> TEMPLATE_KINDS = Set.of("IN", "OUT", "COUNT", "TRANSFER", "RESTOCK", "PURCHASE", "RETURN");
     private static final Set<String> SUPPLIER_CATEGORIES = Set.of("清洁用品", "绿化养护", "维修五金", "安防耗材", "照明电气", "办公耗材");
+    private static final Set<String> UNITS = Set.of("瓶", "包", "桶", "袋", "把", "只", "套", "台", "箱", "付", "卷", "个");
+    private static final Map<String, String> CODE_PREFIXES = Map.of(
+            SUPPLIER, "SP-", WAREHOUSE, "WH-", CATEGORY, "CAT-", MATERIAL, "WL-");
 
     private final WarehouseAccess access;
+    private final Validator validator;
     private final DatabaseClient database;
     private final ReactiveRepository<WarehouseMasterEntity, String> masters;
     private final ReactiveRepository<WarehouseDocumentEntity, String> documents;
@@ -50,6 +61,11 @@ public class WarehouseMasterService {
 
     public Mono<PagerResult<WarehouseMasterEntity>> query(String kind, String projectId, String keyword,
                                                          String status, int pageIndex, int pageSize) {
+        return query(kind, projectId, keyword, status, pageIndex, pageSize, Map.of());
+    }
+
+    public Mono<PagerResult<WarehouseMasterEntity>> query(String kind, String projectId, String keyword,
+                                                         String status, int pageIndex, int pageSize, Map<String, String> columns) {
         String type = kind(kind);
         Boolean enabled = enabled(status);
         return access.projects(projectId).flatMap(projects -> {
@@ -64,6 +80,21 @@ public class WarehouseMasterService {
                     .orderByAsc("code").orderByAsc("id");
             if (enabled != null) {
                 where.and("enabled", enabled);
+            }
+            WarehouseColumnFilters.contains(query, columns, switch (type) {
+                case SUPPLIER -> Set.of("name", "contact", "telephone", "address");
+                case WAREHOUSE -> Set.of("name", "managerName", "address");
+                case CATEGORY -> Set.of("name", "remark");
+                default -> Set.of("name", "spec");
+            });
+            if (SUPPLIER.equals(type) && StringUtils.hasText(columns.get("supplierCategory"))) {
+                where.and("supplierCategory", columns.get("supplierCategory"));
+            }
+            if (MATERIAL.equals(type) && StringUtils.hasText(columns.get("unit"))) {
+                where.and("unit", columns.get("unit"));
+            }
+            if (MATERIAL.equals(type) && StringUtils.hasText(columns.get("categoryId"))) {
+                where.and("categoryId", columns.get("categoryId"));
             }
             if (StringUtils.hasText(keyword)) {
                 String search = "%" + keyword.trim() + "%";
@@ -132,6 +163,7 @@ public class WarehouseMasterService {
             requireVersion(old, input.version());
             var row = newRow(projectId, type, input);
             row.setId(old.getId());
+            row.setCode(old.getCode());
             row.setVersion(old.getVersion() + 1);
             if (input.enabled() == null) {
                 row.setEnabled(old.getEnabled());
@@ -164,28 +196,69 @@ public class WarehouseMasterService {
     }
 
     @Transactional
-    public Mono<List<WarehouseMasterEntity>> importRows(String kind, WarehouseMasterRequests.Import request) {
+    public Mono<ImportResult> importRows(String kind, WarehouseMasterRequests.Import request) {
         String type = kind(kind);
         String projectId = request.projectId();
         if (!MATERIAL.equals(type) && !SUPPLIER.equals(type)) {
             return Mono.error(error("import_kind", 400));
         }
         return access.writableProject(projectId).then(Mono.defer(() -> {
-            List<WarehouseMasterEntity> rows = request.items().stream().map(item -> {
-                if (item.projectId() != null && !projectId.equals(item.projectId())) {
-                    throw error("project_mismatch", 400);
+            List<String> categoryIds = MATERIAL.equals(type) ? request.items().stream()
+                    .map(item -> optional(item.data().categoryId())).filter(Objects::nonNull).distinct().toList() : List.of();
+            return importCategories(projectId, categoryIds).flatMap(categories -> {
+                var issues = new ArrayList<ImportIssue>();
+                request.items().forEach(item -> validateImportRow(projectId, type, item, categories, issues));
+                if (!issues.isEmpty()) {
+                    issues.sort(Comparator.comparingInt(ImportIssue::row).thenComparing(ImportIssue::field));
+                    return Mono.just(new ImportResult(0, issues));
                 }
-                return newRow(projectId, type, item);
-            }).toList();
-            // 固定加锁顺序，使并发物资导入可以安全复用同一组分类。
-            List<String> categoryIds = rows.stream().map(WarehouseMasterEntity::getCategoryId)
-                    .filter(Objects::nonNull).distinct().sorted().toList();
-            return Flux.fromIterable(categoryIds).concatMap(id -> reserve(projectId, CATEGORY, id)).collectList()
-                    .flatMap(categories -> {
-                        applyCategoryNames(rows, categories);
-                        return Flux.fromIterable(rows).concatMap(this::insert).collectList();
-                    });
+                var rows = request.items().stream().map(item -> newRow(projectId, type, item.data())).toList();
+                applyCategoryNames(rows, categories.values().stream().toList());
+                return Flux.fromIterable(rows).concatMap(this::insert).count()
+                        .map(count -> new ImportResult(count.intValue(), List.of()));
+            });
         }));
+    }
+
+    private Mono<Map<String, WarehouseMasterEntity>> importCategories(String projectId, List<String> ids) {
+        if (ids.isEmpty()) return Mono.just(Map.of());
+        // 固定加锁顺序，校验通过后分类在本事务写入期间保持可用。
+        return masters.createQuery().setParam(forUpdate()).where("projectId", projectId).and("kind", CATEGORY)
+                .and("deleted", false).and("enabled", true).in("id", ids).orderBy(SortOrder.asc("id"))
+                .fetch().collectMap(WarehouseMasterEntity::getId);
+    }
+
+    private void validateImportRow(String projectId, String type, ImportRow item,
+                                   Map<String, WarehouseMasterEntity> categories, List<ImportIssue> issues) {
+        var data = item.data();
+        int row = item.row();
+        validator.validate(data).forEach(violation -> {
+            String reason = switch (violation.getConstraintDescriptor().getAnnotation().annotationType().getSimpleName()) {
+                case "NotBlank" -> "required";
+                case "Size" -> "tooLong";
+                case "Pattern" -> "invalidPhone";
+                default -> "invalidAmount";
+            };
+            issues.add(new ImportIssue(row, violation.getPropertyPath().toString(), reason));
+        });
+        if (data.projectId() != null && !projectId.equals(data.projectId())) {
+            issues.add(new ImportIssue(row, "projectId", "projectMismatch"));
+        }
+        if (SUPPLIER.equals(type)) {
+            validateImportOption(row, "supplierCategory", data.supplierCategory(), SUPPLIER_CATEGORIES, "invalidOption", issues);
+            validateImportOption(row, "contact", data.contact(), null, null, issues);
+            validateImportOption(row, "telephone", data.telephone(), null, null, issues);
+        } else {
+            validateImportOption(row, "categoryId", data.categoryId(), categories.keySet(), "invalidCategory", issues);
+            validateImportOption(row, "unit", data.unit(), UNITS, "invalidOption", issues);
+            validateImportOption(row, "spec", data.spec(), null, null, issues);
+        }
+    }
+
+    private static void validateImportOption(int row, String field, String value, Set<String> options,
+                                             String reason, List<ImportIssue> issues) {
+        if (!StringUtils.hasText(value)) issues.add(new ImportIssue(row, field, "required"));
+        else if (options != null && !options.contains(value.trim())) issues.add(new ImportIssue(row, field, reason));
     }
 
     /** 内部引用检查使用调用方已授权的项目，并要求当前档案可用。 */
@@ -263,6 +336,7 @@ public class WarehouseMasterService {
 
     private Mono<WarehouseMasterEntity> insert(WarehouseMasterEntity row) {
         row.setId(IDGenerator.MD5.generate());
+        row.setCode(CODE_PREFIXES.get(row.getKind()) + IDGenerator.SNOW_FLAKE_STRING.generate());
         return masters.insert(row).thenReturn(row).onErrorMap(failure -> duplicate(failure, row.getCode()));
     }
 
@@ -271,7 +345,7 @@ public class WarehouseMasterService {
         if (row.getRemark() == null) {
             update.setNull("remark");
         }
-        if (SUPPLIER.equals(row.getKind()) && row.getAddress() == null) {
+        if ((SUPPLIER.equals(row.getKind()) || WAREHOUSE.equals(row.getKind())) && row.getAddress() == null) {
             update.setNull("address");
         }
         if (WAREHOUSE.equals(row.getKind()) && row.getArea() == null) {
@@ -300,7 +374,6 @@ public class WarehouseMasterService {
         var row = new WarehouseMasterEntity();
         row.setProjectId(projectId);
         row.setKind(kind);
-        row.setCode(required(input.code(), "code_required"));
         row.setName(required(input.name(), "name_required"));
         row.setEnabled(!Boolean.FALSE.equals(input.enabled()));
         row.setDeleted(false);
@@ -320,6 +393,7 @@ public class WarehouseMasterService {
             }
             case WAREHOUSE -> {
                 row.setManagerId(required(input.managerId(), "manager_required"));
+                row.setAddress(optional(input.address()));
                 row.setArea(input.area());
                 row.setTemplates(templates(input.templates()));
             }

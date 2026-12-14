@@ -8,6 +8,7 @@ import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.term.AbstractTermFragmentBuilder;
 import org.hswebframework.web.crud.configuration.TableMetadataCustomizer;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseStockEntity;
+import org.jetlinks.pro.property.warehouse.model.WarehouseColumnFilters;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -48,6 +49,9 @@ public class StockLookupTerm extends AbstractTermFragmentBuilder implements Tabl
         if (StringUtils.hasText(filter.categoryId())) {
             query.addSql("and m.category_id = ?").addParameter(filter.categoryId());
         }
+        contains(query, "and w.name like ?", filter.warehouseName());
+        contains(query, "and m.name like ?", filter.materialName());
+        contains(query, "and m.spec like ?", filter.spec());
         if (StringUtils.hasText(filter.keyword())) {
             String pattern = "%" + filter.keyword().trim() + "%";
             query.addSql("and (m.name like ? or m.code like ? or m.spec like ? or w.name like ? or w.code like ?)")
@@ -56,5 +60,15 @@ public class StockLookupTerm extends AbstractTermFragmentBuilder implements Tabl
         return query.addSql(")");
     }
 
-    record Filter(String keyword, String categoryId) {}
+    private static void contains(BatchSqlFragments query, String sql, String value) {
+        String pattern = WarehouseColumnFilters.pattern(value);
+        if (pattern != null) query.addSql(sql).addParameter(pattern);
+    }
+
+    record Filter(String keyword, String categoryId, String warehouseName, String materialName, String spec) {
+        boolean active() {
+            return StringUtils.hasText(keyword) || StringUtils.hasText(categoryId) || StringUtils.hasText(warehouseName)
+                    || StringUtils.hasText(materialName) || StringUtils.hasText(spec);
+        }
+    }
 }

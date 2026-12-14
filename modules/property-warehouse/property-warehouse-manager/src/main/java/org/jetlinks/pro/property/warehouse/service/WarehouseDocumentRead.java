@@ -9,12 +9,14 @@ import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentLineEntity;
 import org.jetlinks.pro.property.warehouse.model.WarehouseDocumentModels.Detail;
 import org.jetlinks.pro.property.warehouse.model.WarehouseKind;
+import org.jetlinks.pro.property.warehouse.model.WarehouseColumnFilters;
 import org.jetlinks.pro.property.warehouse.model.WarehouseListQuery;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -37,6 +39,8 @@ public class WarehouseDocumentRead {
             query.and("projectId", "in", projects).and("kind", "eq", kind.name());
             if (present(input.status())) query.and("status", "eq", input.status());
             if (present(input.warehouseId())) query.and("warehouseId", "eq", input.warehouseId());
+            WarehouseColumnFilters.contains(query, input.columns(), Set.of("number", "warehouseName", "targetWarehouseName",
+                    "supplierName", "handlerName", "applicantName", "departmentName", "recipientName", "sourceDocumentNo"));
             if (input.hasKeyword()) query.toNestQuery(q -> q.and("number", "like", input.pattern())
                     .or("warehouseName", "like", input.pattern()).or("supplierName", "like", input.pattern())
                     .or("handlerName", "like", input.pattern()).or("applicantName", "like", input.pattern())

@@ -11,6 +11,7 @@ import org.jetlinks.pro.property.warehouse.service.WarehouseInventory;
 import org.jetlinks.pro.property.warehouse.service.WarehouseInventory.StockRow;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/property/warehouse")
@@ -26,8 +27,9 @@ public class WarehouseStockController {
             @RequestParam(required = false) String projectId, @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String warehouseId, @RequestParam(required = false) String materialId,
             @RequestParam(required = false) String categoryId, @RequestParam(required = false) String status,
-            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize) {
-        return inventory.queryStocks(new WarehouseListQuery(projectId, keyword, warehouseId, materialId, status, categoryId, null, pageIndex, pageSize));
+            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam Map<String, String> columns) {
+        return inventory.queryStocks(new WarehouseListQuery(projectId, keyword, warehouseId, materialId, status, categoryId, null, pageIndex, pageSize, columns));
     }
 
     @GetMapping("/movements")
@@ -36,7 +38,8 @@ public class WarehouseStockController {
             @RequestParam(required = false) String projectId, @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String warehouseId, @RequestParam(required = false) String materialId,
             @RequestParam(required = false) String status, @RequestParam(required = false) String direction,
-            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize) {
-        return inventory.queryMovements(new WarehouseListQuery(projectId, keyword, warehouseId, materialId, status, null, direction, pageIndex, pageSize));
+            @RequestParam(defaultValue = "0") int pageIndex, @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam Map<String, String> columns) {
+        return inventory.queryMovements(new WarehouseListQuery(projectId, keyword, warehouseId, materialId, status, null, direction, pageIndex, pageSize, columns));
     }
 }

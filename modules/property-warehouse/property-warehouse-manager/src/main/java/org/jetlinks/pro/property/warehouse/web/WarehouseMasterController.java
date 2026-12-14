@@ -25,8 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Mono;
-
-import java.util.List;
+import java.util.Map;
 
 /** 自定义分页及写入都由服务按基础目录授权后的项目范围执行。 */
 @RestController
@@ -52,8 +51,9 @@ public class WarehouseMasterController {
             @RequestParam(required = false) @Size(max = 128) String keyword,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") @Min(0) int pageIndex,
-            @RequestParam(defaultValue = "10") @Min(1) @Max(200) int pageSize) {
-        return service.query(kind, projectId, keyword, status, pageIndex, pageSize);
+            @RequestParam(defaultValue = "10") @Min(1) @Max(200) int pageSize,
+            @RequestParam Map<String, String> columns) {
+        return service.query(kind, projectId, keyword, status, pageIndex, pageSize, columns);
     }
 
     @PostMapping("/masters/{kind}")
@@ -79,7 +79,7 @@ public class WarehouseMasterController {
 
     @PostMapping("/masters/{kind}/_import")
     @ResourceAction(id = "import", name = "导入")
-    public Mono<List<WarehouseMasterEntity>> importRows(@PathVariable String kind,
+    public Mono<WarehouseMasterRequests.ImportResult> importRows(@PathVariable String kind,
             @Valid @RequestBody WarehouseMasterRequests.Import input) {
         return service.importRows(kind, input);
     }

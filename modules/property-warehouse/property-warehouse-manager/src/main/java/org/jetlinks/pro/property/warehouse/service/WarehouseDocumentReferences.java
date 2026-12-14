@@ -52,6 +52,9 @@ class WarehouseDocumentReferences {
                     || expected == WarehouseKind.PURCHASE && !Objects.equals(source.getSupplierId(), document.getSupplierId())) {
                 return Mono.error(WarehouseErrors.invalid("invalid_source"));
             }
+            if (expected == WarehouseKind.OUT && !Objects.equals(source.getWarehouseId(), document.getWarehouseId())) {
+                return Mono.error(WarehouseErrors.invalid("restock_warehouse_mismatch"));
+            }
             document.setSourceDocumentNo(source.getNumber());
             if (expected == WarehouseKind.OUT) {
                 document.setDepartmentId(source.getDepartmentId());

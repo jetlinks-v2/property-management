@@ -10,6 +10,7 @@ import org.jetlinks.pro.property.warehouse.entity.WarehouseMasterEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseMovementEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseStockEntity;
 import org.jetlinks.pro.property.warehouse.model.WarehouseListQuery;
+import org.jetlinks.pro.property.warehouse.model.WarehouseColumnFilters;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -18,6 +19,7 @@ import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -39,9 +41,11 @@ public class WarehouseInventory {
             query.orderBy("updatedAt").desc();
             query.orderBy("id").asc();
             if (present(input.status())) query.and("id", StockStatusTerm.TYPE, input.status());
-            if (input.hasKeyword() || present(input.categoryId())) {
+            var lookup = new StockLookupTerm.Filter(input.keyword(), input.categoryId(),
+                    input.columns().get("warehouseName"), input.columns().get("materialName"), input.columns().get("spec"));
+            if (lookup.active()) {
                 query.and("id", StockLookupTerm.TYPE,
-                        new StockLookupTerm.Filter(input.keyword(), input.categoryId()));
+                        lookup);
             }
             return stockPage(input, query);
         });
@@ -81,6 +85,8 @@ public class WarehouseInventory {
             if (present(input.status())) query.and("kind", "eq", input.status());
             if ("IN".equals(input.direction())) query.and("quantity", "gt", BigDecimal.ZERO);
             if ("OUT".equals(input.direction())) query.and("quantity", "lt", BigDecimal.ZERO);
+            WarehouseColumnFilters.contains(query, input.columns(), Set.of("warehouseName", "materialName", "documentNo",
+                    "handlerName", "operatorName"));
             if (input.hasKeyword()) query.toNestQuery(q -> q.and("materialName", "like", input.pattern())
                     .or("documentNo", "like", input.pattern()).or("departmentName", "like", input.pattern())
                     .or("recipientName", "like", input.pattern()).or("handlerName", "like", input.pattern()));

@@ -27,6 +27,7 @@ import reactor.util.context.Context;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static org.jetlinks.pro.property.warehouse.model.WarehouseKind.COUNT;
 import static org.jetlinks.pro.property.warehouse.model.WarehouseKind.IN;
@@ -70,23 +71,29 @@ class WarehouseDocumentPersistenceTest {
                 .jsonPath("$.projectId").isEqualTo(data.project())
                 .jsonPath("$.departmentName").isEqualTo("项目部门")
                 .jsonPath("$.recipientName").isEqualTo("项目员工")
-                .jsonPath("$.lines[0].materialCode").isEqualTo("M1");
+                .jsonPath("$.lines[0].materialCode").value(org.hamcrest.Matchers.startsWith("WL-"));
         http.get().uri("/property/warehouse/documents/OUT?projectId=" + data.project()).exchange()
                 .expectStatus().isOk()
                 .expectBody().jsonPath("$.data[0].departmentName").isEqualTo("项目部门");
+        http.get().uri(builder -> builder.path("/property/warehouse/documents/OUT")
+                        .queryParam("departmentName", "项目").queryParam("warehouseName", "W1").build()).exchange()
+                .expectStatus().isOk().expectBody().jsonPath("$.total").isEqualTo(1);
+        http.get().uri(builder -> builder.path("/property/warehouse/documents/OUT")
+                        .queryParam("warehouseName", "项目").build()).exchange()
+                .expectStatus().isOk().expectBody().jsonPath("$.total").isEqualTo(0);
     }
 
     @Test
     void repeatedClientRequestReturnsTheOriginalDocumentWithoutPostingTwice() {
         var data = setup("idempotent");
         var token = "1f38fde3-e972-4524-ac24-e87011734385";
-        var input = new Create(data.project(), data.origin(), null, null, EMPLOYEE, null, "入库",
+        var input = new Create(data.project(), data.origin(), null, null, EMPLOYEE, null, null,
                 List.of(line(data.material(), 4)), token, null, null, null, null);
         var first = documents.create(IN, input).contextWrite(access(data.project())).block(WAIT);
         var second = documents.create(IN, input).contextWrite(access(data.project())).block(WAIT);
         assertEquals(first.document().getId(), second.document().getId());
         assertBalance(data, data.origin(), data.material(), 4);
-        var conflicting = new Create(data.project(), data.origin(), null, null, EMPLOYEE, null, "入库",
+        var conflicting = new Create(data.project(), data.origin(), null, null, EMPLOYEE, null, null,
                 List.of(line(data.material(), 5)), token, null, null, null, null);
         expectBusiness(documents.create(IN, conflicting).contextWrite(access(data.project())), 409);
     }
@@ -125,11 +132,17 @@ class WarehouseDocumentPersistenceTest {
         assertEquals("项目部门", out.document().getDepartmentName());
         assertEquals("项目员工", out.document().getRecipientName());
         assertEquals("项目员工", out.document().getOperatorName());
+        expectBusiness(documents.create(RESTOCK, request(data, data.target(), null, null, out.document().getId(),
+                line(data.material(), 3))).contextWrite(access(data.project())), 400);
         var restock = create(data, RESTOCK, null, null, null, out.document().getId(), line(data.material(), 3));
         assertEquals("PENDING", restock.document().getStatus());
         assertEquals("项目部门", restock.document().getDepartmentName());
         assertEquals(out.document().getNumber(), restock.document().getSourceDocumentNo());
         assertBalance(data, data.origin(), data.material(), 6);
+        expectBusiness(documents.complete(restock.document().getId(),
+                new Complete(restock.document().getVersion(), data.target(), EMPLOYEE, null))
+                .contextWrite(access(data.project())), 400);
+        assertBalance(data, data.target(), data.material(), 0);
         complete(data, restock, data.origin(), null);
         expectBusiness(documents.create(RESTOCK, request(data, null, null, null, out.document().getId(),
                 line(data.material(), 2))).contextWrite(access(data.project())), 409);
@@ -237,8 +250,16 @@ class WarehouseDocumentPersistenceTest {
         assertEquals(List.of(low), stockStatus(data, category, "lowStock", "500"));
         assertEquals(List.of(empty), stockStatus(data, category, "outOfStock"));
         assertEquals(List.of(), stockStatus(data, category, "lowStock", "NORMAL"));
+        var byColumns = inventory.queryStocks(new WarehouseListQuery(data.project(), null, null, null, "lowStock",
+                category, null, 0, 1, Map.of("warehouseName", "W1", "materialName", "LOW", "spec", "500")))
+                .contextWrite(access(data.project())).block(WAIT);
+        assertEquals(List.of(low), byColumns.getData().stream().map(WarehouseInventory.StockRow::materialId).toList());
+        var wrongColumn = inventory.queryStocks(new WarehouseListQuery(data.project(), null, null, null, null,
+                category, null, 0, 1, Map.of("materialName", "W1")))
+                .contextWrite(access(data.project())).block(WAIT);
+        assertEquals(0, wrongColumn.getTotal());
 
-        var update = new Input(data.project(), "LOW", "LOW", true, category, null, null, null, null,
+        var update = new Input(data.project(), "LOW", true, category, null, null, null, null,
                 null, null, "500 mL", "瓶", BigDecimal.valueOf(4), null, null, 1, null);
         masters.update("MATERIAL", low, update).contextWrite(access(data.project())).block(WAIT);
         assertEquals(List.of(), stockStatus(data, category, "lowStock"));
@@ -270,7 +291,7 @@ class WarehouseDocumentPersistenceTest {
     }
 
     private String master(String project, String kind, String code, String category, int safetyQuantity) {
-        var request = new Input(project, code, code, true, category, "清洁用品", "联系人", "023-12345678",
+        var request = new Input(project, code, true, category, "清洁用品", "联系人", "023-12345678",
                 null, EMPLOYEE, null, "500 mL", "瓶", BigDecimal.valueOf(safetyQuantity), null, null, null, null);
         return masters.create(kind, request).contextWrite(access(project)).block(WAIT).getId();
     }
