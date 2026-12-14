@@ -26,7 +26,8 @@ import javax.persistence.*;
                     name = "idx_pm_fin_recv_scope",
                     columnList = "projectId,spaceId,subjectId,deleted"),
             @Index(name = "idx_pm_fin_recv_customer", columnList = "customerId,deleted"),
-            @Index(name = "idx_pm_fin_recv_source", columnList = "sourceReceivableId,deleted")
+            @Index(name = "idx_pm_fin_recv_source", columnList = "sourceReceivableId,deleted"),
+            @Index(name = "idx_pm_fin_recv_shared", columnList = "sharedChargeId,deleted")
         })
 public class ReceivableEntity extends FinanceEntity {
     /** 对外业务单号；不用于替换账务关联和幂等主键。 */
@@ -61,6 +62,9 @@ public class ReceivableEntity extends FinanceEntity {
 
     @Column(length = 64)
     private String sourceReceivableId;
+
+    @Column(length = 64)
+    private String sharedChargeId;
 
     @Column(length = 64, nullable = false)
     private String projectId;

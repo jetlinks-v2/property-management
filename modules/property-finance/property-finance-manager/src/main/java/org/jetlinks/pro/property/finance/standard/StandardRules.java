@@ -4,6 +4,7 @@ import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import org.jetlinks.pro.property.finance.calculation.ChargeFormulaParser;
 import org.jetlinks.pro.property.finance.entity.StandardEntity;
+import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
@@ -16,7 +17,9 @@ import java.util.regex.Pattern;
 public final class StandardRules {
     private static final Pattern TOKEN = Pattern.compile("\\$\\{([A-Z][A-Z0-9_]*)}");
     public static final List<String> BILLING_METHODS =
-            List.of("AREA", "PERSON", "COUNT", "WORKLOAD", "WATER", "ELECTRICITY", "GAS", "CUSTOM");
+            java.util.stream.Stream.concat(
+                    java.util.stream.Stream.of("AREA", "PERSON", "COUNT", "WORKLOAD", "WATER", "ELECTRICITY", "GAS", "CUSTOM"),
+                    SharedChargeMode.CODES.stream()).toList();
 
     private StandardRules() {}
 
@@ -40,7 +43,8 @@ public final class StandardRules {
         next.setBillingMethod(choice(input.getBillingMethod(), BILLING_METHODS));
         next.setSettlementMethod(
                 choice(input.getSettlementMethod(), List.of("MONTHLY", "QUARTERLY")));
-        next.setPrice(decimal(input.getPrice(), false));
+        next.setPrice("SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
+                : decimal(input.getPrice(), SharedChargeMode.CODES.contains(next.getBillingMethod())));
         if (Objects.toString(input.getFormulaExpression(), "").contains("TIERED(")
                 && !List.of("WATER", "ELECTRICITY", "GAS").contains(next.getBillingMethod()))
             throw error("standard_meter_formula_invalid", 400);
@@ -54,6 +58,10 @@ public final class StandardRules {
         }
         number(input.getChargeRoundType(), 2);
         number(input.getMantissa(), 2);
+        if (SharedChargeMode.CODES.contains(next.getBillingMethod())) {
+            next.setChargeRoundType(2);
+            next.setMantissa(0);
+        }
         number(input.getIsDelay(), 1);
         if (input.getIsDelay() == 1) {
             number(input.getDelayCalcForm(), 1);

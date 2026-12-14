@@ -21,6 +21,7 @@ import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.meter.MeterBillingModels.*;
 import org.jetlinks.pro.property.finance.payment.FinanceDocumentNumbers;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
+import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.jetlinks.pro.property.finance.standard.StandardSnapshots;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
@@ -43,7 +44,8 @@ public class MeterBillingService {
   public Mono<List<Standard>> standards(String project) {
     return authorize().then(scope.project(project, CrudAssetPermission.read)).thenMany(source.issuedSubjects(project))
       .concatMap(subject -> standards.createQuery().where("projectId", project).and("subjectId", subject.getId())
-        .and("deleted", false).fetch().map(s -> new Standard(s.getId(), s.getVersion(), s.getSubjectId(), s.getSubjectName(),
+        .and("deleted", false).fetch().filter(s -> !SharedChargeMode.CODES.contains(s.getBillingMethod()))
+        .map(s -> new Standard(s.getId(), s.getVersion(), s.getSubjectId(), s.getSubjectName(),
           s.getStandardName(), s.getFormulaDisplay(), s.getPrice(), s.getExecuteDate(), s.getCancelDate(),
           StandardSnapshots.variables(s.getVariablesSnapshotJson()).stream().map(v -> new Variable(v.variableCode(), v.variableName(),
             MeterBillingRules.SYSTEM.contains(v.variableCode()))).toList())))
@@ -97,7 +99,7 @@ public class MeterBillingService {
           .then(source.lock(evidence.projectId(), initial.getCompanyId(), Set.of(initial.getId())))
         : Mono.<Void>empty()).then(source.current(evidence.projectId(), initial.getId(), initial.getCompanyId())))
       .flatMap(s -> {
-        if (!Objects.equals(s.getSubjectId(), evidence.subjectId()) ||
+        if (SharedChargeMode.CODES.contains(s.getBillingMethod()) || !Objects.equals(s.getSubjectId(), evidence.subjectId()) ||
           s.getExecuteDate() != null && s.getExecuteDate().compareTo(month.atDay(1).toString()) > 0 ||
           s.getCancelDate() != null && s.getCancelDate().compareTo(month.atEndOfMonth().toString()) < 0) return Mono.error(error("setting_standard_unavailable", 409));
         return houses.context(evidence.projectId(), evidence.spaceId(), input.isConfirm()).flatMap(context -> {

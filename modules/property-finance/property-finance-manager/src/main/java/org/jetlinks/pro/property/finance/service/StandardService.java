@@ -13,6 +13,7 @@ import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.crud.query.QueryHelper;
+import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.hswebframework.web.i18n.LocaleUtils;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
@@ -262,8 +263,9 @@ public class StandardService {
                 .collectList()
                 .flatMap(
                         definitions -> {
-                            var formula =
-                                    StandardRules.formula(
+                            var formula = SharedChargeMode.CODES.contains(next.getBillingMethod())
+                                    ? SharedChargeMode.valueOf(next.getBillingMethod()).formula()
+                                    : StandardRules.formula(
                                             parser,
                                             input.getFormulaExpression(),
                                             input.getFormulaDisplay(),

@@ -9,6 +9,7 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.*;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.crud.query.QueryHelper;
+import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.*;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
@@ -124,6 +125,7 @@ public class HouseSettingService {
                                                         .where("projectId", project)
                                                         .and("deleted", false)
                                                         .fetch()
+                                                        .filter(row -> !SharedChargeMode.CODES.contains(row.getBillingMethod()))
                                                         .map(
                                                                 row ->
                                                                         StandardView.of(
@@ -247,6 +249,7 @@ public class HouseSettingService {
                 .and("projectId", project)
                 .and("deleted", false)
                 .fetchOne()
+                .filter(row -> !SharedChargeMode.CODES.contains(row.getBillingMethod()))
                 .switchIfEmpty(Mono.error(error("standard_not_found", 404)));
     }
 

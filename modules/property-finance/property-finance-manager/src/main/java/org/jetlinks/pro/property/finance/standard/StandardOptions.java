@@ -1,6 +1,7 @@
 package org.jetlinks.pro.property.finance.standard;
 
 import java.util.*;
+import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 
 /** 旧计费映射的唯一选项定义，前端不另造数字枚举。 */
 public final class StandardOptions {
@@ -30,6 +31,12 @@ public final class StandardOptions {
             method.put("defaultExpression", expression);
             method.put("defaultDisplay", "[费用_金额]=" + display);
             methods.add(method);
+        }
+        for (var mode : SharedChargeMode.values()) {
+            var formula = mode.formula();
+            methods.add(Map.of("value", mode.name(),
+                    "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label()),
+                    "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay()));
         }
         options.put("billingMethods", methods);
         options.put(
