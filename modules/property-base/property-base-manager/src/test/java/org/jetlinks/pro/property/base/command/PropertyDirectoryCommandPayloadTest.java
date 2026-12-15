@@ -58,6 +58,19 @@ class PropertyDirectoryCommandPayloadTest {
     }
 
     @Test
+    void parkingSelectionSurvivesCommandPayloadReconstruction() {
+        var request = new QueryPropertyParkingOptionsCommand();
+        request.setProjectId("project-a");
+        assertNull(request.getGarageId());
+        request.setGarageId("garage-a");
+        var restored = new QueryPropertyParkingOptionsCommand();
+        request.readable().forEach(restored::with);
+        assertEquals("project-a", restored.getProjectId());
+        assertEquals("garage-a", restored.getGarageId());
+        assertEquals("propertyService:house", QueryPropertyParkingOptionsCommand.SERVICE_ID);
+    }
+
+    @Test
     void chargingParametersSurviveTheActualCommandPayloadBoundary() {
         var original = new QueryPropertyHousesCommand();
         original.setProjectId("p");

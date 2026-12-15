@@ -1,6 +1,8 @@
 package org.jetlinks.pro.property.base.web;
 
 import lombok.RequiredArgsConstructor;
+import io.swagger.v3.oas.annotations.Operation;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport;
 import org.jetlinks.pro.property.base.command.QueryPropertyHouseholdsCommand;
 import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
@@ -20,6 +22,8 @@ import org.springframework.web.bind.annotation.*;
 
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+
 /** 房屋资料专用接口；逻辑删除扩展记录，不能修改或删除 SaaS 空间节点。 */
 @RestController
 @RequestMapping("/property/house")
@@ -30,6 +34,21 @@ public class PropertyHouseController {
     private final PropertyHouseService houses;
     private final ArchiveExcelService excel;
     private final PropertyHouseholdCommandSupport households;
+
+    @GetMapping("/{projectId}/garages")
+    @ResourceAction(id = "query", name = "查询")
+    @Operation(summary = "查询项目内有可见车位的车库")
+    public Mono<List<PropertyParkingOption>> garages(@PathVariable String projectId) {
+        return houses.parkingOptions(projectId, null);
+    }
+
+    @GetMapping("/{projectId}/garages/{garageId}/slots")
+    @ResourceAction(id = "query", name = "查询")
+    @Operation(summary = "查询项目车库下的直属车位档案")
+    public Mono<List<PropertyParkingOption>> parkingSlots(
+            @PathVariable String projectId, @PathVariable String garageId) {
+        return houses.parkingOptions(projectId, garageId);
+    }
 
     /** 双向只读关系查询与业务RPC共用权限、历史及逻辑删除过滤。 */
     @GetMapping("/{spaceId}/customers")

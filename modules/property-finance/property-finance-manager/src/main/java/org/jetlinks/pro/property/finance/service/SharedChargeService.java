@@ -86,11 +86,9 @@ public class SharedChargeService {
         return scope.project(project, CrudAssetPermission.read).thenMany(standardSource.issuedSubjects(project));
     }
 
-    public Flux<StandardEntity> options(String project) {
-        return subjects(project)
-                .concatMap(subject -> standards.createQuery().where("projectId", project)
-                        .and("subjectId", subject.getId()).and("deleted", false)
-                        .in("billingMethod", SharedChargeMode.CODES).fetch());
+    public Flux<StandardEntity> options(String project, String subjectId) {
+        return scope.project(project, CrudAssetPermission.read)
+                .thenMany(standardSource.options(project, subjectId, SharedChargeMode.CODES));
     }
 
     public Mono<PropertyHouseContext> house(String project, String space) {
@@ -284,13 +282,16 @@ public class SharedChargeService {
         var receipts = new ArrayList<ReceivableEntity>();
         var events = new ArrayList<ReceivableLogEntity>();
         var rows = draft.detail().lines();
+        var totalArea = SharedChargeMode.SHARED_FIXED.name().equals(batch.getMode()) ? null
+                : rows.stream().map(SharedChargeLineEntity::getBuildingArea).reduce(BigDecimal.ZERO, BigDecimal::add);
         for (int i = 0; i < rows.size(); i++) {
             var line = rows.get(i);
             line.setId(UUID.randomUUID().toString());
             line.setBatchId(batch.getId());
             if (line.getAmount().signum() <= 0) continue;
             var selected = draft.selections().get(i);
-            var bill = SharedChargeBills.create(batch, line, tenant, draft.standard(), selected.context(), selected.customer(), control, auth);
+            var bill = SharedChargeBills.create(batch, line, totalArea, tenant, draft.standard(),
+                    selected.context(), selected.customer(), control, auth);
             line.setReceivableId(bill.getId());
             line.setReceivableNo(bill.getBillNo());
             receipts.add(bill);

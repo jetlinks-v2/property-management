@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
@@ -263,7 +264,9 @@ public class StandardService {
                 .collectList()
                 .flatMap(
                         definitions -> {
-                            var formula = SharedChargeMode.CODES.contains(next.getBillingMethod())
+                            var formula = ParkingBillingMode.CODES.contains(next.getBillingMethod())
+                                    ? ParkingBillingMode.valueOf(next.getBillingMethod()).formula()
+                                    : SharedChargeMode.CODES.contains(next.getBillingMethod())
                                     ? SharedChargeMode.valueOf(next.getBillingMethod()).formula()
                                     : StandardRules.formula(
                                             parser,
@@ -561,7 +564,7 @@ public class StandardService {
                                                                                     false)
                                                                             .filter(
                                                                                     VariableDefinition
-                                                                                            ::enabled)
+                                                                                            ::selectable)
                                                                             .collectList()
                                                                             // 数据库回调可能切换线程，选项翻译必须使用订阅者的请求语言。
                                                                             .flatMap(

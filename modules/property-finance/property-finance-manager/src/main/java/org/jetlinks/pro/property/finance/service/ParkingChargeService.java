@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.parking.ParkingRules.today;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
@@ -27,6 +28,7 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.archive.PropertyHouseContext;
 import org.jetlinks.pro.property.base.archive.PropertyHousePage;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.parking.ParkingRules;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
@@ -54,11 +56,13 @@ public class ParkingChargeService {
 
     public enum Action { TRANSFER, TERMINATION }
     public record BookingInput(String requestId, String spaceId, String relationshipId, String phone, String plate,
-            String garage, String slot, ParkingRules.Kind kind, String color, String model, LocalDate startsOn,
-            Integer months, BigDecimal unitPrice, String standardId) {}
-    public record ChangeInput(String requestId, Long version, String inspection, String targetGarage, String targetSlot,
+            String garageId, String slotId, ParkingRules.Kind kind, String color, String model, LocalDate startsOn,
+            Integer months, BigDecimal unitPrice, String subjectId, String standardId,
+            String enteredAt, String exitedAt) {}
+    public record ChangeInput(String requestId, Long version, String inspection, String targetGarageId, String targetSlotId,
             Boolean releaseOriginal, String reason) {}
-    public record StandardChoice(String id, String label, String price, String startsOn, String endsOn) {}
+    public record SubjectChoice(String id, String name) {}
+    public record StandardChoice(String id, String billingMethod, String subjectId, String standardName, String price, String startsOn, String endsOn) {}
     public record Booking(@JsonUnwrapped ParkingBookingEntity row, String paymentState, String vehicleState,
             boolean collectible, boolean changeable,
             @JsonSerialize(using = ToStringSerializer.class) BigDecimal paid,
@@ -126,13 +130,60 @@ public class ParkingChargeService {
                 .flatMap(row -> inspect(row, CrudAssetPermission.read));
     }
 
-    public Flux<StandardChoice> standardOptions(String project) {
+    public Mono<List<PropertyParkingOption>> parkingOptions(String project, String garageId) {
+        return scope.project(project, CrudAssetPermission.read)
+                .then(Mono.defer(() -> houses.parkingOptions(project, garageId)));
+    }
+
+    /** 仅从有权选择的车位中剔除冲突，不向办理人暴露其他车辆、业主或账务。 */
+    public Mono<List<PropertyParkingOption>> availableSlots(
+            String project, String garageId, LocalDate startsOn, LocalDate endsOn) {
+        if (startsOn == null || endsOn != null && endsOn.isBefore(startsOn))
+            return Mono.error(error("parking_input", 400));
+        String from = startsOn.toString();
+        String until = endsOn == null ? UNLIMITED : endsOn.toString();
+        return parkingOptions(project, garageId).flatMap(options -> {
+            if (options.isEmpty()) return Mono.just(List.of());
+            var booked = bookings.createQuery().where("projectId", project).and("garageId", garageId)
+                    .and("deleted", false).isNull("terminatedOn").and("startsOn", "lte", until)
+                    .accept(SqlTerm.of("(ends_on is null or ends_on>=?)", from))
+                    .fetch().mapNotNull(ParkingBookingEntity::getSlotId);
+            var retained = changes.createQuery().where("projectId", project).and("garageId", garageId)
+                    .and("deleted", false).and("kind", "TRANSFER").and("releaseOriginal", false)
+                    .and("retainThrough", "gte", from).fetch().mapNotNull(ParkingChangeEntity::getSlotId);
+            return Flux.concat(booked, retained).collect(java.util.stream.Collectors.toSet())
+                    .map(taken -> options.stream().filter(option -> !taken.contains(option.id())).toList());
+        });
+    }
+
+    private Mono<PropertyParkingOption> option(String project, String parentId, String id) {
+        return houses.parkingOptions(project, parentId)
+                .flatMapIterable(rows -> rows)
+                .filter(row -> row.id().equals(id))
+                .next()
+                .switchIfEmpty(Mono.error(error("parking_space", 409)));
+    }
+
+    private Mono<Void> resolveSpace(ParkingBookingEntity row) {
+        var project = row.getProjectId();
+        return option(project, null, row.getGarageId()).flatMap(garage -> {
+            row.setGarage(garage.name());
+            if (row.getSlotId() == null) return Mono.empty();
+            return option(project, garage.id(), row.getSlotId()).doOnNext(slot -> row.setSlot(slot.name())).then();
+        });
+    }
+
+    public Flux<SubjectChoice> subjectOptions(String project) {
         return scope.project(project, CrudAssetPermission.read)
                 .thenMany(standardSource.issuedSubjects(project))
-                .concatMap(subject -> standards.createQuery().where("projectId", project)
-                        .and("subjectId", subject.getId()).and("deleted", false).fetch())
-                .filter(ParkingChargeService::fixedPrice)
-                .map(row -> new StandardChoice(row.getId(), row.getSubjectName() + " / " + row.getStandardName(),
+                .map(subject -> new SubjectChoice(subject.getId(), subject.getName()));
+    }
+
+    public Flux<StandardChoice> standardOptions(String project, String subjectId) {
+        return scope.project(project, CrudAssetPermission.read)
+                .thenMany(standardSource.options(project, subjectId, ParkingBillingMode.CODES))
+                .filter(ParkingChargeService::parkingStandard)
+                .map(row -> new StandardChoice(row.getId(), row.getBillingMethod(), row.getSubjectId(), row.getStandardName(),
                         row.getPrice().toPlainString(), row.getExecuteDate(), row.getCancelDate()));
     }
 
@@ -151,7 +202,7 @@ public class ParkingChargeService {
         return scope.project(project, CrudAssetPermission.save).then(scope.authenticated())
                 .flatMap(auth -> {
                     var day = today();
-                    var row = draft(project, input, day);
+                    var row = draft(project, input);
                     var replay = find(project, row.getId())
                             .flatMap(saved -> permit(saved, CrudAssetPermission.save))
                             .flatMap(saved -> {
@@ -168,7 +219,8 @@ public class ParkingChargeService {
             FinancialPeriodControlEntity control, LocalDate day) {
         String project = row.getProjectId();
         return AssetsHolder.assertPermission(SPACE, row.getSpaceId(), CrudAssetPermission.save)
-                .then(checkAvailability(row, row.getGarage(), row.getSlot(), row.getStartsOn(), row.getEndsOn(), List.of()))
+                .then(Mono.defer(() -> resolveSpace(row)))
+                .then(checkAvailability(row, row.getGarageId(), row.getSlotId(), row.getStartsOn(), row.getEndsOn(), List.of()))
                 .then(Mono.defer(() -> houses.context(project, row.getSpaceId(), true)))
                 .flatMap(house -> {
                     var customer = house.customers().stream()
@@ -178,8 +230,10 @@ public class ParkingChargeService {
                     row.setCustomerId(customer.customerId());
                     row.setCustomerName(customer.name());
                     row.setFullName(house.house().fullName());
-                    if (row.getAmount().signum() == 0)
+                    if (input.kind() == ParkingRules.Kind.WHITELIST) {
+                        row.setAmount(BigDecimal.ZERO.setScale(2));
                         return bookings.insert(row).thenReturn(view(row, null));
+                    }
                     return standards.createQuery().where("id", text(input.standardId(), 64))
                             .and("projectId", project).and("deleted", false).fetchOne()
                             .switchIfEmpty(Mono.error(error("parking_standard", 409)))
@@ -187,11 +241,16 @@ public class ParkingChargeService {
                                     .then(standardSource.lock(project, initial.getCompanyId(), Set.of(initial.getId())))
                                     .then(standardSource.current(project, initial.getId(), initial.getCompanyId())))
                             .flatMap(standard -> {
-                                if (!fixedPrice(standard)
+                                if (!parkingStandard(standard)
+                                        || !Objects.equals(input.subjectId(), standard.getSubjectId())
+                                        || !standard.getBillingMethod().equals("PARKING_" + row.getKind())
+                                        || input.unitPrice() == null || standard.getPrice().compareTo(input.unitPrice()) != 0
                                         || (standard.getExecuteDate() != null && standard.getExecuteDate().compareTo(row.getStartsOn()) > 0)
                                         || (standard.getCancelDate() != null && standard.getCancelDate()
                                                 .compareTo(Objects.requireNonNullElse(row.getEndsOn(), row.getStartsOn())) < 0))
                                     return Mono.error(error("parking_standard", 409));
+                                row.setUnitPrice(standard.getPrice());
+                                row.setAmount(ParkingRules.amount(input.kind(), standard.getPrice(), row.getMonths(), row.getParkingMinutes()));
                                 return TenantHolder.currentId().defaultIfEmpty("")
                                         .flatMap(tenant -> {
                                             var bill = ParkingBills.create(row, standard, tenant, house, customer, control, auth, day);
@@ -237,20 +296,26 @@ public class ParkingChargeService {
         change.setKind(action.name());
         change.setGarage(row.getGarage());
         change.setSlot(row.getSlot());
-        change.setTargetGarage(transfer ? text(input.targetGarage(), 100) : null);
-        change.setTargetSlot(transfer ? text(input.targetSlot(), 64) : null);
+        change.setGarageId(row.getGarageId());
+        change.setSlotId(row.getSlotId());
+        change.setTargetGarageId(transfer ? text(input.targetGarageId(), 64) : null);
+        change.setTargetSlotId(transfer ? text(input.targetSlotId(), 64) : null);
         change.setReleaseOriginal(!transfer || !Boolean.FALSE.equals(input.releaseOriginal()));
         change.setReason(optional(input.reason(), 240));
         change.setFingerprint(fingerprint);
         var related = check.bookings().stream().map(Booking::row).toList();
         var ids = related.stream().map(ParkingBookingEntity::getId).toList();
-        if (transfer && sameSlot(row, change.getTargetGarage(), change.getTargetSlot()))
+        if (transfer && sameSlot(row, change.getTargetGarageId(), change.getTargetSlotId()))
             throw error("parking_target", 400);
         if (!change.isReleaseOriginal())
             change.setRetainThrough(related.stream().map(item -> until(item.getEndsOn())).max(String::compareTo).orElseThrow());
         var day = today().toString();
-        Mono<Void> checkTarget = transfer ? Flux.fromIterable(related).concatMap(item ->
-                checkAvailability(item, change.getTargetGarage(), change.getTargetSlot(),
+        Mono<Void> checkTarget = transfer ? option(row.getProjectId(), null, change.getTargetGarageId())
+                .doOnNext(garage -> change.setTargetGarage(garage.name()))
+                .flatMap(garage -> option(row.getProjectId(), garage.id(), change.getTargetSlotId()))
+                .doOnNext(slot -> change.setTargetSlot(slot.name()))
+                .thenMany(Flux.fromIterable(related)).concatMap(item ->
+                checkAvailability(item, change.getTargetGarageId(), change.getTargetSlotId(),
                         item.getStartsOn().compareTo(day) > 0 ? item.getStartsOn() : day, item.getEndsOn(), ids)).then() : Mono.empty();
         Mono<Void> releaseRetained = transfer ? Mono.empty() : changes.createUpdate()
                 .where("projectId", row.getProjectId()).and("kind", Action.TRANSFER.name())
@@ -262,7 +327,8 @@ public class ParkingChargeService {
                     .set("version", item.getVersion() + 1)
                     .set("modifyTime", change.getCreateTime()).set("modifierId", change.getModifierId())
                     .set("modifierName", change.getModifierName());
-            if (transfer) update.set("garage", change.getTargetGarage()).set("slot", change.getTargetSlot());
+            if (transfer) update.set("garage", change.getTargetGarage()).set("slot", change.getTargetSlot())
+                    .set("garageId", change.getTargetGarageId()).set("slotId", change.getTargetSlotId());
             else update.set("terminatedOn", day);
             return update.execute().flatMap(SubjectService::changed);
         })).then(releaseRetained).then(changes.insert(change)).thenReturn(change);
@@ -274,7 +340,7 @@ public class ParkingChargeService {
                 || until(row.getEndsOn()).compareTo(day) < 0) return Mono.error(error("parking_inactive", 409));
         return bookings.createQuery().where("projectId", row.getProjectId()).and("deleted", false)
                 .and("plate", row.getPlate()).and("customerId", row.getCustomerId())
-                .and("garage", row.getGarage()).and("slot", row.getSlot()).isNull("terminatedOn")
+                .and("garageId", row.getGarageId()).and("slotId", row.getSlotId()).isNull("terminatedOn")
                 .fetch().filter(item -> until(item.getEndsOn()).compareTo(day) >= 0)
                 .concatMap(item -> permit(item, permission))
                 .sort(Comparator.comparing(ParkingBookingEntity::getId)).collectList()
@@ -296,7 +362,7 @@ public class ParkingChargeService {
         if (slot == null) return Mono.empty();
         var query = bookings.createQuery().where("projectId", row.getProjectId()).and("deleted", false)
                 .isNull("terminatedOn").and("startsOn", "lte", until(end))
-                .accept(SqlTerm.of("(plate=? or (garage=? and slot=?))", row.getPlate(), garage, slot));
+                .accept(SqlTerm.of("(plate=? or (garage_id=? and slot_id=?))", row.getPlate(), garage, slot));
         Mono<Boolean> conflict = query.fetch()
                 .any(item -> item.getSlot() != null && !except.contains(item.getId())
                         && until(item.getEndsOn()).compareTo(from) >= 0
@@ -304,7 +370,7 @@ public class ParkingChargeService {
         return conflict.flatMap(found -> {
             if (found) return Mono.error(error("parking_occupied", 409));
             return changes.createQuery().where("projectId", row.getProjectId()).and("deleted", false)
-                    .and("garage", garage).and("slot", slot).and("kind", "TRANSFER")
+                    .and("garageId", garage).and("slotId", slot).and("kind", "TRANSFER")
                     .and("releaseOriginal", false).and("retainThrough", "gte", from)
                     .fetchOne().flatMap(item -> Mono.<Void>error(error("parking_occupied", 409))).then();
         });
@@ -358,27 +424,39 @@ public class ParkingChargeService {
         return query;
     }
 
-    private static ParkingBookingEntity draft(String project, BookingInput input, LocalDate day) {
+    private static ParkingBookingEntity draft(String project, BookingInput input) {
         if (input == null || input.kind() == null) throw error("parking_input", 400);
         var row = new ParkingBookingEntity();
         row.setId(requestId(input.requestId()));
         row.setProjectId(project);
         row.setSpaceId(text(input.spaceId(), 64));
         row.setPhone(text(input.phone(), 32));
-        row.setGarage(text(input.garage(), 100));
+        row.setGarageId(text(input.garageId(), 64));
         row.setColor(optional(input.color(), 24));
         row.setModel(optional(input.model(), 80));
         row.setKind(input.kind().name());
-        var temporary = input.kind() == ParkingRules.Kind.TEMPORARY;
-        var start = temporary ? day : input.startsOn();
-        if (start == null || start.getYear() < 1900 || start.getYear() > 9900) throw error("parking_input", 400);
-        row.setStartsOn(start.toString());
-        row.setSlot(temporary ? null : text(input.slot(), 64));
+        if (input.kind() == ParkingRules.Kind.TEMPORARY) {
+            try {
+                row.setParkingMinutes(ParkingRules.minutes(input.enteredAt(), input.exitedAt()));
+            } catch (IllegalArgumentException | java.time.DateTimeException e) {
+                throw error("parking_interval", 400);
+            }
+            row.setEnteredAt(input.enteredAt());
+            row.setExitedAt(input.exitedAt());
+            row.setStartsOn(input.enteredAt().substring(0, 10));
+            row.setEndsOn(input.exitedAt().substring(0, 10));
+        } else {
+            var start = input.startsOn();
+            if (start == null || start.getYear() < 1900 || start.getYear() > 9900) throw error("parking_input", 400);
+            row.setStartsOn(start.toString());
+            row.setSlotId(text(input.slotId(), 64));
+        }
         try {
             row.setPlate(ParkingRules.plate(input.plate()));
-            var end = ParkingRules.end(input.kind(), start, input.months());
-            row.setEndsOn(end == null ? null : end.toString());
-            row.setAmount(ParkingRules.amount(input.kind(), input.unitPrice(), input.months()));
+            if (input.kind() == ParkingRules.Kind.MONTHLY) {
+                row.setEndsOn(ParkingRules.monthlyEnd(input.startsOn(), input.months()).toString());
+                row.setMonths(input.months());
+            }
         } catch (IllegalArgumentException e) {
             throw error("parking_input", 400);
         }
@@ -395,8 +473,11 @@ public class ParkingChargeService {
         if (!Objects.equals(stored, expected)) throw error("parking_changed", 409);
     }
 
-    private static boolean fixedPrice(StandardEntity standard) {
-        return standard.getPrice() != null && "${STANDARD_PRICE}".equals(standard.getFormulaExpression());
+    private static boolean parkingStandard(StandardEntity standard) {
+        return ParkingBillingMode.CODES.contains(standard.getBillingMethod())
+                && standard.getPrice() != null && standard.getPrice().signum() > 0
+                && ParkingBillingMode.valueOf(standard.getBillingMethod()).formula()
+                        .formulaExpression().equals(standard.getFormulaExpression());
     }
 
     private static String text(String value, int length) {
@@ -416,6 +497,6 @@ public class ParkingChargeService {
     }
 
     private static boolean sameSlot(ParkingBookingEntity row, String garage, String slot) {
-        return row.getGarage().equals(garage) && Objects.equals(row.getSlot(), slot);
+        return Objects.equals(row.getGarageId(), garage) && Objects.equals(row.getSlotId(), slot);
     }
 }

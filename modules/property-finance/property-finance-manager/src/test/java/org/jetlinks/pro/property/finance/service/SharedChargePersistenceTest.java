@@ -77,13 +77,17 @@ class SharedChargePersistenceTest {
     void issuedEnabledSubjectsAreVisibleBeforeSharedStandardsAreConfigured() {
         var choices = service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT);
         assertEquals(List.of(fixture.subjectId), choices.stream().map(SubjectEntity::getId).toList());
-        assertTrue(service.options(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+        assertTrue(service.options(fixture.project, fixture.subjectId).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
 
         method(SharedChargeMode.SHARED_FIXED);
-        var available = service.options(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT);
+        assertThrows(RuntimeException.class, () -> service.options(fixture.project, "foreign")
+                .collectList().contextWrite(fixture.allowed()).block(WAIT));
+        var available = service.options(fixture.project, fixture.subjectId).collectList().contextWrite(fixture.allowed()).block(WAIT);
         assertEquals(List.of(fixture.standardId), available.stream().map(StandardEntity::getId).toList());
 
         subjects.createUpdate().where("id", fixture.subjectId).set("enabled", false).execute().block(WAIT);
+        assertThrows(RuntimeException.class, () -> service.options(fixture.project, fixture.subjectId)
+                .collectList().contextWrite(fixture.allowed()).block(WAIT));
         assertTrue(service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
     }
 
@@ -109,6 +113,14 @@ class SharedChargePersistenceTest {
         assertEquals(batch, service.create(fixture.project, submit).contextWrite(fixture.allowed()).block(WAIT).batch().getId());
         var created = bills.createQuery().where("sharedChargeId", batch).fetch().collectList().block(WAIT);
         assertEquals(3, created.size());
+        for (var bill : created) {
+            var values = com.alibaba.fastjson.JSON.parseObject(bill.getSnapshotJson()).getJSONObject("values");
+            assertEquals(280, values.getIntValue("SHARED_TOTAL_AMOUNT"));
+            assertEquals(quote.lines().get(0).getBuildingArea().intValue(), values.getIntValue("SHARED_HOUSE_AREA"));
+            assertEquals(3 * values.getIntValue("SHARED_HOUSE_AREA"), values.getIntValue("SHARED_TOTAL_AREA"));
+            assertEquals(0, bill.getActualReceivableAmount().compareTo(values.getBigDecimal("SHARED_AMOUNT")));
+            assertFalse(values.containsKey("SHARED_USAGE"));
+        }
         assertEquals(new BigDecimal("280.00"), created.stream().map(ReceivableEntity::getActualReceivableAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
         assertTrue(created.stream().allMatch(row -> "SHARED_CHARGE".equals(row.getSourceType()) && row.getBillNo() != null));
@@ -155,6 +167,30 @@ class SharedChargePersistenceTest {
                 .contextWrite(fixture.allowed()).block(WAIT);
         assertEquals(new BigDecimal("70.00"), fixed.batch().getAmount());
         assertTrue(fixed.lines().stream().allMatch(row -> row.getAmount().equals(new BigDecimal("35.00"))));
+    }
+
+    @Test
+    void usageAndFixedBillSnapshotsOnlyContainTheirOwnInputsAndResult() {
+        for (var mode : List.of(SharedChargeMode.SHARED_USAGE, SharedChargeMode.SHARED_FIXED)) {
+            method(mode);
+            var fixed = mode == SharedChargeMode.SHARED_FIXED;
+            var input = input(START, END, null, fixed ? null : "68.4", fixed ? "room" : "job");
+            var quote = service.preview(fixture.project, input).contextWrite(fixture.allowed()).block(WAIT);
+            var submit = new SharedChargeInput(input.standardId(), START, END, END, END, null, input.usage(),
+                    input.houses(), UUID.randomUUID().toString().replace("-", ""), quote.fingerprint());
+            var saved = service.create(fixture.project, submit).contextWrite(fixture.allowed()).block(WAIT);
+            var bill = bills.findById(saved.lines().get(0).getReceivableId()).block(WAIT);
+            var values = com.alibaba.fastjson.JSON.parseObject(bill.getSnapshotJson()).getJSONObject("values");
+            assertEquals(mode.formula().variablesSnapshot().stream().map(v -> v.variableCode())
+                    .collect(java.util.stream.Collectors.toSet()), values.keySet());
+            if (fixed) {
+                assertEquals(35, values.getIntValue("SHARED_FIXED_PRICE"));
+            } else {
+                assertEquals(0, new BigDecimal("68.4").compareTo(values.getBigDecimal("SHARED_USAGE")));
+                assertEquals(0, new BigDecimal("2.50").compareTo(values.getBigDecimal("STANDARD_PRICE")));
+            }
+            assertEquals(0, bill.getActualReceivableAmount().compareTo(values.getBigDecimal("SHARED_AMOUNT")));
+        }
     }
 
     private void method(SharedChargeMode mode) {

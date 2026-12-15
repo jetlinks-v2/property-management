@@ -198,6 +198,54 @@ class StandardPersistenceTest {
     }
 
     @Test
+    void dedicatedBillingVariablesAreReadOnlyAndExcludedFromManualFormulas() {
+        var rows = variables.list(projectId).contextWrite(auth()).collectList().block(WAIT);
+        var options = (List<VariableDefinition>) service.options(projectId).contextWrite(auth()).block(WAIT).get("variables");
+        var codes = List.of("PARKING_MONTHS", "PARKING_MINUTES", "SHARED_TOTAL_AMOUNT", "SHARED_USAGE",
+                "SHARED_HOUSE_AREA", "SHARED_TOTAL_AREA", "SHARED_FIXED_PRICE", "SHARED_AMOUNT");
+        for (var code : codes) {
+            var matches = rows.stream().filter(v -> code.equals(v.variableCode())).toList();
+            assertEquals(1, matches.size());
+            var definition = matches.get(0);
+            assertEquals("SYSTEM", definition.scopeType());
+            assertTrue(definition.enabled());
+            assertEquals(code.startsWith("PARKING_") ? "PARKING" : "SHARED", definition.getApplicability().name());
+            assertFalse(options.contains(definition));
+            conflict(variables.create(projectId, new VariableInput(code, "重复编码", null, 0, true, null)), 400);
+            conflict(variables.create(projectId, new VariableInput("DUPLICATE", definition.variableName(), null, 0, true, null)), 400);
+            var expression = "${STANDARD_PRICE}*${" + code + "}";
+            var display = "[费用_金额]=[收费标准_单价]*[" + definition.variableName() + "]";
+            conflict(service.validateFormula(projectId, expression, display), 400);
+            var fake = input("OTHER", "普通计费");
+            fake.setFormulaExpression(expression);
+            fake.setFormulaDisplay(display);
+            conflict(service.create(projectId, fake), 400);
+        }
+    }
+
+    @Test
+    void parkingStandardsKeepTheirPresetFormulaAndPrice() {
+        for (String method : List.of("PARKING_MONTHLY", "PARKING_OWNED", "PARKING_TEMPORARY")) {
+            var input = input("P1", method);
+            input.setBillingMethod(method);
+            input.setPrice("80.00");
+            var saved = service.create(projectId, input).contextWrite(auth()).block(WAIT);
+            var detail = service.editDetail(projectId, saved.getId()).contextWrite(auth()).block(WAIT);
+            assertEquals(method.equals("PARKING_MONTHLY") ? "MONTHLY" : "ONCE", detail.getSettlementMethod());
+            var expression = switch (method) {
+                case "PARKING_MONTHLY" -> "${STANDARD_PRICE}*${PARKING_MONTHS}";
+                case "PARKING_TEMPORARY" -> "${STANDARD_PRICE}*${PARKING_MINUTES}/60";
+                default -> "${STANDARD_PRICE}";
+            };
+            assertEquals(expression, detail.getFormulaExpression());
+            assertEquals(method.equals("PARKING_MONTHLY"), detail.getVariablesSnapshot().stream()
+                    .anyMatch(v -> v.variableCode().equals("PARKING_MONTHS")));
+            assertEquals(method.equals("PARKING_TEMPORARY"), detail.getVariablesSnapshot().stream()
+                    .anyMatch(v -> v.variableCode().equals("PARKING_MINUTES")));
+        }
+    }
+
+    @Test
     void builtinMeterStandardsSaveAndReopenWithoutProjectVariables() {
         var input = input("W1", "阶梯水费");
         input.setBillingMethod("WATER"); input.setSettlementMethod("MONTHLY"); input.setPrice("3.00");

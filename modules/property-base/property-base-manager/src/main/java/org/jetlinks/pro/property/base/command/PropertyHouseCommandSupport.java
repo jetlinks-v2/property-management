@@ -13,6 +13,7 @@ import org.jetlinks.pro.property.base.archive.PropertyHouseContext;
 import org.jetlinks.pro.property.base.archive.PropertyHouseCustomer;
 import org.jetlinks.pro.property.base.archive.PropertyHouseInfo;
 import org.jetlinks.pro.property.base.archive.PropertyHousePage;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.base.customer.CustomerView;
 import org.jetlinks.pro.property.base.customer.RelationshipView;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
@@ -42,6 +43,11 @@ public class PropertyHouseCommandSupport {
     private final PropertyHouseService houses;
     private final PropertyCustomerService customers;
     private final ArchiveScope scope;
+
+    @CommandHandler(name = "查询项目车库或车位", description = "按有权读取的车位档案和直属父空间查询")
+    public Mono<List<PropertyParkingOption>> queryParkingOptions(QueryPropertyParkingOptionsCommand command) {
+        return houses.parkingOptions(command.getProjectId(), command.getGarageId());
+    }
 
     @CommandHandler(name = "汇总授权房屋", description = "按当前组织及空间权限统计末级房屋、面积及字典房态，不触发同步")
     public Mono<org.jetlinks.pro.property.base.archive.PropertyHouseSummary> queryHouseSummary(

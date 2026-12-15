@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.standard;
 
+import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import org.jetlinks.pro.property.finance.calculation.ChargeFormulaParser;
@@ -19,7 +20,7 @@ public final class StandardRules {
     public static final List<String> BILLING_METHODS =
             java.util.stream.Stream.concat(
                     java.util.stream.Stream.of("AREA", "PERSON", "COUNT", "WORKLOAD", "WATER", "ELECTRICITY", "GAS", "CUSTOM"),
-                    SharedChargeMode.CODES.stream()).toList();
+                    java.util.stream.Stream.concat(SharedChargeMode.CODES.stream(), ParkingBillingMode.CODES.stream())).toList();
 
     private StandardRules() {}
 
@@ -41,10 +42,14 @@ public final class StandardRules {
         next.setCompanyId(text(input.getCompanyId(), 64, true));
         next.setTaxItemId(text(input.getTaxItemId(), 64, true));
         next.setBillingMethod(choice(input.getBillingMethod(), BILLING_METHODS));
-        next.setSettlementMethod(
-                choice(input.getSettlementMethod(), List.of("MONTHLY", "QUARTERLY")));
+        boolean parking = ParkingBillingMode.CODES.contains(next.getBillingMethod());
+        next.setSettlementMethod(parking
+                ? (ParkingBillingMode.valueOf(next.getBillingMethod()).monthly() ? "MONTHLY" : "ONCE")
+                : choice(input.getSettlementMethod(), List.of("MONTHLY", "QUARTERLY")));
         next.setPrice("SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
-                : decimal(input.getPrice(), SharedChargeMode.CODES.contains(next.getBillingMethod())));
+                : decimal(input.getPrice(), parking || SharedChargeMode.CODES.contains(next.getBillingMethod())));
+        if (parking && next.getPrice().compareTo(new BigDecimal("99999999")) > 0)
+            throw error("standard_invalid_amount", 400);
         if (Objects.toString(input.getFormulaExpression(), "").contains("TIERED(")
                 && !List.of("WATER", "ELECTRICITY", "GAS").contains(next.getBillingMethod()))
             throw error("standard_meter_formula_invalid", 400);
@@ -58,7 +63,7 @@ public final class StandardRules {
         }
         number(input.getChargeRoundType(), 2);
         number(input.getMantissa(), 2);
-        if (SharedChargeMode.CODES.contains(next.getBillingMethod())) {
+        if (parking || SharedChargeMode.CODES.contains(next.getBillingMethod())) {
             next.setChargeRoundType(2);
             next.setMantissa(0);
         }
@@ -129,7 +134,7 @@ public final class StandardRules {
         String visible = compact(text(display, 4000, true));
         var names = new LinkedHashMap<String, String>();
         definitions.stream()
-                .filter(VariableDefinition::enabled)
+                .filter(VariableDefinition::selectable)
                 .forEach(variable -> names.put(variable.variableCode(), variable.variableName()));
         try {
             var parsed = parser.parse(executable, names);

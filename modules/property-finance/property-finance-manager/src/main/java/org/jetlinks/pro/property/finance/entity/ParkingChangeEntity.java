@@ -18,10 +18,14 @@ public class ParkingChangeEntity extends FinanceEntity {
     @Column(length = 128, nullable = false) private String customerName;
     @Column(length = 16, nullable = false) private String plate;
     @Column(length = 16, nullable = false) private String kind;
-    @Column(length = 100, nullable = false) private String garage;
-    @Column(length = 64, nullable = false) private String slot;
-    @Column(length = 100) private String targetGarage;
-    @Column(length = 64) private String targetSlot;
+    @Column(length = 64) private String garageId;
+    @Column(length = 64) private String slotId;
+    @Column(length = 128, nullable = false) private String garage;
+    @Column(length = 128, nullable = false) private String slot;
+    @Column(length = 64) private String targetGarageId;
+    @Column(length = 64) private String targetSlotId;
+    @Column(length = 128) private String targetGarage;
+    @Column(length = 128) private String targetSlot;
     @Column(nullable = false) private boolean releaseOriginal;
     @Column(length = 10) private String retainThrough;
     @Column(length = 240) private String reason;

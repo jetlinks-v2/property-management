@@ -34,6 +34,25 @@ class StandardFormulaRulesTest {
                         "ELECTRICITY_USAGE", new BigDecimal("2"),
                         "GAS_USAGE", new BigDecimal("2"));
         for (var method : methods) {
+            String code = method.get("value").toString();
+            if (code.startsWith("SHARED_")) {
+                assertEquals("${SHARED_AMOUNT}", method.get("defaultExpression"));
+                continue;
+            }
+            if (code.startsWith("PARKING_")) {
+                var formula = org.jetlinks.pro.property.finance.parking.ParkingBillingMode.valueOf(code).formula();
+                var inputs = Map.of("STANDARD_PRICE", BigDecimal.TEN, "PARKING_MONTHS", new BigDecimal("3"),
+                        "PARKING_MINUTES", new BigDecimal("91"));
+                var parsed = parser.parse(method.get("defaultExpression").toString(), inputs.keySet());
+                assertEquals(formula.formulaDisplay(), method.get("defaultDisplay"));
+                assertEquals(switch (code) {
+                            case "PARKING_TEMPORARY" -> new BigDecimal("15.17");
+                            case "PARKING_OWNED" -> new BigDecimal("10.00");
+                            default -> new BigDecimal("30.00");
+                        },
+                        new ChargeFormulaEvaluator().evaluate(parsed, inputs, 2, RoundingMode.HALF_UP));
+                continue;
+            }
             var result =
                     StandardRules.formula(
                             parser,

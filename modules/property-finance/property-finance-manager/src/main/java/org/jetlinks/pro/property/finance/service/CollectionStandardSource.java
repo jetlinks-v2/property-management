@@ -38,6 +38,14 @@ public class CollectionStandardSource {
                 .filter(subject -> Boolean.TRUE.equals(subject.getEnabled()));
     }
 
+    /** 办理页共用已下发科目的标准，业务入口各自限定允许的计费方式。 */
+    Flux<StandardEntity> options(String project, String subjectId, java.util.List<String> methods) {
+        return issuedSubject(project, subjectId, false)
+                .flatMapMany(subject -> standards.createQuery().where("projectId", project)
+                        .and("subjectId", subject.getId()).and("deleted", false)
+                        .in("billingMethod", methods).fetch());
+    }
+
     Mono<StandardEntity> current(String project, String id, String company) {
         // 本方法只读取；财务引用锁统一在公司锁之后获取，防止与标准维护形成反向锁序。
         return standards

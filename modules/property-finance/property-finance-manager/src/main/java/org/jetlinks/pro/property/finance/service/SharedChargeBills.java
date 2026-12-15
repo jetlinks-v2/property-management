@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.hswebframework.web.authorization.Authentication;
@@ -12,12 +13,13 @@ import org.jetlinks.pro.property.base.archive.PropertyHouseCustomer;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
 import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
+import org.jetlinks.pro.property.finance.standard.StandardSnapshots;
 import org.springframework.beans.BeanWrapperImpl;
 
 final class SharedChargeBills {
     private SharedChargeBills() {}
 
-    static ReceivableEntity create(SharedChargeEntity batch, SharedChargeLineEntity line, String tenant,
+    static ReceivableEntity create(SharedChargeEntity batch, SharedChargeLineEntity line, BigDecimal totalArea, String tenant,
             StandardEntity standard, PropertyHouseContext house, PropertyHouseCustomer customer,
             FinancialPeriodControlEntity control, Authentication auth) {
         var bill = new ReceivableEntity();
@@ -72,10 +74,25 @@ final class SharedChargeBills {
         var frozen = JSON.parseObject(JSON.toJSONString(standard), StandardEntity.class);
         frozen.setChargeRoundType(2);
         frozen.setMantissa(0);
-        frozen.setVariablesSnapshotJson("[{\"variableCode\":\"SHARED_AMOUNT\",\"variableName\":\"本户分摊金额\",\"valueType\":\"DECIMAL\",\"scopeType\":\"SYSTEM\",\"enabled\":true}]");
+        var mode = SharedChargeMode.valueOf(batch.getMode());
+        frozen.setVariablesSnapshotJson(StandardSnapshots.variables(mode.formula().variablesSnapshot()));
+        var values = new LinkedHashMap<String, BigDecimal>();
+        if (mode == SharedChargeMode.SHARED_FIXED) {
+            values.put("SHARED_FIXED_PRICE", batch.getPrice());
+        } else {
+            if (mode == SharedChargeMode.SHARED_USAGE) {
+                values.put("SHARED_USAGE", batch.getUsage());
+                values.put("STANDARD_PRICE", batch.getPrice());
+            } else {
+                values.put("SHARED_TOTAL_AMOUNT", batch.getAmount());
+            }
+            values.put("SHARED_HOUSE_AREA", line.getBuildingArea());
+            values.put("SHARED_TOTAL_AREA", totalArea);
+        }
+        values.put(SharedChargeMode.AMOUNT_VARIABLE, line.getAmount());
         bill.setSnapshotJson(JSON.toJSONString(Map.of(
                 "house", SettingRules.houseSnapshot(house.house()), "customer", SettingRules.customerSnapshot(customer),
-                "standard", frozen, "values", Map.of(SharedChargeMode.AMOUNT_VARIABLE, line.getAmount()),
+                "standard", frozen, "values", values,
                 "sourceType", "SHARED_CHARGE", "sharedChargeId", batch.getId(), "sharedChargeNo", batch.getBillNo())));
         return bill;
     }

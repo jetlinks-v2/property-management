@@ -72,14 +72,18 @@ final class ParkingBills {
         bill.setArrears(amount);
         bill.setRemark(String.join(" / ", booking.getPlate(), booking.getGarage(),
                 booking.getSlot() == null ? "临停" : booking.getSlot()));
-        var frozen = JSON.parseObject(JSON.toJSONString(standard), StandardEntity.class);
-        frozen.setPrice(amount);
-        frozen.setChargeRoundType(2);
-        frozen.setMantissa(0);
+        var values = new java.util.LinkedHashMap<String, Object>();
+        values.put("STANDARD_PRICE", standard.getPrice());
+        if (booking.getMonths() != null) values.put("PARKING_MONTHS", booking.getMonths());
+        if (booking.getParkingMinutes() != null) {
+            values.put("PARKING_MINUTES", booking.getParkingMinutes());
+        }
         bill.setSnapshotJson(JSON.toJSONString(Map.of("house", SettingRules.houseSnapshot(house.house()),
-                "customer", SettingRules.customerSnapshot(customer), "standard", frozen,
-                "values", Map.of("STANDARD_PRICE", amount), "sourceType", "PARKING",
-                "parkingBookingId", booking.getId())));
+                "customer", SettingRules.customerSnapshot(customer), "standard", standard,
+                "values", values, "sourceType", "PARKING",
+                "parkingBookingId", booking.getId(),
+                "parkingInterval", booking.getParkingMinutes() == null ? Map.of()
+                        : Map.of("enteredAt", booking.getEnteredAt(), "exitedAt", booking.getExitedAt()))));
         return bill;
     }
 

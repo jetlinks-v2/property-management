@@ -14,6 +14,8 @@ import org.hswebframework.web.authorization.simple.SimpleUser;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
+import org.jetlinks.pro.property.base.web.PropertyHouseController;
 import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.command.*;
 import org.jetlinks.pro.property.base.organization.OrganizationType;
@@ -304,6 +306,54 @@ class ArchivePersistenceTest {
             when(organizationAssets.change(eq("single"), eq("project"), isNull()))
                     .thenReturn(Mono.empty());
         }
+    }
+
+    @Test
+    void parkingOptionsUseVisibleDirectParentsAndOnlyCompletedParkingLeaves() {
+        var snapshot = SpaceSnapshot.from(List.of(
+                SpaceSnapshotTest.node("tower", null, "时代都会"),
+                SpaceSnapshotTest.node("group", "tower", "A组团"),
+                SpaceSnapshotTest.node("garage", "group", "地下车库"),
+                SpaceSnapshotTest.node("a1", "garage", "A001"),
+                SpaceSnapshotTest.node("a2", "garage", "A002"),
+                SpaceSnapshotTest.node("a3", "garage", "A003"),
+                SpaceSnapshotTest.node("a4", "garage", "A004")));
+        spaces.insertBatch(snapshot.values().stream().filter(n -> !"tower".equals(n.getId())).toList()).block(WAIT);
+        var ids = new HashSet<>(SPACE_IDS);
+        ids.addAll(snapshot.keySet());
+        var allowed = access(ids, ORG_IDS);
+        for (String type : List.of("parking", "garage")) {
+            dictionary.createItem("house-type", item(type, true, null)).contextWrite(allowed).block(WAIT);
+        }
+        Map.of("room", "parking", "garage", "garage", "a1", "parking", "a2", "parking", "a3", "garage")
+                .forEach((id, type) -> houseService.save("tower", id, new PropertyHouseService.HouseWrite(
+                        0L, type, "delivered", BigDecimal.TEN, null, null, null, null, id))
+                        .contextWrite(allowed).block(WAIT));
+
+        var http = new PropertyHouseController(houseService, null, null);
+        var command = new QueryPropertyParkingOptionsCommand();
+        command.setProjectId("tower");
+        var garages = http.garages("tower").contextWrite(allowed).block(WAIT);
+        assertEquals(List.of("garage", "middle"), garages.stream().map(PropertyParkingOption::id).sorted().toList());
+        assertEquals(garages, financeHouseCommands.queryParkingOptions(command).contextWrite(allowed).block(WAIT));
+        command.setGarageId("garage");
+        var slots = http.parkingSlots("tower", "garage").contextWrite(allowed).block(WAIT);
+        assertEquals(List.of(new PropertyParkingOption("a1", "A001", "时代都会/A组团/地下车库/A001"),
+                new PropertyParkingOption("a2", "A002", "时代都会/A组团/地下车库/A002")), slots);
+        assertEquals(slots, financeHouseCommands.queryParkingOptions(command).contextWrite(allowed).block(WAIT));
+        assertEquals(List.of(), http.parkingSlots("tower", "group").contextWrite(allowed).block(WAIT));
+        var limited = access(Set.of("tower", "garage", "a2"), ORG_IDS);
+        assertEquals(List.of(slots.get(1)), http.parkingSlots("tower", "garage").contextWrite(limited).block(WAIT));
+        var noGarage = access(Set.of("tower", "a1"), ORG_IDS);
+        assertEquals(List.of(), http.garages("tower").contextWrite(noGarage).block(WAIT));
+        StepVerifier.create(financeHouseCommands.queryParkingOptions(command).contextWrite(noGarage))
+                .expectError(AccessDenyException.class).verify(WAIT);
+        StepVerifier.create(http.parkingSlots("single", "garage").contextWrite(allowed))
+                .expectErrorMatches(e -> status(e, 404)).verify(WAIT);
+        StepVerifier.create(http.garages("tower").contextWrite(access(ids, Set.of("other-project"))))
+                .expectError(AccessDenyException.class).verify(WAIT);
+        houseService.delete("tower", "a2", 1L).contextWrite(allowed).block(WAIT);
+        assertEquals(List.of(), http.garages("tower").contextWrite(limited).block(WAIT));
     }
 
     @Test

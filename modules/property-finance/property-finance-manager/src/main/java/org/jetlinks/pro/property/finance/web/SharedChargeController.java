@@ -44,8 +44,8 @@ public class SharedChargeController {
 
     @GetMapping("/_options")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<List<StandardChoice>> options(@PathVariable String projectId) {
-        return service.options(projectId).map(row -> new StandardChoice(row.getId(), row.getSubjectId(),
+    public Mono<List<StandardChoice>> options(@PathVariable String projectId, @RequestParam String subjectId) {
+        return service.options(projectId, subjectId).map(row -> new StandardChoice(row.getId(), row.getSubjectId(),
                 row.getSubjectName(), row.getStandardName(), row.getBillingMethod(), row.getFormulaDisplay(),
                 row.getPrice().toPlainString(), row.getExecuteDate(), row.getCancelDate())).collectList();
     }

@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.web;
 
+import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.api.crud.entity.PagerResult;
@@ -9,6 +10,7 @@ import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.ResourceAction;
 import org.jetlinks.pro.property.base.archive.PropertyHouseContext;
 import org.jetlinks.pro.property.base.archive.PropertyHousePage;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.finance.entity.ParkingChangeEntity;
 import org.jetlinks.pro.property.finance.service.ParkingChargeService;
 import org.jetlinks.pro.property.finance.service.ParkingChargeService.*;
@@ -69,10 +71,29 @@ public class ParkingChargeController {
         return service.change(projectId, id, Action.TERMINATION, input);
     }
 
+    @GetMapping("/garages")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<List<PropertyParkingOption>> garages(@PathVariable String projectId) {
+        return service.parkingOptions(projectId, null);
+    }
+
+    @GetMapping("/garages/{garageId}/slots")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<List<PropertyParkingOption>> slots(@PathVariable String projectId, @PathVariable String garageId,
+            @RequestParam LocalDate startsOn, @RequestParam(required = false) LocalDate endsOn) {
+        return service.availableSlots(projectId, garageId, startsOn, endsOn);
+    }
+
+    @GetMapping("/subjects")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<List<SubjectChoice>> subjects(@PathVariable String projectId) {
+        return service.subjectOptions(projectId).collectList();
+    }
+
     @GetMapping("/standards")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<List<StandardChoice>> standards(@PathVariable String projectId) {
-        return service.standardOptions(projectId).collectList();
+    public Mono<List<StandardChoice>> standards(@PathVariable String projectId, @RequestParam String subjectId) {
+        return service.standardOptions(projectId, subjectId).collectList();
     }
 
     @GetMapping("/houses")

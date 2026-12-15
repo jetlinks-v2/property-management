@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.standard;
 
+import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import java.util.*;
 import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 
@@ -38,13 +39,19 @@ public final class StandardOptions {
                     "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label()),
                     "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay()));
         }
+        for (var mode : ParkingBillingMode.values()) {
+            var formula = mode.formula();
+            methods.add(Map.of("value", mode.name(),
+                    "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label()),
+                    "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay()));
+        }
         options.put("billingMethods", methods);
         options.put(
                 "chargeRoundTypes", choices("precision", new Object[] {0, 1, 2}, "元", "角", "分"));
         options.put("mantissas", choices("mantissa", new Object[] {0, 1, 2}, "四舍五入", "舍去", "进位"));
         options.put(
                 "settlementMethods",
-                choices("settlement", new Object[] {"MONTHLY", "QUARTERLY"}, "按月", "按季度"));
+                choices("settlement", new Object[] {"MONTHLY", "QUARTERLY", "ONCE"}, "按月", "按季度", "一次性"));
         options.put("delayCalcForms", choices("delay_form", new Object[] {0, 1}, "金额", "比例"));
         options.put("delayRoundTypes", choices("delay_period", new Object[] {0, 1}, "按日", "按月"));
         options.put(

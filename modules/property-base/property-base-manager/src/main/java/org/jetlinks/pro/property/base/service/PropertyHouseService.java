@@ -10,6 +10,7 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
+import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.base.entity.*;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -74,6 +75,34 @@ public class PropertyHouseService {
 
     public Mono<List<HouseView>> export(String projectId, String spaceId, QueryParamEntity query) {
         return all(projectId, spaceId).map(rows -> ArchiveQuery.filter(rows, query, FIELDS));
+    }
+
+    /** 取车位的直属父空间作为车库，父子都必须在授权范围内，不按组团层数或名称推断。 */
+    public Mono<List<PropertyParkingOption>> parkingOptions(String projectId, String garageId) {
+        if (garageId != null && garageId.isBlank()) return Mono.error(error("invalid_query", 400));
+        return scope.spaces(projectId, garageId, CrudAssetPermission.read).flatMap(nodes -> {
+            var visible = new HashMap<String, PropertySpaceEntity>();
+            nodes.forEach(node -> visible.put(node.getId(), node));
+            var slots = nodes.stream()
+                    .filter(node -> Boolean.TRUE.equals(node.getLeaf()))
+                    .filter(node -> visible.containsKey(node.getParentId()))
+                    .filter(node -> garageId == null || garageId.equals(node.getParentId()))
+                    .map(PropertySpaceEntity::getId)
+                    .toList();
+            if (slots.isEmpty()) return Mono.just(List.of());
+            return houses.createQuery()
+                    .where("projectId", projectId)
+                    .and("deleted", false)
+                    .and("houseType", "parking")
+                    .in("id", slots)
+                    .fetch()
+                    .map(house -> visible.get(house.getId()))
+                    .map(slot -> garageId == null ? visible.get(slot.getParentId()) : slot)
+                    .distinct(PropertySpaceEntity::getId)
+                    .map(node -> new PropertyParkingOption(node.getId(), node.getName(), node.getFullName()))
+                    .sort(Comparator.comparing(PropertyParkingOption::fullName).thenComparing(PropertyParkingOption::id))
+                    .collectList();
+        });
     }
 
     public Mono<HouseView> detail(String projectId, String spaceId) {

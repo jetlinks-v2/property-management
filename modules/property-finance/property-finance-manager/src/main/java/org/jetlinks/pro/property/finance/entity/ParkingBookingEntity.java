@@ -22,13 +22,22 @@ public class ParkingBookingEntity extends FinanceEntity {
     @Column(length = 64, nullable = false) private String customerId;
     @Column(length = 32, nullable = false) private String phone;
     @Column(length = 16, nullable = false) private String plate;
-    @Column(length = 100, nullable = false) private String garage;
-    @Column(length = 64) private String slot;
+    @Column(length = 64) private String garageId;
+    @Column(length = 64) private String slotId;
+    @Column(length = 128, nullable = false) private String garage;
+    @Column(length = 128) private String slot;
     @Column(length = 16, nullable = false) private String kind;
     @Column(length = 24) private String color;
     @Column(length = 80) private String model;
     @Column(length = 10, nullable = false) private String startsOn;
     @Column(length = 10) private String endsOn;
+    @Column private Integer months;
+    @Column(length = 16) private String enteredAt;
+    @Column(length = 16) private String exitedAt;
+    @Column private Long parkingMinutes;
+    @Column(precision = 18, scale = 2)
+    @JsonSerialize(using = ToStringSerializer.class)
+    private BigDecimal unitPrice;
     @Column(length = 10) private String terminatedOn;
     @Column(length = 64) private String receivableId;
     @Column(length = 40) private String billNo;
