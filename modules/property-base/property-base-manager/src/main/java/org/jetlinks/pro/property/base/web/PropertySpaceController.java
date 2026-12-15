@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.base.web;
 
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -8,9 +9,13 @@ import jakarta.validation.constraints.Size;
 
 import lombok.RequiredArgsConstructor;
 
+import org.hswebframework.web.api.crud.entity.PagerResult;
+import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.annotation.Authorize;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.ResourceAction;
+import org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport;
+import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
 import org.jetlinks.pro.property.base.service.PropertySpaceService;
 import org.jetlinks.pro.property.base.service.SpaceSyncService;
@@ -32,6 +37,7 @@ public class PropertySpaceController {
     private final PropertySpaceService spaces;
     private final ArchiveScope scope;
     private final SpaceSyncService sync;
+    private final PropertyEmployeeCommandSupport employees;
 
     @GetMapping("/_projects")
     @ResourceAction(id = "query", name = "查询")
@@ -40,6 +46,43 @@ public class PropertySpaceController {
             @RequestParam(name = "includeDescendants", defaultValue = "false") boolean includeDescendants) {
         return scope.projects(organizationId, includeDescendants);
     }
+
+    @GetMapping("/{projectId}/organizations")
+    @ResourceAction(id = "query", name = "查询")
+    @Operation(summary = "查询空间根节点绑定的组织及有权访问的下级组织")
+    public Mono<List<DirectoryOption>> projectOrganizations(@PathVariable String projectId) {
+        return scope.projectOrganizations(projectId)
+                .map(rows -> rows.stream().map(row -> new DirectoryOption(row.getId(), row.getName())).toList());
+    }
+
+    @GetMapping("/{projectId}/employees")
+    @ResourceAction(id = "query", name = "查询")
+    @Operation(summary = "按姓名分页查询项目组织范围内的有效员工")
+    public Mono<PagerResult<DirectoryOption>> projectEmployees(
+            @PathVariable String projectId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "0") int pageIndex,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        // 员工命令也支持全局查询，项目选人必须显式限定空间根节点。
+        if (projectId == null || projectId.isBlank()) return Mono.error(ArchiveScope.error("project_required", 400));
+        var builder = QueryParamEntity.newQuery();
+        if (keyword != null && !keyword.isBlank()) builder.like("name", "%" + keyword.trim() + "%");
+        var query = builder.orderByAsc("name").orderByAsc("id").getParam();
+        query.setPageIndex(pageIndex);
+        query.setPageSize(pageSize);
+        var command = new QueryPropertyEmployeePageCommand();
+        command.setProjectId(projectId);
+        command.setQuery(query);
+        return employees.query(command).map(page -> {
+            var result = new PagerResult<>(page.getTotal(), page.getData().stream()
+                    .map(row -> new DirectoryOption(row.id(), row.name())).toList());
+            result.setPageIndex(page.getPageIndex());
+            result.setPageSize(page.getPageSize());
+            return result;
+        });
+    }
+
+    public record DirectoryOption(String id, String name) {}
 
     @GetMapping("/_archive-tree")
     @ResourceAction(id = "query", name = "查询")

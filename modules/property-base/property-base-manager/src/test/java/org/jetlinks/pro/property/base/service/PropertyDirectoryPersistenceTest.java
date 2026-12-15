@@ -21,6 +21,9 @@ import org.jetlinks.pro.property.base.command.*;
 import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.organization.OrganizationType;
 import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
+import org.jetlinks.pro.property.base.user.UserOrganizationTerm;
+import org.jetlinks.pro.property.base.web.PropertySpaceController;
+import org.jetlinks.pro.property.base.web.PropertySpaceController.DirectoryOption;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +60,9 @@ class PropertyDirectoryPersistenceTest {
     @Autowired ReactiveRepository<PropertySpaceEntity, String> spaces;
     @Autowired ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
     @Autowired ReactiveRepository<PropertyUserEntity, String> users;
+    @Autowired ReactiveRepository<PropertyUserOrganizationEntity, String> memberships;
+    @Autowired ArchiveScope scope;
+    @Autowired PropertyUserScope userScope;
     @Autowired PropertyUserService userService;
     @Autowired DatabaseClient database;
     @Autowired PropertyDirectoryCommandSupport directory;
@@ -64,6 +70,8 @@ class PropertyDirectoryPersistenceTest {
 
     @BeforeEach
     void prepare() {
+        memberships.deleteById(memberships.createQuery().fetch().map(PropertyUserOrganizationEntity::getId))
+            .block(OrganizationPersistenceTest.TIMEOUT);
         organizations.deleteById(organizations.createQuery().fetch().map(PropertyOrganizationEntity::getId))
             .block(OrganizationPersistenceTest.TIMEOUT);
         users.deleteById(users.createQuery().fetch().map(PropertyUserEntity::getId))
@@ -235,6 +243,56 @@ class PropertyDirectoryPersistenceTest {
         }
     }
 
+    @Test
+    void projectDirectoryUsesBoundSpaceAndIntersectsOrganizationAndUserAccessBeforePaging() {
+        var controller = new PropertySpaceController(mock(PropertySpaceService.class), scope,
+            mock(SpaceSyncService.class), new PropertyEmployeeCommandSupport(users, memberships, userScope, scope));
+        add("park", "reader", "tenant-a", null, false);
+        add("other", "reader", "tenant-a", null, false);
+        for (var id : List.of("engineering", "restricted")) {
+            var org = new PropertyOrganizationEntity();
+            org.setId(id); org.setName(id); org.setParentId("park"); org.setVersion(0L); org.setDeleted(false);
+            organizations.insert(org).block(OrganizationPersistenceTest.TIMEOUT);
+            cloudAssets.put(id, asset(id, id.equals("restricted") ? "other" : "reader", "tenant-a"));
+        }
+        member("staff-a", "park", "reader");
+        member("staff-b", "engineering", "reader");
+        member("staff-c", "engineering", "other");
+        member("staff-d", "restricted", "reader");
+        member("staff-e", "other", "reader");
+        member("staff-f", "engineering", "reader");
+        member("staff-g", "engineering", "reader");
+        users.createUpdate().set("status", (byte) 0).where("id", "staff-f").execute().block(OrganizationPersistenceTest.TIMEOUT);
+        users.createUpdate().set("employee", false).where("id", "staff-g").execute().block(OrganizationPersistenceTest.TIMEOUT);
+
+        var orgs = controller.projectOrganizations("root-park").contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+        assertEquals(Set.of(new DirectoryOption("park", "park"), new DirectoryOption("engineering", "engineering")),
+            Set.copyOf(orgs));
+        var page = controller.projectEmployees("root-park", null, 1, 1)
+            .contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+        assertEquals(2, page.getTotal());
+        assertEquals(1, page.getPageIndex());
+        assertEquals(1, page.getPageSize());
+        assertEquals(List.of(new DirectoryOption("staff-b", "staff-b")), page.getData());
+        var filtered = controller.projectEmployees("root-park", " ff-a ", 0, 20)
+            .contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+        assertEquals(List.of(new DirectoryOption("staff-a", "staff-a")), filtered.getData());
+        StepVerifier.create(controller.projectEmployees("park", null, 0, 20).contextWrite(access()))
+            .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        cloudAssets.put("park", asset("park", "other", "tenant-a"));
+        StepVerifier.create(controller.projectOrganizations("root-park").contextWrite(access()))
+            .expectError(AccessDenyException.class).verify();
+        StepVerifier.create(controller.projectEmployees("root-park", null, 0, 20).contextWrite(access()))
+            .expectError(AccessDenyException.class).verify();
+    }
+
+    private void member(String id, String org, String creator) {
+        addUser(id, creator, "tenant-a");
+        var link = new PropertyUserOrganizationEntity();
+        link.setId(id + "-" + org); link.setUserId(id); link.setOrgId(org);
+        memberships.insert(link).block(OrganizationPersistenceTest.TIMEOUT);
+    }
+
     private void addUser(String id, String creator, String tenant) {
         var row = new PropertyUserEntity(); row.setId(id); row.setName(id); row.setUsername(id);
         row.setStatus((byte) 1); row.setAccountType("user"); row.setOwner(false); row.setEmployee(true);
@@ -286,7 +344,8 @@ class PropertyDirectoryPersistenceTest {
             .withOption("creatorId", creator).withOption("tenantId", tenant);
     }
 
-    @Import({OrganizationPersistenceTest.Config.class, PropertyDirectoryCommandSupport.class, PropertyUserScope.class, PropertyUserService.class})
+    @Import({OrganizationPersistenceTest.Config.class, PropertyDirectoryCommandSupport.class, PropertyUserScope.class,
+        PropertyUserService.class, UserOrganizationTerm.class})
     static class Config {
         // 外部 SaaS 用户命令用真实 Holder 和 Cloud 资产夹具求值；本测试库仍无 s_user。
         // 统一条件注入及 SDK 响应边界另由 SaasUserSourceTest 验证。
