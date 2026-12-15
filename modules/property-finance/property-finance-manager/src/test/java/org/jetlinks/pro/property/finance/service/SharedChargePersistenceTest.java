@@ -74,6 +74,20 @@ class SharedChargePersistenceTest {
     }
 
     @Test
+    void issuedEnabledSubjectsAreVisibleBeforeSharedStandardsAreConfigured() {
+        var choices = service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(List.of(fixture.subjectId), choices.stream().map(SubjectEntity::getId).toList());
+        assertTrue(service.options(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+
+        method(SharedChargeMode.SHARED_FIXED);
+        var available = service.options(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(List.of(fixture.standardId), available.stream().map(StandardEntity::getId).toList());
+
+        subjects.createUpdate().where("id", fixture.subjectId).set("enabled", false).execute().block(WAIT);
+        assertTrue(service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+    }
+
+    @Test
     void areaAmountsPreserveEveryCentAndAreIndependentOfInputOrder() {
         var shares = SharedChargeMath.divide(new BigDecimal("280.00"), List.of(
                 new SharedChargeMath.Weight("b", new BigDecimal("110")),

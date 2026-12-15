@@ -36,6 +36,12 @@ public class SharedChargeController {
         return service.detail(projectId, id);
     }
 
+    @GetMapping("/subjects")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<List<SubjectChoice>> subjects(@PathVariable String projectId) {
+        return service.subjects(projectId).map(row -> new SubjectChoice(row.getId(), row.getName())).collectList();
+    }
+
     @GetMapping("/_options")
     @ResourceAction(id = "query", name = "查询")
     public Mono<List<StandardChoice>> options(@PathVariable String projectId) {
@@ -69,6 +75,8 @@ public class SharedChargeController {
     public Mono<SharedChargeService.Detail> create(@PathVariable String projectId, @RequestBody SharedChargeInput input) {
         return service.create(projectId, input);
     }
+
+    public record SubjectChoice(String id, String name) {}
 
     public record StandardChoice(String id, String subjectId, String subjectName, String name,
             String mode, String formula, String price, String executeDate, String cancelDate) {}

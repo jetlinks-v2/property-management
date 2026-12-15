@@ -82,8 +82,12 @@ public class SharedChargeService {
                 .flatMap(batch -> stored(batch, CrudAssetPermission.read));
     }
 
+    public Flux<SubjectEntity> subjects(String project) {
+        return scope.project(project, CrudAssetPermission.read).thenMany(standardSource.issuedSubjects(project));
+    }
+
     public Flux<StandardEntity> options(String project) {
-        return scope.project(project, CrudAssetPermission.read).thenMany(standardSource.issuedSubjects(project))
+        return subjects(project)
                 .concatMap(subject -> standards.createQuery().where("projectId", project)
                         .and("subjectId", subject.getId()).and("deleted", false)
                         .in("billingMethod", SharedChargeMode.CODES).fetch());
