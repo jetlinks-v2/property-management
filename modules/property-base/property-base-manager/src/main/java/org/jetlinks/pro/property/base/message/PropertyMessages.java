@@ -128,6 +128,7 @@ public class PropertyMessages {
                                     "enabled".equals(r.getStatus())
                                             && t.channels().containsAll(req.channels()),
                                     "template");
+                            if (req.channels().contains("sms")) template(t);
                             return channels.routes(actor, req.channels())
                                     .flatMap(
                                             routes ->

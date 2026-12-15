@@ -89,6 +89,7 @@ class PropertyMessageTest {
                                         "公司",
                                         "wx0123456789abcdef",
                                         null,
+                                        null,
                                         List.of(
                                                 new Menu(
                                                         "业主端",

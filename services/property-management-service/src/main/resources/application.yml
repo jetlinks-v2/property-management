@@ -215,6 +215,8 @@ file:
     upload-filter:
       enabled: false
 property:
+  sms:
+    encryption-key: ${PROPERTY_SMS_ENCRYPTION_KEY:}
   finance:
     billing-job:
       zone: Asia/Shanghai

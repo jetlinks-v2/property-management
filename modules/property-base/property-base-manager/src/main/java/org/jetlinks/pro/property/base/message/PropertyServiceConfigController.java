@@ -44,6 +44,7 @@ public class PropertyServiceConfigController {
     @PostMapping
     @org.springframework.transaction.annotation.Transactional
     @ResourceAction(id = "save", name = "保存")
+    @org.hswebframework.web.logging.AccessLogger(ignoreParameter = {"binding"})
     @Operation(summary = "批量绑定项目，各项目独立维护，任一无权限则整体回滚")
     public Mono<List<MessageEntry>> save(@RequestBody Binding binding) {
         var ids = binding.projectIds();

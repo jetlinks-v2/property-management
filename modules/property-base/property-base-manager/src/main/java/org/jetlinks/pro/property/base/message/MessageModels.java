@@ -23,12 +23,14 @@ public final class MessageModels {
     public record Menu(
             String name, String type, String url, String appid, String pagepath, String key) {}
 
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public record Account(
             String name,
             String type,
             String company,
             String appId,
-            String notifierId,
+            String accessKeyId,
+            String signName,
             List<Menu> menus) {}
 
     public record Template(
@@ -117,11 +119,13 @@ public final class MessageModels {
                         && Set.of("service", "official", "mini", "sms").contains(a.type)
                         && text(a.company),
                 "account");
-        if ("sms".equals(a.type)) check(text(a.notifierId) && !text(a.appId), "sms");
-        else
-            check(
-                    text(a.appId) && a.appId.matches("wx[a-zA-Z0-9]{16}") && !text(a.notifierId),
-                    "account");
+        if ("sms".equals(a.type)) {
+            check(!text(a.appId) && text(a.accessKeyId) && a.accessKeyId.matches("[A-Za-z0-9]{1,128}")
+                    && text(a.signName) && a.signName.equals(a.signName.trim()), "sms");
+        } else {
+            check(text(a.appId) && a.appId.matches("wx[a-zA-Z0-9]{16}")
+                    && !text(a.accessKeyId) && !text(a.signName), "account");
+        }
         if (a.menus == null || a.menus.isEmpty()) return;
         check(Set.of("service", "official").contains(a.type) && a.menus.size() <= 3, "menu");
         for (var m : a.menus) {
@@ -161,7 +165,8 @@ public final class MessageModels {
                                     return "";
                                 });
         check(!rest.contains("{{") && !rest.contains("}}"), "variable");
-        if (t.channels.contains("sms")) check(text(t.smsTemplate), "sms");
+        if (t.channels.contains("sms"))
+            check(text(t.smsTemplate) && t.smsTemplate.matches("SMS_[0-9]+"), "sms_template");
         if (t.channels.contains("wx"))
             check(text(t.wxTemplate) && t.mapping != null && !t.mapping.isEmpty(), "wechat");
         if (t.mapping != null)

@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MessageSettings {
     private final MessageStore store;
+    private final SmsCredentials smsCredentials;
     private final ArchiveScope scope;
     private final MessageAudience audience;
     private final org.jetlinks.pro.io.file.FileManager files;
@@ -63,7 +64,10 @@ public class MessageSettings {
     }
 
     private Mono<MessageEntry> persist(Actor a, Edit edit, Object data, MessageEntry row) {
-        if (!text(edit.id())) return store.rows.insert(row).thenReturn(row);
+        if (!text(edit.id())) {
+            if (data instanceof Account account) saveCredentials(a, edit, account, row, null);
+            return store.rows.insert(row).thenReturn(row);
+        }
         return store.get(a, row.getKind(), edit.id())
                 .flatMap(
                         old -> {
@@ -77,11 +81,36 @@ public class MessageSettings {
                                                 .customerId()
                                                 .equals(c.customerId()),
                                         "recipient");
+                            if (data instanceof Account account)
+                                saveCredentials(a, edit, account, row, old);
                             row.setId(old.getId());
                             row.setVersion(old.getVersion());
                             row.setCreateTime(old.getCreateTime());
                             return store.update(row);
                         });
+    }
+
+    // 只将密文附加到存储快照，列表由 Account 白名单反序列化，密钥不会进入响应。
+    private void saveCredentials(Actor actor, Edit edit, Account account, MessageEntry row, MessageEntry old) {
+        if (!"sms".equals(account.type())) return;
+        var input = edit.data().path("accessKeySecret");
+        check(input.isMissingNode() || input.isNull() || input.isTextual(), "sms_secret");
+        String secret = input.asText("");
+        String encrypted;
+        if (text(secret)) {
+            check(secret.equals(secret.trim()) && secret.length() <= 256, "sms_secret");
+            encrypted = smsCredentials.encrypt(actor, account.accessKeyId(), secret);
+        } else {
+            check(old != null, "sms_secret");
+            var previous = store.read(old, Account.class);
+            check("sms".equals(previous.type()) && account.accessKeyId().equals(previous.accessKeyId()), "sms_secret");
+            encrypted = store.read(old, com.fasterxml.jackson.databind.JsonNode.class)
+                    .path("encryptedSecret").asText("");
+            check(text(encrypted), "sms_secret");
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode payload = store.json.valueToTree(account);
+        payload.put("encryptedSecret", encrypted);
+        row.setPayload(store.encode(payload));
     }
 
     private Mono<Void> validate(Actor a, Edit edit, Object data, MessageEntry row) {
@@ -213,6 +242,7 @@ public class MessageSettings {
                             check(
                                     !"running".equals(r.getStatus()) && r.getVersion() == version,
                                     "conflict");
+                            if ("account".equals(kind)) r.setPayload(store.encode(store.read(r, Account.class)));
                             r.setDeleted(true);
                             r.setModifierId(a.user());
                             r.setModifierName(a.name());

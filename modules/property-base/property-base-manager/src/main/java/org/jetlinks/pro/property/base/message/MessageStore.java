@@ -137,11 +137,10 @@ class MessageStore {
                                                         "error.property_msg_conflict", 409)));
     }
 
-    Mono<Account> account(Actor a, String type) {
+    Mono<MessageEntry> account(Actor a, String type) {
         return list(a, "account")
                 .filter(r -> "enabled".equals(r.getStatus()))
-                .map(r -> read(r, Account.class))
-                .filter(c -> type.equals(c.type()))
+                .filter(r -> type.equals(read(r, Account.class).type()))
                 .singleOrEmpty()
                 .switchIfEmpty(
                         Mono.error(

@@ -112,7 +112,7 @@ class MessageWorker {
                             row.setRecipients(p.rows().size());
                             row.setSmsCount(p.smsCount());
                             if (p.rows().isEmpty()) return finish(row, "skipped", null);
-                            return Flux.fromIterable(p.rows())
+                            var deliveries = Flux.fromIterable(p.rows())
                                     .concatMap(
                                             item ->
                                                     Flux.fromIterable(req.channels())
@@ -123,6 +123,8 @@ class MessageWorker {
                                                                                     ch)))
                                     .collectList()
                                     .flatMap(status -> finish(row, outcome(status), null));
+                            var sms = p.routes().sms();
+                            return sms == null ? deliveries : sms.withClient(deliveries);
                         });
     }
 

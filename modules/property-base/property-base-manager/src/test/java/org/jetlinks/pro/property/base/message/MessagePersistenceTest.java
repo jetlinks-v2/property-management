@@ -73,6 +73,46 @@ class MessagePersistenceTest {
     @Autowired ReactiveRepository<MessageDelivery, String> deliveries;
 
     @Test
+    void projectSmsCredentialsRemainPrivateAndCanBeReusedOnEdit() throws Exception {
+        var json = new ObjectMapper();
+        var store = new MessageStore(rows, deliveries, json);
+        var actor = new MessageAccess.Actor("T", "app", "sms-project", "sender", "sender", "园区");
+        var scope = mock(ArchiveScope.class);
+        when(scope.lock(actor.project())).thenReturn(Mono.empty());
+        var credentials = new SmsCredentials(Base64.getEncoder().encodeToString(new byte[32]));
+        var settings = new MessageSettings(store, credentials, scope, null, null);
+        var data = json.createObjectNode().put("type", "sms").put("name", "短信").put("company", "物业")
+                .put("accessKeyId", "testId").put("signName", "测试签名");
+        assertThrows(org.hswebframework.web.exception.BusinessException.class, () ->
+                settings.save(actor, "account", new Edit(null, null, true, data)).block(TIMEOUT));
+        data.put("accessKeySecret", "private-test-value");
+        var entry = settings.save(actor, "account", new Edit(null, null, true, data)).block(TIMEOUT);
+        assertFalse(entry.getPayload().contains("private-test-value"));
+        assertFalse(json.writeValueAsString(entry).contains("encryptedSecret"));
+        var view = settings.list(actor, "account").single().block(TIMEOUT);
+        String response = json.writeValueAsString(view);
+        assertFalse(response.contains("private-test-value"));
+        assertFalse(response.contains("encryptedSecret"));
+        assertTrue(response.contains("测试签名"));
+        data.remove("accessKeySecret");
+        data.put("encryptedSecret", "injected").put("signName", "新签名");
+        var edited = settings.save(actor, "account", new Edit(entry.getId(), 0L, true, data)).block(TIMEOUT);
+        var encrypted = json.readTree(edited.getPayload()).get("encryptedSecret").asText();
+        assertEquals("private-test-value", credentials.decrypt(actor, "testId", encrypted));
+        var routes = new MessageChannels(store, null, credentials).routes(actor, List.of("sms")).block(TIMEOUT);
+        assertNotNull(routes.sms());
+        data.put("accessKeyId", "newId");
+        assertThrows(org.hswebframework.web.exception.BusinessException.class, () ->
+                settings.save(actor, "account", new Edit(entry.getId(), 1L, true, data)).block(TIMEOUT));
+        data.put("accessKeySecret", "new-private-value");
+        var changed = settings.save(actor, "account", new Edit(entry.getId(), 1L, false, data)).block(TIMEOUT);
+        assertEquals("new-private-value", credentials.decrypt(actor, "newId",
+                json.readTree(changed.getPayload()).get("encryptedSecret").asText()));
+        assertThrows(org.hswebframework.web.exception.BusinessException.class, () ->
+                store.account(actor, "sms").block(TIMEOUT));
+    }
+
+    @Test
     void scopeIdempotencyAndSingleClaim() {
         var store = new MessageStore(rows, deliveries, new ObjectMapper());
         var actor = new MessageAccess.Actor("T", "app", "p", "sender", "sender", "园区");
@@ -85,7 +125,7 @@ class MessagePersistenceTest {
         when(audience.resolve(actor, "activity", false))
                 .thenReturn(Mono.just(List.of(new MessageAudience.Target(home, "u", "", null))));
         var service =
-                new PropertyMessages(a, store, audience, new MessageChannels(store, null), scope);
+                new PropertyMessages(a, store, audience, new MessageChannels(store, null, null), scope);
         var template =
                 new Template("测试", "activity", "您好{{业主姓名}}", List.of("app"), null, null, null);
         var r = store.create(actor, "template", template.name(), template);
