@@ -817,6 +817,16 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                 .exchange()
                 .expectStatus()
                 .isNotFound();
+        client.post()
+                .uri(path + "/receipts/sources/_query")
+                .bodyValue(candidate("RECEIVABLE", "company", "customer", List.of("room")))
+                .exchange()
+                .expectStatus()
+                .isOk()
+                .expectBody()
+                .jsonPath("$.total")
+                .isEqualTo(0);
+        historicalPayment(bills.findById(bill.getId()).block(WAIT), "40.00");
         for (var route : List.of("invoices", "receipts")) {
             client.post()
                     .uri(path + "/" + route + "/sources/_query")
@@ -830,7 +840,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                     .jsonPath("$.data[0].sourceId")
                     .isEqualTo(bill.getId())
                     .jsonPath("$.data[0].availableAmount")
-                    .isEqualTo("90.00")
+                    .isEqualTo("receipts".equals(route) ? "30.00" : "90.00")
                     .jsonPath("$.data[0].taxRate")
                     .isEqualTo("0.06")
                     .jsonPath("$.data[0].snapshotJson")
