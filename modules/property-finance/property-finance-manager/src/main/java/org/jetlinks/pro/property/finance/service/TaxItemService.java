@@ -36,7 +36,7 @@ public class TaxItemService {
     private final ReactiveRepository<FinanceProjectCompanyEntity, String> relations;
     private final ReactiveRepository<TaxItemEntity, String> items;
     private final ReactiveRepository<TaxOperationEntity, String> operations;
-    private final ReactiveRepository<StandardEntity, String> standards;
+    private final ReactiveRepository<ProjectSubjectEntity, String> projectSubjects;
 
     public Mono<PagerResult<TaxItemEntity>> query(String projectId, QueryParamEntity input) {
         return scope.project(projectId, CrudAssetPermission.read)
@@ -62,10 +62,27 @@ public class TaxItemService {
                         });
     }
 
-    public Mono<TaxItemEntity> detail(String projectId, String id) {
-        return scope.project(projectId, CrudAssetPermission.read)
+    public Mono<PagerResult<TaxItemEntity>> catalog(String organizationId, QueryParamEntity input) {
+        return scope.organization(organizationId, CrudAssetPermission.read)
+                .thenMany(companies.owned(organizationId)).map(FinanceCompanyEntity::getId).collectList()
+                .flatMap(ids -> {
+                    var query = bounded(input);
+                    query.toNestQuery(nested -> nested.and("deleted", false)
+                            .in("companyId", ids.isEmpty() ? List.of("") : ids));
+                    return QueryHelper.queryPager(query, items::createQuery);
+                });
+    }
+
+    Mono<FinanceCompanyEntity> owned(String organizationId, String companyId, boolean lock) {
+        return companies.company(companyId, lock)
+                .filter(company -> organizationId.equals(company.getOrganizationId()))
+                .switchIfEmpty(Mono.error(error("tax_company_unrelated", 403)));
+    }
+
+    public Mono<TaxItemEntity> detail(String organizationId, String id) {
+        return scope.organization(organizationId, CrudAssetPermission.read)
                 .then(item(id, false))
-                .flatMap(item -> related(projectId, item.getCompanyId(), false).thenReturn(item));
+                .flatMap(item -> owned(organizationId, item.getCompanyId(), false).thenReturn(item));
     }
 
     /** 后续收费标准/票据选择应在所属事务内锁定并快照此结果，不得直接读取表绕过校验。 */
@@ -83,15 +100,15 @@ public class TaxItemService {
     }
 
     @Transactional
-    public Mono<TaxItemEntity> create(String projectId, TaxItemInput input) {
-        return scope.project(projectId, CrudAssetPermission.save)
+    public Mono<TaxItemEntity> create(String organizationId, TaxItemInput input) {
+        return scope.organization(organizationId, CrudAssetPermission.save)
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
                                 Mono.defer(
                                         () -> {
                                             var item = TaxItemRules.validate(input);
-                                            return related(projectId, item.getCompanyId(), true)
+                                            return owned(organizationId, item.getCompanyId(), true)
                                                     .flatMap(
                                                             company -> {
                                                                 item.setId(
@@ -118,15 +135,15 @@ public class TaxItemService {
     }
 
     @Transactional
-    public Mono<TaxItemEntity> update(String projectId, String id, TaxItemInput input) {
-        return scope.project(projectId, CrudAssetPermission.save)
+    public Mono<TaxItemEntity> update(String organizationId, String id, TaxItemInput input) {
+        return scope.organization(organizationId, CrudAssetPermission.save)
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
                                 Mono.defer(
                                         () -> {
                                             var next = TaxItemRules.validate(input);
-                                            return related(projectId, next.getCompanyId(), true)
+                                            return owned(organizationId, next.getCompanyId(), true)
                                                     .then(item(id, true))
                                                     .flatMap(
                                                             old -> {
@@ -209,23 +226,23 @@ public class TaxItemService {
     }
 
     @Transactional
-    public Mono<TaxItemEntity> state(String projectId, String id, Long version, boolean enabled) {
+    public Mono<TaxItemEntity> state(String organizationId, String id, Long version, boolean enabled) {
         if (version == null) return Mono.error(error("tax_invalid_state", 400));
-        return change(projectId, id, version, enabled, false)
+        return change(organizationId, id, version, enabled, false)
                 .as(MonoTracer.create("/property/finance/tax/state"));
     }
 
     @Transactional
-    public Mono<Void> delete(String projectId, String id, Long version) {
+    public Mono<Void> delete(String organizationId, String id, Long version) {
         if (version == null) return Mono.error(error("tax_invalid_state", 400));
-        return change(projectId, id, version, false, true)
+        return change(organizationId, id, version, false, true)
                 .then()
                 .as(MonoTracer.create("/property/finance/tax/delete"));
     }
 
     /** 批量删除按公司和ID固定顺序获取锁，任一版本失败整批回滚。 */
     @Transactional
-    public Mono<Void> deleteBatch(String projectId, List<VersionedId> requested) {
+    public Mono<Void> deleteBatch(String organizationId, List<VersionedId> requested) {
         if (requested == null
                 || requested.isEmpty()
                 || requested.size() > 200
@@ -233,7 +250,7 @@ public class TaxItemService {
                         .anyMatch(row -> row == null || row.id() == null || row.version() == null)
                 || requested.stream().map(VersionedId::id).distinct().count() != requested.size())
             return Mono.error(error("tax_invalid_batch", 400));
-        return scope.project(projectId, CrudAssetPermission.save)
+        return scope.organization(organizationId, CrudAssetPermission.save)
                 .thenMany(
                         Flux.fromIterable(requested)
                                 .concatMap(
@@ -248,7 +265,7 @@ public class TaxItemService {
                 .concatMap(
                         row ->
                                 change(
-                                        projectId,
+                                        organizationId,
                                         row.getValue().id(),
                                         row.getValue().version(),
                                         false,
@@ -257,16 +274,16 @@ public class TaxItemService {
     }
 
     private Mono<TaxItemEntity> change(
-            String projectId, String id, long version, boolean enabled, boolean deleted) {
-        return scope.project(projectId, CrudAssetPermission.save)
+            String organizationId, String id, long version, boolean enabled, boolean deleted) {
+        return scope.organization(organizationId, CrudAssetPermission.save)
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
                                 item(id, false)
                                         .flatMap(
                                                 existing ->
-                                                        related(
-                                                                projectId,
+                                                        owned(
+                                                                organizationId,
                                                                 existing.getCompanyId(),
                                                                 true))
                                         .then(item(id, true))
@@ -290,7 +307,7 @@ public class TaxItemService {
                                                     Mono<Void> guard =
                                                             enabled && !deleted
                                                                     ? Mono.empty()
-                                                                    : standards
+                                                                    : projectSubjects
                                                                             .createQuery()
                                                                             .where("taxItemId", id)
                                                                             .and("deleted", false)
@@ -340,11 +357,11 @@ public class TaxItemService {
     }
 
     public Mono<PagerResult<TaxOperationEntity>> logs(
-            String projectId, String id, QueryParamEntity input) {
-        return scope.project(projectId, CrudAssetPermission.read)
+            String organizationId, String id, QueryParamEntity input) {
+        return scope.organization(organizationId, CrudAssetPermission.read)
                 .then(items.findById(id))
                 .switchIfEmpty(Mono.error(error("tax_not_found", 404)))
-                .flatMap(item -> related(projectId, item.getCompanyId(), false))
+                .flatMap(item -> owned(organizationId, item.getCompanyId(), false))
                 .flatMap(
                         company -> {
                             var query = bounded(input);

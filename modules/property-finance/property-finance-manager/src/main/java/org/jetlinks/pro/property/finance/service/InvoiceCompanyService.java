@@ -3,6 +3,7 @@ package org.jetlinks.pro.property.finance.service;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveUpdate;
@@ -64,8 +65,8 @@ public class InvoiceCompanyService {
                     "reviewer",
                     "estateNo");
 
-    public Mono<PagerResult<FinanceCompanyEntity>> query(QueryParamEntity input) {
-        return scope.authenticated()
+    public Mono<PagerResult<FinanceCompanyEntity>> query(String organizationId, QueryParamEntity input) {
+        return scope.organization(organizationId, CrudAssetPermission.read).then(scope.authenticated())
                 .flatMap(
                         auth -> {
                             var query = input.clone();
@@ -73,23 +74,28 @@ public class InvoiceCompanyService {
                             query.setPaging(true);
                             query.setPageIndex(Math.max(0, query.getPageIndex()));
                             query.setPageSize(Math.max(1, Math.min(200, query.getPageSize())));
-                            query.toNestQuery(nested -> nested.and("deleted", false));
+                            query.toNestQuery(nested -> nested.and("deleted", false).and("organizationId", organizationId));
                             return QueryHelper.queryPager(query, companies::createQuery);
                         });
     }
 
+    reactor.core.publisher.Flux<FinanceCompanyEntity> owned(String organizationId) {
+        return companies.createQuery().where("organizationId", organizationId).and("deleted", false).fetch();
+    }
+
     public Mono<Detail> detail(String id) {
-        return scope.authenticated().then(company(id, false)).flatMap(this::withBanks);
+        return scope.authenticated().then(company(id, false)).flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.read).thenReturn(row)).flatMap(this::withBanks);
     }
 
     @Transactional
     public Mono<Detail> create(InvoiceCompanyInput input) {
-        return scope.authenticated()
+        return scope.organization(input == null ? null : input.getOrganizationId(), CrudAssetPermission.save).then(scope.authenticated())
                 .flatMap(
                         auth ->
                                 Mono.defer(
                                         () -> {
                                             var entity = validated(input);
+                                            entity.setOrganizationId(input.getOrganizationId());
                                             entity.setId(UUID.randomUUID().toString());
                                             init(entity, auth);
                                             return companies
@@ -111,6 +117,7 @@ public class InvoiceCompanyService {
                 .flatMap(
                         auth ->
                                 company(id, true)
+                                .flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.save).thenReturn(row))
                                         .flatMap(
                                                 old ->
                                                         Mono.defer(
@@ -202,6 +209,7 @@ public class InvoiceCompanyService {
                 .flatMap(
                         auth ->
                                 company(id, true)
+                                .flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.delete).thenReturn(row))
                                         .flatMap(
                                                 old -> {
                                                     if (old.getVersion() != version)
@@ -303,7 +311,7 @@ public class InvoiceCompanyService {
                 .switchIfEmpty(Mono.error(error("company_not_found", 404)));
     }
 
-    private Mono<Detail> withBanks(FinanceCompanyEntity entity) {
+    Mono<Detail> withBanks(FinanceCompanyEntity entity) {
         return banks.createQuery()
                 .where("companyId", entity.getId())
                 .and("deleted", false)

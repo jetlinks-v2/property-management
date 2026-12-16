@@ -48,9 +48,10 @@ final class ReceivableDrafts {
         row.setCalcEndDate(
                 period.coveredEnd(SettingRules.date(setting.getEffectiveEndDate(), false))
                         .toString());
-        // 当前标准没有旧系统的应收月份/日配置，使用其默认规则：计费开始月末。
-        row.setReceivableDate(
-                LocalDate.parse(row.getCalcStartDate())
+        // 一次性收费在生效日应收，周期收费沿用计费开始月末。
+        row.setReceivableDate("ONCE".equals(standard.getSettlementMethod())
+                ? row.getCalcStartDate()
+                : LocalDate.parse(row.getCalcStartDate())
                         .with(java.time.temporal.TemporalAdjusters.lastDayOfMonth())
                         .toString());
         row.setDueDate(row.getCalcEndDate());

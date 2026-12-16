@@ -19,7 +19,7 @@ import java.util.List;
 
 /** 公司共享税目的项目授权入口；不开放通用物理删除或外部同步成功占位接口。 */
 @RestController
-@RequestMapping("/property/finance/projects/{projectId}/tax-items")
+@RequestMapping("/property/finance/organizations/{organizationId}/tax-items")
 @Resource(id = "property-finance-tax", name = "收费税目设置")
 @Authorize
 @RequiredArgsConstructor
@@ -29,66 +29,66 @@ public class TaxItemController {
     @PostMapping("/_query")
     @ResourceAction(id = "query", name = "查询")
     public Mono<PagerResult<TaxItemEntity>> query(
-            @PathVariable String projectId, @RequestBody QueryParamEntity query) {
-        return service.query(projectId, query);
+            @PathVariable String organizationId, @RequestBody QueryParamEntity query) {
+        return service.catalog(organizationId, query);
     }
 
     @GetMapping("/{id}")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<TaxItemEntity> detail(@PathVariable String projectId, @PathVariable String id) {
-        return service.detail(projectId, id);
+    public Mono<TaxItemEntity> detail(@PathVariable String organizationId, @PathVariable String id) {
+        return service.detail(organizationId, id);
     }
 
     @PostMapping
     @ResourceAction(id = "save", name = "保存")
     public Mono<TaxItemEntity> create(
-            @PathVariable String projectId, @RequestBody TaxItemInput input) {
-        return service.create(projectId, input);
+            @PathVariable String organizationId, @RequestBody TaxItemInput input) {
+        return service.create(organizationId, input);
     }
 
     @PutMapping("/{id}")
     @ResourceAction(id = "save", name = "保存")
     public Mono<TaxItemEntity> update(
-            @PathVariable String projectId,
+            @PathVariable String organizationId,
             @PathVariable String id,
             @RequestBody TaxItemInput input) {
-        return service.update(projectId, id, input);
+        return service.update(organizationId, id, input);
     }
 
     @PutMapping("/{id}/state")
     @ResourceAction(id = "save", name = "保存")
     public Mono<TaxItemEntity> state(
-            @PathVariable String projectId,
+            @PathVariable String organizationId,
             @PathVariable String id,
             @RequestBody StateInput input) {
         if (input.version() == null || input.enabled() == null)
             return Mono.error(
                     org.jetlinks.pro.property.finance.service.FinanceScope.error(
                             "tax_invalid_state", 400));
-        return service.state(projectId, id, input.version(), input.enabled());
+        return service.state(organizationId, id, input.version(), input.enabled());
     }
 
     @DeleteMapping("/{id}")
     @ResourceAction(id = "delete", name = "删除")
     public Mono<Void> delete(
-            @PathVariable String projectId, @PathVariable String id, @RequestParam Long version) {
-        return service.delete(projectId, id, version);
+            @PathVariable String organizationId, @PathVariable String id, @RequestParam Long version) {
+        return service.delete(organizationId, id, version);
     }
 
     @PostMapping("/_delete")
     @ResourceAction(id = "delete", name = "删除")
     public Mono<Void> deleteBatch(
-            @PathVariable String projectId, @RequestBody List<TaxItemService.VersionedId> input) {
-        return service.deleteBatch(projectId, input);
+            @PathVariable String organizationId, @RequestBody List<TaxItemService.VersionedId> input) {
+        return service.deleteBatch(organizationId, input);
     }
 
     @PostMapping("/{id}/logs/_query")
     @ResourceAction(id = "query", name = "查询")
     public Mono<PagerResult<TaxOperationEntity>> logs(
-            @PathVariable String projectId,
+            @PathVariable String organizationId,
             @PathVariable String id,
             @RequestBody QueryParamEntity query) {
-        return service.logs(projectId, id, query);
+        return service.logs(organizationId, id, query);
     }
 
     public record StateInput(Long version, Boolean enabled) {}

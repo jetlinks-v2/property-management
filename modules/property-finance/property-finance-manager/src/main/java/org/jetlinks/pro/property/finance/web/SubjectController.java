@@ -30,9 +30,8 @@ public class SubjectController {
     @PostMapping("/_query")
     @ResourceAction(id = "query", name = "查询")
     public Mono<PagerResult<SubjectEntity>> query(
-            @RequestBody QueryParamEntity input,
-            @RequestParam(required = false) String categoryId) {
-        return service.query(input, categoryId);
+            @RequestParam String organizationId, @RequestBody QueryParamEntity input) {
+        return service.query(organizationId, input);
     }
 
     @GetMapping("/_fee-types")
@@ -65,6 +64,12 @@ public class SubjectController {
         return service.delete(id, version);
     }
 
+    @GetMapping("/_issue/{projectId}")
+    @ResourceAction(id = "issue", name = "下发项目")
+    public Mono<ProjectSubjectService.Options> options(@PathVariable String projectId) {
+        return projects.options(projectId);
+    }
+
     @PostMapping("/_issue")
     @ResourceAction(id = "issue", name = "下发项目")
     public Mono<ProjectSubjectService.IssueResult> issue(
@@ -90,8 +95,8 @@ public class SubjectController {
 
     @PostMapping("/_import")
     @ResourceAction(id = "import", name = "导入")
-    public Mono<SubjectExcelService.ImportResult> importFile(@RequestPart("file") FilePart file) {
-        return excel.importFile(file);
+    public Mono<SubjectExcelService.ImportResult> importFile(@RequestParam String organizationId, @RequestPart("file") FilePart file) {
+        return excel.importFile(organizationId, file);
     }
 
     @PostMapping("/_delete")
@@ -103,7 +108,7 @@ public class SubjectController {
     @PostMapping("/imports/_query")
     @ResourceAction(id = "imports", name = "导入记录")
     public Mono<PagerResult<org.jetlinks.pro.property.finance.entity.SubjectImportEntity>> imports(
-            @RequestBody QueryParamEntity input) {
-        return excel.records(input);
+            @RequestParam String organizationId,            @RequestBody QueryParamEntity input) {
+        return excel.records(organizationId, input);
     }
 }

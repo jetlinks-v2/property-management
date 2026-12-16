@@ -18,7 +18,7 @@ import reactor.core.publisher.Mono;
 
 /** 接收原始Excel文件，不接受前端解析行；文件解析在线程池执行，写入整批事务。 */
 @RestController
-@RequestMapping("/property/finance/projects/{projectId}/tax-items")
+@RequestMapping("/property/finance/organizations/{organizationId}/tax-items")
 @Resource(id = "property-finance-tax", name = "收费税目设置")
 @Authorize
 @RequiredArgsConstructor
@@ -27,8 +27,8 @@ public class TaxImportController {
 
     @GetMapping("/template.xlsx")
     @ResourceAction(id = "import", name = "导入")
-    public Mono<Void> template(@PathVariable String projectId, ServerHttpResponse response) {
-        return imports.template(projectId)
+    public Mono<Void> template(@PathVariable String organizationId, ServerHttpResponse response) {
+        return imports.template(organizationId)
                 .flatMap(
                         bytes -> {
                             response.getHeaders()
@@ -47,16 +47,16 @@ public class TaxImportController {
     @PostMapping(value = "/_import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResourceAction(id = "import", name = "导入")
     public Mono<TaxImportService.Result> upload(
-            @PathVariable String projectId,
+            @PathVariable String organizationId,
             @RequestParam String companyId,
             @RequestPart("file") FilePart file) {
-        return imports.upload(projectId, companyId, file);
+        return imports.upload(organizationId, companyId, file);
     }
 
     @PostMapping("/imports/_query")
     @ResourceAction(id = "query", name = "查询")
     public Mono<PagerResult<TaxImportEntity>> records(
-            @PathVariable String projectId, @RequestBody QueryParamEntity query) {
-        return imports.records(projectId, query);
+            @PathVariable String organizationId, @RequestBody QueryParamEntity query) {
+        return imports.records(organizationId, query);
     }
 }

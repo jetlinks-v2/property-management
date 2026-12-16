@@ -35,7 +35,7 @@ public class PropertyProjectCommandSupport {
 
     @CommandHandler(name = "查询授权项目选项")
     public Flux<PropertyProjectInfo> options(QueryPropertyProjectOptionsCommand command) {
-        return scope.projects().flatMapIterable(rows -> rows)
+        return scope.projects(command.getOrganizationId(), true).flatMapIterable(rows -> rows)
                 .map(project -> new PropertyProjectInfo(project.id(), project.name(), project.organizationId()));
     }
 

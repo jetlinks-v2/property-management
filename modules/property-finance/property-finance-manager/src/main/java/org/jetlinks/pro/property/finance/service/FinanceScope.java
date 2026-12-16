@@ -17,6 +17,9 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectOptionsCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyOrganizationTreeCommand;
+import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 
 /** 财务项目使用 SaaS organization 资产；基础有效性只通过 core 命令查询，不读基础表。 */
 @Component
@@ -34,6 +37,32 @@ public class FinanceScope {
         return user.getName() == null || user.getName().isBlank()
                 ? user.getUsername()
                 : user.getName();
+    }
+
+    public Mono<Void> organization(String id, CrudAssetPermission permission) {
+        if (id == null || id.isBlank()) return Mono.error(error("organization_required", 400));
+        return authenticated().then(AssetsHolder.assertPermission(ORGANIZATION, id, permission))
+                .then(organizationTree().filter(node -> id.equals(node.getId())).next()
+                        .switchIfEmpty(Mono.error(error("project_forbidden", 403)))).then();
+    }
+
+    private Flux<PropertyOrganizationInfo> organizationTree() {
+        var command = new QueryPropertyOrganizationTreeCommand();
+        return CommandSupportManagerProviders.getCommandSupport(QueryPropertyOrganizationTreeCommand.SERVICE_ID)
+                .switchIfEmpty(Mono.error(error("project_source_unavailable", 503)))
+                .flatMapMany(support -> support.execute(command))
+                .expand(node -> Flux.fromIterable(node.getChildren() == null ? List.of() : node.getChildren()));
+    }
+
+    public Mono<Void> distribution(String owner, java.util.Collection<String> projects) {
+        var command = new QueryPropertyProjectOptionsCommand();
+        command.setOrganizationId(owner);
+        return organization(owner, CrudAssetPermission.save)
+                .thenMany(CommandSupportManagerProviders.getCommandSupport(command.SERVICE_ID)
+                        .switchIfEmpty(Mono.error(error("project_source_unavailable", 503)))
+                        .flatMapMany(support -> support.execute(command)))
+                .map(PropertyProjectInfo::id).collectList()
+                .flatMap(ids -> ids.containsAll(projects) ? Mono.<Void>empty() : Mono.error(error("project_forbidden", 403)));
     }
 
     public Mono<PropertyProjectInfo> project(String id, CrudAssetPermission permission) {

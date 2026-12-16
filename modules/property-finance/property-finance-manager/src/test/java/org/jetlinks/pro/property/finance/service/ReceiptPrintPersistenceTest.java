@@ -81,7 +81,7 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
         var first = pdf(d.getId());
         String text = text(first);
         Files.write(artifact("receipt-print-sample.pdf"), first);
-        assertTrue(text.contains("电子收据"), text);
+        assertTrue(text.contains("收款收据"), text);
         assertTrue(text.contains(d.getDocumentNumber()));
         assertEquals("000101", d.getDocumentNumber());
         assertTrue(text.contains("原开票公司"));
@@ -90,7 +90,9 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
         assertTrue(text.contains(original.lines().get(0).snapshot().subjectName()));
         assertTrue(text.contains("100.00"));
         assertTrue(text.contains("壹佰元整"));
-        assertTrue(text.contains("今收到 / 实收金额"));
+        assertTrue(text.contains("今收到"));
+        assertTrue(text.contains("收款单位"));
+        assertEquals(text.indexOf(d.getDocumentNumber()), text.lastIndexOf(d.getDocumentNumber()));
         assertTrue(text.contains("<script>"));
         assertTrue(text(pdf(d.getId())).contains(d.getDocumentNumber()));
         assertEquals(
@@ -142,7 +144,7 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
                     .execute()
                     .block(WAIT);
             String printed = text(pdf(d.getId()));
-            assertEquals("AFTER_PAYMENT".equals(scene), printed.contains("今收到 / 实收金额"), printed);
+            assertEquals("AFTER_PAYMENT".equals(scene), printed.contains("今收到"), printed);
         }
     }
 

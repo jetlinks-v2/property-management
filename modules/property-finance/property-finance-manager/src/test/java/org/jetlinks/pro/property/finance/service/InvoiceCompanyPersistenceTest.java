@@ -158,7 +158,7 @@ class InvoiceCompanyPersistenceTest {
         assertTrue(banks.findById(created.banks().get(0).getId()).block(WAIT).getDeleted());
         var query = new QueryParamEntity();
         query.or("deleted", "eq", true);
-        assertEquals(0, service.query(query).contextWrite(auth()).block(WAIT).getTotal());
+        assertEquals(0, service.query("project-a", query).contextWrite(auth()).block(WAIT).getTotal());
         StepVerifier.create(service.detail(created.company().getId()).contextWrite(auth()))
                 .expectErrorMatches(
                         error -> error instanceof BusinessException e && e.getStatus() == 404)
@@ -169,12 +169,10 @@ class InvoiceCompanyPersistenceTest {
     }
 
     @Test
-    void projectScopedDetailCannotReadOtherProjectsAndCreateBindIsAtomic() {
-        var row =
-                projectCompanies
-                        .createAndBind("project-created", input("LINKCREATE"))
-                        .contextWrite(auth())
-                        .block(WAIT);
+    void projectScopedDetailCannotReadOtherProjectsAndDistributionIsAtomic() {
+        var company = service.create(input("LINKCREATE")).contextWrite(auth()).block(WAIT).company();
+        projectCompanies.distribute(company.getId(), List.of("project-created")).contextWrite(auth()).block(WAIT);
+        var row = projectCompanies.list("project-created").next().contextWrite(auth()).block(WAIT);
         assertEquals(
                 "LINKCREATE",
                 projectCompanies
@@ -192,10 +190,11 @@ class InvoiceCompanyPersistenceTest {
                 .verify(WAIT);
         StepVerifier.create(
                         projectCompanies
-                                .createAndBind("forbidden", input("NOLEAK"))
+                                .distribute(company.getId(), List.of("a", "forbidden"))
                                 .contextWrite(auth()))
                 .expectError(BusinessException.class)
                 .verify(WAIT);
+        assertEquals(0L, projectCompanies.list("a").count().contextWrite(auth()).block(WAIT));
         assertEquals(1, companies.createQuery().count().block(WAIT));
     }
 
@@ -397,6 +396,7 @@ class InvoiceCompanyPersistenceTest {
 
     static InvoiceCompanyInput input(String taxNumber) {
         var input = new InvoiceCompanyInput();
+        input.setOrganizationId("project-a");
         input.setCompanyName("测试公司");
         input.setTaxNumber(taxNumber);
         input.setAddress("测试地址");
@@ -427,6 +427,16 @@ class InvoiceCompanyPersistenceTest {
         @org.springframework.context.annotation.Bean
         FinanceScope scope() {
             return new FinanceScope() {
+                @Override
+                public reactor.core.publisher.Mono<Void> organization(String id,
+                        org.jetlinks.pro.assets.crud.CrudAssetPermission permission) {
+                    return project(id, permission).then();
+                }
+                @Override
+                public reactor.core.publisher.Mono<Void> distribution(String owner, java.util.Collection<String> ids) {
+                    return organization(owner, org.jetlinks.pro.assets.crud.CrudAssetPermission.save);
+                }
+
                 @Override
                 public reactor.core.publisher.Mono<
                                 org.jetlinks.pro.property.base.organization.PropertyProjectInfo>

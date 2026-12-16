@@ -17,7 +17,7 @@ import reactor.core.publisher.Mono;
 /** 共享税号维护不接受项目字段，不开放框架通用保存和物理删除入口。 */
 @RestController
 @RequestMapping("/property/finance/companies")
-@Resource(id = "property-finance-company", name = "收费税号设置")
+@Resource(id = "property-finance-company", name = "开票公司管理")
 @Authorize
 @RequiredArgsConstructor
 public class InvoiceCompanyController {
@@ -26,14 +26,14 @@ public class InvoiceCompanyController {
 
     @GetMapping("/_query")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<PagerResult<FinanceCompanyEntity>> query(QueryParamEntity query) {
-        return service.query(query);
+    public Mono<PagerResult<FinanceCompanyEntity>> query(@RequestParam String organizationId, QueryParamEntity query) {
+        return service.query(organizationId, query);
     }
 
     @PostMapping("/_query")
     @ResourceAction(id = "query", name = "查询")
-    public Mono<PagerResult<FinanceCompanyEntity>> queryPost(@RequestBody QueryParamEntity query) {
-        return service.query(query);
+    public Mono<PagerResult<FinanceCompanyEntity>> queryPost(@RequestParam String organizationId, @RequestBody QueryParamEntity query) {
+        return service.query(organizationId, query);
     }
 
     @GetMapping("/{id}")
@@ -48,11 +48,10 @@ public class InvoiceCompanyController {
         return service.create(input);
     }
 
-    @PostMapping("/_create-and-bind/{projectId}")
-    @ResourceAction(id = "save", name = "新建并关联")
-    public Mono<org.jetlinks.pro.property.finance.service.ProjectCompanyService.Row> createAndBind(
-            @PathVariable String projectId, @RequestBody InvoiceCompanyInput input) {
-        return projects.createAndBind(projectId, input);
+    @PostMapping("/{id}/_issue")
+    @ResourceAction(id = "issue", name = "下发项目")
+    public Mono<Void> issue(@PathVariable String id, @RequestBody java.util.List<String> projectIds) {
+        return projects.distribute(id, projectIds);
     }
 
     @PutMapping("/{id}")

@@ -7,12 +7,12 @@ import lombok.Setter;
 @Getter
 @Setter
 public class SubjectInput {
+    private String organizationId;
+
     private Long version;
-    private String categoryId;
     private String name;
     private String feeType;
     private Boolean enabled;
-    private Boolean autoInvoice;
     private String arrearsConfigId;
     private String remark;
 }

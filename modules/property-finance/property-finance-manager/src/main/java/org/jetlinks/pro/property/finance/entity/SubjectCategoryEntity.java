@@ -18,9 +18,12 @@ import javax.persistence.Table;
         indexes =
                 @Index(
                         name = "uk_pm_fin_category_name",
-                        columnList = "parentId,nameKey",
+                        columnList = "projectId,parentId,nameKey",
                         unique = true))
 public class SubjectCategoryEntity extends FinanceEntity {
+    @Column(length = 64)
+    private String projectId;
+
     @Column(length = 64, nullable = false)
     private String parentId;
 

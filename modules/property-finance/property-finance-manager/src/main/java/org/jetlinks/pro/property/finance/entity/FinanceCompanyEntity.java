@@ -19,6 +19,9 @@ import javax.persistence.Table;
         name = "pm_fin_company",
         indexes = @Index(name = "uk_pm_fin_company_tax", columnList = "taxNumber", unique = true))
 public class FinanceCompanyEntity extends FinanceEntity {
+    @Column(length = 64)
+    private String organizationId;
+
     @Column(length = 100, nullable = false)
     private String companyName;
 

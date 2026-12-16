@@ -52,9 +52,9 @@ public class CollectionStandardSource {
                 .createQuery()
                 .where("id", id)
                 .and("projectId", project)
-                .and("companyId", company)
                 .and("deleted", false)
                 .fetchOne()
+                .filter(row -> row.getCompanyId() == null || row.getCompanyId().equals(company))
                 .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
                 .flatMap(
                         standard ->

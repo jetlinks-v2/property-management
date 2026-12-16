@@ -33,6 +33,30 @@ public class ProjectSubjectController {
         return service.detail(projectId, id);
     }
 
+    private final org.jetlinks.pro.property.finance.service.TaxItemService taxes;
+    private final org.jetlinks.pro.property.finance.service.ProjectCompanyService companies;
+
+    @GetMapping("/_companies")
+    @ResourceAction(id = "query", name = "查询")
+    public reactor.core.publisher.Flux<org.jetlinks.pro.property.finance.service.ProjectCompanyService.Row>
+            options(@PathVariable String projectId) {
+        return companies.list(projectId);
+    }
+
+    @PostMapping("/tax-options/_query")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<PagerResult<org.jetlinks.pro.property.finance.entity.TaxItemEntity>> options(
+            @PathVariable String projectId, @RequestBody QueryParamEntity input, @RequestParam String companyId) {
+        input.toNestQuery(q -> q.and("companyId", companyId).and("enabled", true));
+        return taxes.query(projectId, input);
+    }
+
+    @PutMapping("/_invoice")
+    @ResourceAction(id = "save", name = "开票设置")
+    public Mono<Void> configure(@PathVariable String projectId, @RequestBody ProjectSubjectService.TaxBinding input) {
+        return service.configure(projectId, input);
+    }
+
     @DeleteMapping("/{id}")
     @ResourceAction(id = "delete", name = "删除")
     public Mono<Void> delete(

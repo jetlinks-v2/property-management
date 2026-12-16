@@ -21,14 +21,15 @@ public class ReceiptPdfRenderer {
         values.put("number", text(row.getDocumentNumber()));
         values.put("company", text(row.getCompanyName()));
         values.put("buyer", text(detail.buyer().name()));
-        values.put("customer", text(row.getCustomerName()));
+        values.put("customer", Objects.equals(row.getCustomerName(), detail.buyer().name())
+                || row.getCustomerName() == null ? "" : values.get("customerLabel") + " " + text(row.getCustomerName()));
         values.put(
                 "date",
                 text(
                         java.time.LocalDateTime.parse(row.getIssuedAt())
                                 .format(
                                         java.time.format.DateTimeFormatter.ofPattern(
-                                                "yyyy-MM-dd HH:mm"))));
+                                                "yyyy-MM-dd"))));
         values.put("operator", text(issuerName));
         values.put("remark", text(row.getRemark()));
         values.put("amount", row.getAmount().toPlainString());
@@ -38,8 +39,9 @@ public class ReceiptPdfRenderer {
                 "amountLabel",
                 "AFTER_PAYMENT".equals(row.getIssueScene())
                         ? values.get("received")
-                        : values.get("total"));
+                        : values.get("buyerLabel"));
         values.put("rows", rows(detail));
+        values.put("serialStyle", row.getDocumentNumber() != null && row.getDocumentNumber().length() > 14 ? "long" : "");
         try {
             return DocumentPdfTemplate.render("receipt.html", values);
         } catch (Exception failure) {
@@ -84,12 +86,11 @@ public class ReceiptPdfRenderer {
 
     private static String rows(DocumentStore.Detail detail) {
         var rows = new StringBuilder();
-        int index = 1;
+        int count = 0;
         for (var item : detail.lines()) {
             var line = item.snapshot();
+            count++;
             rows.append("<tr><td>")
-                    .append(index++)
-                    .append("</td><td>")
                     .append(text(line.fullName()))
                     .append("</td><td>")
                     .append(text(line.subjectName()))
@@ -97,12 +98,13 @@ public class ReceiptPdfRenderer {
                     .append(
                             text(
                                     Objects.toString(line.startDate(), "")
-                                            + " ~ "
+                                            + " 至 "
                                             + Objects.toString(line.endDate(), "")))
                     .append("</td><td class=\"money\">")
                     .append(text(line.amount()))
                     .append("</td></tr>");
         }
+        while (count++ < 3) rows.append("<tr><td>&#160;</td><td></td><td></td><td></td></tr>");
         return rows.toString();
     }
 
@@ -114,15 +116,15 @@ public class ReceiptPdfRenderer {
         var labels = new LinkedHashMap<String, String>();
         var defaults =
                 Map.ofEntries(
-                        Map.entry("title", "电子收据"), Map.entry("numberLabel", "收据号码"),
+                        Map.entry("title", "收款收据"), Map.entry("numberLabel", "收据号码"),
                         Map.entry("dateLabel", "开具日期"), Map.entry("buyerLabel", "收据抬头"),
                         Map.entry("customerLabel", "收费对象"), Map.entry("operatorLabel", "开具人"),
-                        Map.entry("index", "序号"), Map.entry("space", "项目 / 房屋"),
+                        Map.entry("index", "序号"), Map.entry("space", "房屋"),
                         Map.entry("subject", "收费科目"), Map.entry("period", "计费期间"),
                         Map.entry("money", "金额（元）"), Map.entry("total", "收据金额"),
-                        Map.entry("received", "今收到 / 实收金额"), Map.entry("upperLabel", "人民币大写"),
+                        Map.entry("received", "今收到"), Map.entry("upperLabel", "人民币（大写）"),
                         Map.entry("voided", "已作废"), Map.entry("remarkLabel", "备注"),
-                        Map.entry("footer", "本收据为系统电子凭证"), Map.entry("page", "页"));
+                        Map.entry("companyLabel", "收款单位（盖章）"), Map.entry("page", "页"));
         defaults.forEach(
                 (key, fallback) ->
                         labels.put(

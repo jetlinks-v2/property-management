@@ -36,8 +36,8 @@ public class TaxImportService {
     private final org.springframework.transaction.ReactiveTransactionManager transactionManager;
 
     public Mono<Result> upload(String projectId, String companyId, FilePart file) {
-        return scope.project(projectId, CrudAssetPermission.save)
-                .then(taxes.related(projectId, companyId, false))
+        return scope.organization(projectId, CrudAssetPermission.save)
+                .then(taxes.owned(projectId, companyId, false))
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
@@ -116,7 +116,7 @@ public class TaxImportService {
     /** 公司行锁串行化手工及批量写入；匹配旧业务键更新并重新启用，已逻辑删除的身份拒绝隐式恢复。 */
     Mono<Result> apply(
             String projectId, String companyId, TaxImportEntity record, List<TaxItemInput> rows) {
-        return taxes.related(projectId, companyId, true)
+        return taxes.owned(projectId, companyId, true)
                 .thenMany(
                         Flux.fromIterable(rows)
                                 .concatMap(
@@ -179,14 +179,14 @@ public class TaxImportService {
     }
 
     public Mono<byte[]> template(String projectId) {
-        return scope.project(projectId, CrudAssetPermission.read)
+        return scope.organization(projectId, CrudAssetPermission.read)
                 .then(
                         Mono.fromCallable(TaxWorkbook::template)
                                 .subscribeOn(Schedulers.boundedElastic()));
     }
 
     public Mono<PagerResult<TaxImportEntity>> records(String projectId, QueryParamEntity input) {
-        return scope.project(projectId, CrudAssetPermission.read)
+        return scope.organization(projectId, CrudAssetPermission.read)
                 .then(
                         Mono.defer(
                                 () -> {

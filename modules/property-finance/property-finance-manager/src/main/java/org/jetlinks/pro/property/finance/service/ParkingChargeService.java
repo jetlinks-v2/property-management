@@ -237,7 +237,7 @@ public class ParkingChargeService {
                     return standards.createQuery().where("id", text(input.standardId(), 64))
                             .and("projectId", project).and("deleted", false).fetchOne()
                             .switchIfEmpty(Mono.error(error("parking_standard", 409)))
-                            .flatMap(initial -> companies.company(initial.getCompanyId(), true)
+                            .flatMap(initial -> (initial.getCompanyId() == null ? Mono.empty() : companies.company(initial.getCompanyId(), true))
                                     .then(standardSource.lock(project, initial.getCompanyId(), Set.of(initial.getId())))
                                     .then(standardSource.current(project, initial.getId(), initial.getCompanyId())))
                             .flatMap(standard -> {

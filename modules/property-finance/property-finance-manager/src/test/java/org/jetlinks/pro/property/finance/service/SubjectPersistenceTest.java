@@ -92,7 +92,7 @@ class SubjectPersistenceTest {
                 .block(WAIT);
         categoryId =
                 categories
-                        .create(new SubjectCategoryInput(null, null, "费用", 0))
+                        .create("a", new SubjectCategoryInput(null, null, "费用", 0))
                         .contextWrite(auth())
                         .block(WAIT)
                         .getId();
@@ -112,34 +112,53 @@ class SubjectPersistenceTest {
         for (int depth = 0; depth < 6; depth++)
             parent =
                     categories
-                            .create(new SubjectCategoryInput(null, parent, "子目录" + depth, depth))
+                            .create("a", new SubjectCategoryInput(null, parent, "子目录" + depth, depth))
                             .contextWrite(auth())
                             .block(WAIT)
                             .getId();
         var input = input("深层物业费");
-        input.setCategoryId(parent);
         var row = subjects.create(input).contextWrite(auth()).block(WAIT);
+        projects.issue(assign(row.getId(), "a", parent)).contextWrite(auth()).block(WAIT);
         assertEquals(
                 1,
-                subjects.query(new QueryParamEntity(), categoryId)
+                projects.query("a", new QueryParamEntity(), categoryId)
                         .contextWrite(auth())
                         .block(WAIT)
                         .getTotal());
-        StepVerifier.create(categories.delete(categoryId, 0).contextWrite(auth()))
+        StepVerifier.create(categories.delete("a", categoryId, 0).contextWrite(auth()))
                 .expectErrorMatches(SubjectPersistenceTest::conflict)
                 .verify(WAIT);
         var other =
                 categories
-                        .create(new SubjectCategoryInput(null, null, "其他", 0))
+                        .create("a", new SubjectCategoryInput(null, null, "其他", 0))
                         .contextWrite(auth())
                         .block(WAIT);
         assertEquals(
                 0,
-                subjects.query(new QueryParamEntity(), other.getId())
+                projects.query("a", new QueryParamEntity(), other.getId())
                         .contextWrite(auth())
                         .block(WAIT)
                         .getTotal());
-        assertEquals(parent, row.getCategoryId());
+        assertEquals(parent, projectRows.createQuery().fetchOne().block(WAIT).getCategoryId());
+        StepVerifier.create(categories.delete("a", parent, 0).contextWrite(auth()))
+                .expectErrorMatches(SubjectPersistenceTest::conflict).verify(WAIT);
+    }
+
+    private ProjectSubjectService.IssueInput assign(String subject, String project, String category) {
+        return new ProjectSubjectService.IssueInput(List.of(
+                new ProjectSubjectService.Assignment(project, subject, category)));
+    }
+
+    @Test
+    void cannotAssignDirectoryFromAnotherProjectOrPartiallyIssue() {
+        var row = subjects.create(input("水费")).contextWrite(auth()).block(WAIT);
+        var batch = new ProjectSubjectService.IssueInput(List.of(
+                new ProjectSubjectService.Assignment("a", row.getId(), categoryId),
+                new ProjectSubjectService.Assignment("b", row.getId(), categoryId)));
+        StepVerifier.create(projects.issue(batch).contextWrite(auth()))
+                .expectErrorMatches(e -> e instanceof BusinessException b && b.getStatus() == 404).verify(WAIT);
+        assertEquals(0, projectRows.createQuery().count().block(WAIT));
+        assertTrue(categories.list("b").collectList().contextWrite(auth()).block(WAIT).isEmpty());
     }
 
     @Test
@@ -169,9 +188,11 @@ class SubjectPersistenceTest {
     @Test
     void repeatedConcurrentIssueIsIdempotentProjectIsolationAndSharedDeleteIsProtected() {
         var subject = subjects.create(input("物业费")).contextWrite(auth()).block(WAIT);
-        var issue =
-                new ProjectSubjectService.IssueInput(
-                        List.of(subject.getId(), subject.getId()), List.of("a", "a", "b"));
+        var second = categories.create("b", new SubjectCategoryInput(null, null, "费用", 0))
+                .contextWrite(auth()).block(WAIT);
+        var issue = new ProjectSubjectService.IssueInput(List.of(
+                new ProjectSubjectService.Assignment("a", subject.getId(), categoryId),
+                new ProjectSubjectService.Assignment("b", subject.getId(), second.getId())));
         var results =
                 Flux.merge(projects.issue(issue), projects.issue(issue))
                         .contextWrite(auth())
@@ -201,7 +222,7 @@ class SubjectPersistenceTest {
                 .verify(WAIT);
         projects.delete("a", relation.getId(), 0).contextWrite(auth()).block(WAIT);
         assertTrue(projectRows.findById(relation.getId()).block(WAIT).getDeleted());
-        projects.issue(new ProjectSubjectService.IssueInput(List.of(subject.getId()), List.of("a")))
+        projects.issue(assign(subject.getId(), "a", categoryId))
                 .contextWrite(auth())
                 .block(WAIT);
         assertFalse(projectRows.findById(relation.getId()).block(WAIT).getDeleted());
@@ -216,9 +237,9 @@ class SubjectPersistenceTest {
         var subject = subjects.create(input("租赁费")).contextWrite(auth()).block(WAIT);
         StepVerifier.create(
                         projects.issue(
-                                        new ProjectSubjectService.IssueInput(
-                                                List.of(subject.getId()),
-                                                List.of("a", "forbidden")))
+                                        new ProjectSubjectService.IssueInput(List.of(
+                                                new ProjectSubjectService.Assignment("a", subject.getId(), categoryId),
+                                                new ProjectSubjectService.Assignment("forbidden", subject.getId(), categoryId))))
                                 .contextWrite(auth()))
                 .expectErrorMatches(
                         error -> error instanceof BusinessException e && e.getStatus() == 403)
@@ -228,7 +249,7 @@ class SubjectPersistenceTest {
         assertTrue(subjectRows.findById(subject.getId()).block(WAIT).getDeleted());
         var query = new QueryParamEntity();
         query.or("deleted", "eq", true);
-        assertEquals(0, subjects.query(query, null).contextWrite(auth()).block(WAIT).getTotal());
+        assertEquals(0, subjects.query("a", query).contextWrite(auth()).block(WAIT).getTotal());
         StepVerifier.create(subjects.detail(subject.getId()).contextWrite(auth()))
                 .expectError(BusinessException.class)
                 .verify(WAIT);
@@ -325,10 +346,10 @@ class SubjectPersistenceTest {
         try (var workbook =
                 org.apache.poi.ss.usermodel.WorkbookFactory.create(
                         new java.io.ByteArrayInputStream(template))) {
-            assertEquals(7, workbook.getSheetAt(0).getRow(0).getLastCellNum());
-            assertEquals(5, workbook.getSheetAt(0).getDataValidations().size());
+            assertEquals(5, workbook.getSheetAt(0).getRow(0).getLastCellNum());
+            assertEquals(3, workbook.getSheetAt(0).getDataValidations().size());
         }
-        StepVerifier.create(excel.importFile(file(workbook("第一行", "", false))).contextWrite(auth()))
+        StepVerifier.create(excel.importFile("a", file(workbook("第一行", "", false))).contextWrite(auth()))
                 .expectErrorMatches(
                         error ->
                                 error instanceof BusinessException e
@@ -337,23 +358,23 @@ class SubjectPersistenceTest {
         assertEquals(0, subjectRows.createQuery().count().block(WAIT));
         subjects.create(input("已有")).contextWrite(auth()).block(WAIT);
         StepVerifier.create(
-                        excel.importFile(file(workbook("整批回滚", "已有", false))).contextWrite(auth()))
+                        excel.importFile("a", file(workbook("整批回滚", "已有", false))).contextWrite(auth()))
                 .expectError(BusinessException.class)
                 .verify(WAIT);
         assertEquals(1, subjectRows.createQuery().count().block(WAIT));
         StepVerifier.create(
-                        excel.importFile(file(workbook("公式", "第二条", true))).contextWrite(auth()))
+                        excel.importFile("a", file(workbook("公式", "第二条", true))).contextWrite(auth()))
                 .expectError(BusinessException.class)
                 .verify(WAIT);
         assertEquals(1, subjectRows.createQuery().count().block(WAIT));
         assertEquals(
                 2,
-                excel.importFile(file(workbook("成功一", "成功二", false)))
+                excel.importFile("a", file(workbook("成功一", "成功二", false)))
                         .contextWrite(auth())
                         .block(WAIT)
                         .count());
         assertEquals(3, subjectRows.createQuery().count().block(WAIT));
-        var history = excel.records(new QueryParamEntity()).contextWrite(auth()).block(WAIT);
+        var history = excel.records("a", new QueryParamEntity()).contextWrite(auth()).block(WAIT);
         assertEquals(4, history.getTotal());
         var failed =
                 history.getData().stream().filter(row -> row.getStatus().equals("FAILED")).toList();
@@ -396,7 +417,7 @@ class SubjectPersistenceTest {
                 .verify(WAIT);
         assertFalse(subjectRows.findById(first.getId()).block(WAIT).getDeleted());
         assertEquals(0L, subjectRows.findById(first.getId()).block(WAIT).getVersion());
-        projects.issue(new ProjectSubjectService.IssueInput(List.of(last.getId()), List.of("a")))
+        projects.issue(assign(last.getId(), "a", categoryId))
                 .contextWrite(auth())
                 .block(WAIT);
         StepVerifier.create(
@@ -420,7 +441,7 @@ class SubjectPersistenceTest {
         assertTrue(subjectRows.findById(last.getId()).block(WAIT).getDeleted());
         assertEquals(
                 0,
-                subjects.query(new QueryParamEntity(), null)
+                subjects.query("a", new QueryParamEntity())
                         .contextWrite(auth())
                         .block(WAIT)
                         .getTotal());
@@ -438,7 +459,7 @@ class SubjectPersistenceTest {
                     + " EXECUTE FUNCTION subject_import_fault()");
         try {
             StepVerifier.create(
-                            excel.importFile(file(workbook("必须回滚", "事务故障", false)))
+                            excel.importFile("a", file(workbook("必须回滚", "事务故障", false)))
                                     .contextWrite(auth()))
                     .expectErrorMatches(
                             error ->
@@ -469,22 +490,83 @@ class SubjectPersistenceTest {
                 .block(WAIT);
     }
 
+    @Test
+    void directoryImportIsScopedRepeatableAndAudited() throws Exception {
+        byte[] bytes = directoryFile("能源/水费", "能源/电费");
+        var result = excel.importCategories("b", file(bytes)).contextWrite(auth()).block(WAIT);
+        assertEquals(3, result.count());
+        assertEquals(0, excel.importCategories("b", file(bytes)).contextWrite(auth()).block(WAIT).count());
+        var rows = categories.list("b").collectList().contextWrite(auth()).block(WAIT);
+        assertEquals(3, rows.size());
+        var parent = rows.stream().filter(r -> r.getName().equals("能源")).findFirst().orElseThrow();
+        assertEquals(2, rows.stream().filter(r -> r.getParentId().equals(parent.getId())).count());
+        StepVerifier.create(excel.importCategories("b", file(directoryFile("公摊", "收费//水费"))).contextWrite(auth()))
+                .expectError(BusinessException.class).verify(WAIT);
+        assertEquals(3, categories.list("b").count().contextWrite(auth()).block(WAIT));
+        assertEquals(3, excel.categoryRecords("b", new QueryParamEntity()).contextWrite(auth()).block(WAIT).getTotal());
+        assertEquals(0, excel.records("b", new QueryParamEntity()).contextWrite(auth()).block(WAIT).getTotal());
+        assertEquals(0, excel.categoryRecords("a", new QueryParamEntity()).contextWrite(auth()).block(WAIT).getTotal());
+        StepVerifier.create(excel.importCategories("forbidden", file(bytes)).contextWrite(auth()))
+                .expectErrorMatches(e -> e instanceof BusinessException b && b.getStatus() == 403).verify(WAIT);
+    }
+
+    @Test
+    void projectTemplateShowsOnlyLocalParentsAndIgnoresExamples() throws Exception {
+        var template = excel.categoryTemplate("a").contextWrite(auth()).block(WAIT);
+        assertThrows(BusinessException.class, () -> CategoryWorkbook.parse(template));
+        try (var book = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                new java.io.ByteArrayInputStream(template));
+             var output = new java.io.ByteArrayOutputStream()) {
+            var sheet = book.getSheetAt(0);
+            assertEquals(2, sheet.getDataValidations().size());
+            assertEquals("费用", book.getSheetAt(1).getRow(0).getCell(0).getStringCellValue());
+            sheet.getRow(1).createCell(0).setCellValue("车位费");
+            sheet.getRow(3).createCell(0).setCellValue("水费");
+            sheet.getRow(3).createCell(1).setCellValue("费用");
+            sheet.getRow(3).createCell(2).setCellValue(7);
+            book.write(output);
+            var result = excel.importCategories("a", file(output.toByteArray())).contextWrite(auth()).block(WAIT);
+            assertEquals(2, result.count());
+            var list = categories.list("a").collectList().contextWrite(auth()).block(WAIT);
+            assertEquals(3, list.size());
+            assertTrue(list.stream().anyMatch(r -> r.getName().equals("水费")
+                    && r.getParentId().equals(categoryId) && r.getSortIndex() == 7));
+            assertTrue(list.stream().anyMatch(r -> r.getName().equals("车位费") && r.getParentId().isEmpty()));
+        }
+    }
+
+    byte[] directoryFile(String first, String second) throws Exception {
+        try (var book = org.apache.poi.ss.usermodel.WorkbookFactory.create(
+                new java.io.ByteArrayInputStream(excel.categoryTemplate("b").contextWrite(auth()).block(WAIT)));
+             var out = new java.io.ByteArrayOutputStream()) {
+            int index = 1;
+            for (var path : List.of(first, second)) {
+                int slash = path.lastIndexOf('/');
+                var row = book.getSheetAt(0).getRow(index++);
+                row.createCell(0).setCellValue(path.substring(slash + 1));
+                if (slash >= 0) row.createCell(1).setCellValue(path.substring(0, slash));
+            }
+            book.write(out);
+            return out.toByteArray();
+        }
+    }
+
     byte[] workbook(String first, String second, boolean formula) throws Exception {
         try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook();
                 var output = new java.io.ByteArrayOutputStream()) {
             var sheet = book.createSheet("收费科目");
-            var headers = List.of("收费目录完整路径", "收费科目名称", "费用类型", "是否生效", "是否自动开票", "欠费通知等级", "备注");
+            var headers = List.of("收费科目名称", "费用类型", "是否生效", "欠费通知等级", "备注");
             var header = sheet.createRow(0);
             for (int index = 0; index < headers.size(); index++)
                 header.createCell(index).setCellValue(headers.get(index));
             int number = 1;
             for (var name : List.of(first, second)) {
                 var row = sheet.createRow(number++);
-                var values = List.of("费用", name, "1", "是", "否", "催缴", "");
+                var values = List.of(name, "1", "是", "催缴", "");
                 for (int index = 0; index < values.size(); index++)
                     row.createCell(index).setCellValue(values.get(index));
             }
-            if (formula) sheet.getRow(1).getCell(1).setCellFormula("1+1");
+            if (formula) sheet.getRow(1).getCell(0).setCellFormula("1+1");
             book.write(output);
             return output.toByteArray();
         }
@@ -506,11 +588,10 @@ class SubjectPersistenceTest {
 
     SubjectInput input(String name) {
         var value = new SubjectInput();
-        value.setCategoryId(categoryId);
         value.setName(name);
         value.setFeeType("1");
         value.setEnabled(true);
-        value.setAutoInvoice(false);
+        value.setOrganizationId("a");
         value.setArrearsConfigId(arrearsId);
         return value;
     }
@@ -538,7 +619,7 @@ class SubjectPersistenceTest {
     @Import({
         SubjectService.class,
         SubjectCategoryService.class,
-        ProjectSubjectService.class,
+        ProjectSubjectService.class, TaxItemService.class, InvoiceCompanyService.class,
         ArrearsService.class,
         SubjectExcelService.class
     })
@@ -554,6 +635,16 @@ class SubjectPersistenceTest {
         @org.springframework.context.annotation.Bean
         FinanceScope scope() {
             return new FinanceScope() {
+                @Override
+                public reactor.core.publisher.Mono<Void> organization(String id,
+                        org.jetlinks.pro.assets.crud.CrudAssetPermission permission) {
+                    return project(id, permission).then();
+                }
+                @Override
+                public reactor.core.publisher.Mono<Void> distribution(String owner, java.util.Collection<String> ids) {
+                    return organization(owner, org.jetlinks.pro.assets.crud.CrudAssetPermission.save);
+                }
+
                 @Override
                 public Mono<org.jetlinks.pro.property.base.organization.PropertyProjectInfo>
                         project(

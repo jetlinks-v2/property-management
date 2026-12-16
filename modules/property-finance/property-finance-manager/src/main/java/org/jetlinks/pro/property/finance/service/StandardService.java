@@ -119,18 +119,17 @@ public class StandardService {
             LocalDate date,
             boolean export) {
         return categories
-                .descendants(categoryId)
+                .descendants(projectId, categoryId)
                 .flatMap(
                         ids -> {
                             Mono<List<String>> matching =
                                     ids.isEmpty()
                                             ? Mono.just(List.of())
-                                            : subjectRepository
-                                                    .createQuery()
+                                            : projectSubjects.createQuery().where("projectId", projectId)
                                                     .in("categoryId", ids)
                                                     .and("deleted", false)
                                                     .fetch()
-                                                    .map(SubjectEntity::getId)
+                                                    .map(ProjectSubjectEntity::getSubjectId)
                                                     .collectList();
                             return matching.map(
                                     subjectIds -> {
@@ -242,23 +241,10 @@ public class StandardService {
         var next = StandardRules.validate(input);
         next.setProjectId(projectId);
         // 上游对象锁在标准之前；更换关联不需要锁旧上游对象，旧引用在CAS成功前仍可阻止删除。
-        return taxes.related(projectId, next.getCompanyId(), true)
-                .flatMap(
-                        company ->
-                                taxes.item(next.getTaxItemId(), true)
-                                        .map(tax -> new TaxSource(company, tax)))
-                .flatMap(
-                        source -> {
-                            if (!source.tax().getCompanyId().equals(next.getCompanyId())
-                                    || !Boolean.TRUE.equals(source.tax().getEnabled()))
-                                return Mono.error(error("tax_unavailable", 409));
-                            next.setTaxSnapshotJson(taxSnapshot(source));
-                            return requireSubject(projectId, next.getSubjectId());
-                        })
+        return requireSubject(projectId, next.getSubjectId(), next)
                 .doOnNext(
                         subject -> {
                             next.setSubjectName(subject.getName());
-                            next.setCategoryId(subject.getCategoryId());
                         })
                 .thenMany(variables.definitions(projectId, true))
                 .collectList()
@@ -292,7 +278,7 @@ public class StandardService {
                 .map(saved -> StandardView.of(saved, LocalDate.now()));
     }
 
-    private Mono<SubjectEntity> requireSubject(String projectId, String subjectId) {
+    private Mono<SubjectEntity> requireSubject(String projectId, String subjectId, StandardEntity next) {
         return subjects.subject(subjectId, true)
                 .flatMap(
                         subject -> {
@@ -309,7 +295,21 @@ public class StandardService {
                                     .fetchOne()
                                     .switchIfEmpty(
                                             Mono.error(error("standard_subject_unavailable", 409)))
-                                    .thenReturn(subject);
+                                    .flatMap(relation -> {
+                                        next.setCategoryId(relation.getCategoryId());
+                                        if (!Boolean.TRUE.equals(relation.getInvoiceEnabled())) return Mono.just(subject);
+                                        return taxes.related(projectId, relation.getCompanyId(), false)
+                                                .flatMap(company -> taxes.item(relation.getTaxItemId(), false)
+                                                        .filter(item -> item.getCompanyId().equals(company.getId()) && Boolean.TRUE.equals(item.getEnabled()))
+                                                        .switchIfEmpty(Mono.error(error("tax_unavailable", 409)))
+                                                        .map(item -> ProjectSubjectService.snapshot(company, item)))
+                                                .map(snapshot -> {
+                                        next.setCompanyId(relation.getCompanyId());
+                                        next.setTaxItemId(relation.getTaxItemId());
+                                        next.setTaxSnapshotJson(snapshot);
+                                                    return subject;
+                                                });
+                                    });
                         });
     }
 
@@ -532,10 +532,9 @@ public class StandardService {
                                 .where("projectId", projectId)
                                 .and("deleted", false)
                                 .fetch())
-                .map(ProjectSubjectEntity::getSubjectId)
-                .collectList()
-                .flatMap(
-                        ids -> {
+                .collectMap(ProjectSubjectEntity::getSubjectId)
+                .flatMap(bySubject -> {
+                            var ids = bySubject.keySet();
                             var subjectQuery = new QueryParamEntity();
                             subjectQuery.noPaging();
                             subjectQuery.orderBy("name");
@@ -551,8 +550,7 @@ public class StandardService {
                                                     .and("enabled", true)
                                                     .fetch()
                                                     .collectList();
-                            return categories
-                                    .list()
+                            return categories.list(projectId)
                                     .collectList()
                                     .flatMap(
                                             categoryRows ->
@@ -564,7 +562,7 @@ public class StandardService {
                                                                                     false)
                                                                             .filter(
                                                                                     VariableDefinition
-                                                                                            ::selectable)
+                                                                                            ::enabled)
                                                                             .collectList()
                                                                             // 数据库回调可能切换线程，选项翻译必须使用订阅者的请求语言。
                                                                             .flatMap(
@@ -577,7 +575,11 @@ public class StandardService {
                                                                                                 categoryRows);
                                                                                         result.put(
                                                                                                 "subjects",
-                                                                                                subjectRows);
+                                                                                                subjectRows.stream().map(row -> {
+                                                                                                    var option = (com.alibaba.fastjson.JSONObject) com.alibaba.fastjson.JSON.toJSON(row);
+                                                                                                    option.put("categoryId", bySubject.get(row.getId()).getCategoryId());
+                                                                                                    return option;
+                                                                                                }).toList());
                                                                                         result.put(
                                                                                                 "variables",
                                                                                                 definitions);
@@ -586,24 +588,6 @@ public class StandardService {
                         });
     }
 
-    private static String taxSnapshot(TaxSource source) {
-        var tax = source.tax();
-        var snapshot = new LinkedHashMap<String, Object>();
-        var wrapper = new BeanWrapperImpl(tax);
-        for (String field : TaxItemRules.FIELDS.keySet())
-            snapshot.put(field, wrapper.getPropertyValue(field));
-        snapshot.put("taxItemId", tax.getId());
-        snapshot.put("companyId", source.company().getId());
-        snapshot.put("companyName", source.company().getCompanyName());
-        snapshot.put("sellerTaxNum", source.company().getTaxNumber());
-        snapshot.put("taxItemVersion", tax.getVersion());
-        snapshot.put("companyVersion", source.company().getVersion());
-        snapshot.put("taxRate", tax.getTaxRate().toPlainString());
-        snapshot.put("price", tax.getPrice() == null ? null : tax.getPrice().toPlainString());
-        snapshot.put("includingTaxFlag", tax.getIncludingTaxFlag());
-        snapshot.put("favouredPolicyFlag", tax.getFavouredPolicyFlag());
-        return JSON.toJSONString(snapshot);
-    }
 
     static Throwable duplicate(Throwable failure) {
         for (var cause = failure; cause != null; cause = cause.getCause())
@@ -614,5 +598,4 @@ public class StandardService {
         return failure;
     }
 
-    private record TaxSource(FinanceCompanyEntity company, TaxItemEntity tax) {}
 }
