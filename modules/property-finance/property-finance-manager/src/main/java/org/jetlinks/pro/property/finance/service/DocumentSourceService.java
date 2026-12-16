@@ -688,7 +688,29 @@ public class DocumentSourceService {
             ReceivableEntity bill,
             List<PaymentAllocationEntity> paymentLines,
             String snapshotJson,
-            FundSource fund) {}
+            FundSource fund) {
+        BigDecimal paidFor(String type) {
+            if (!"RECEIPT".equals(type) || fund != null) return paidAmount;
+            return receiptPaid(paymentLines).min(paidAmount);
+        }
+
+        BigDecimal availableFor(String type) {
+            if (!"RECEIPT".equals(type)) return availableAmount;
+            return paidFor(type).min(allowedAmount).subtract(occupiedAmount)
+                    .max(BigDecimal.ZERO).setScale(2);
+        }
+    }
+
+    // 预收款和押金冲抵不产生新到账。退款中的金额也不能再次出具收据。
+    static BigDecimal receiptPaid(List<PaymentAllocationEntity> lines) {
+        return lines.stream()
+                .filter(line -> org.jetlinks.pro.property.finance.payment.PaymentRules
+                        .MANUAL_METHODS.contains(line.getMethod()))
+                .map(line -> line.getAmount().subtract(line.getRefundedAmount())
+                        .subtract(Objects.requireNonNullElse(line.getRefundReservedAmount(), BigDecimal.ZERO))
+                        .max(BigDecimal.ZERO))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(2);
+    }
 
     record FundSource(FundEntryEntity entry, FundAccountEntity account, FundCreditEntity credit) {}
 }

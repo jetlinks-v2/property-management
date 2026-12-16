@@ -78,6 +78,19 @@ public class DocumentCandidateService {
                 .or()
                 .is("split", false)
                 .end();
+        if ("RECEIPT".equals(type)) {
+            q.toQuery().accept(SqlTerm.of("""
+                    id in (select b.id from pm_fin_receivable b
+                      join pm_fin_payment_line l on l.receivable_id=b.id and l.project_id=b.project_id
+                      join pm_fin_payment p on p.id=l.payment_id and p.project_id=l.project_id
+                      where b.project_id=? and l.deleted=false and p.deleted=false
+                        and p.status='SUCCEEDED' and l.method in ('1','2','3','4')
+                      group by b.id, b.actual_receivable_amount, b.invoice_occupied_amount
+                      having least(b.actual_receivable_amount,
+                        sum(greatest(l.amount-l.refunded_amount-coalesce(l.refund_reserved_amount,0),0)))
+                        > coalesce(b.invoice_occupied_amount,0))
+                    """, project));
+        }
         filters(q, input);
         // 标准/公司只取历史JSON快照，不用当前标准关联替换。当前服务的业务数据库为PostgreSQL。
         if (input.companyId() != null)
@@ -136,6 +149,16 @@ public class DocumentCandidateService {
                                             SqlTerm.of(
                                                     "id in (" + matching.getSql() + ")",
                                                     matching.getParameters()));
+                            if ("RECEIPT".equals(type)) {
+                                q.toQuery().accept(SqlTerm.of("""
+                                        id in (select payment_id from pm_fin_payment_line
+                                          where project_id=? and deleted=false
+                                          group by payment_id having
+                                          sum(case when method in ('1','2','3','4') then
+                                            greatest(amount-refunded_amount-coalesce(refund_reserved_amount,0),0)
+                                            else 0 end) > sum(coalesce(invoice_occupied_amount,0)))
+                                        """, project));
+                            }
                             if (input.companyId() != null)
                                 q.toQuery().and("companyId", input.companyId());
                             return QueryHelper.transformPageResult(
@@ -185,6 +208,13 @@ public class DocumentCandidateService {
                                 "cast(document_snapshot_json as jsonb) ->> 'fundType' = ?",
                                 "ADVANCE"))
                 .gt("amount", 0);
+        if ("RECEIPT".equals(type)) {
+            q.toQuery().accept(SqlTerm.of("""
+                    amount=cash_amount and method in ('1','2','3','4') and id in (
+                        select entry_id from pm_fin_fund_credit where project_id=? and deleted=false
+                        and original_amount>coalesce(invoice_occupied_amount,0))
+                    """, project));
+        }
         // 客户ID来自每笔存入的不可变快照，不能关联到可变账户的当前客户或标准。
         if (input.customerId() != null)
             q.toQuery()
@@ -243,7 +273,7 @@ public class DocumentCandidateService {
             DocumentRuleService.View rule,
             LocalDateTime now) {
         String unavailable = null;
-        if (row.availableAmount().signum() == 0)
+        if (row.availableFor(type).signum() == 0)
             unavailable = "error.property_finance_document_quota_insufficient";
         else if ("INVOICE".equals(type)
                 && !rules.withinTime(row.paidAt(), now, rule.timeLimitType(), rule.limitDays()))
@@ -262,8 +292,8 @@ public class DocumentCandidateService {
                 row.tax().companyId(),
                 row.tax().companyName(),
                 row.allowedAmount().toPlainString(),
-                row.paidAmount().toPlainString(),
-                row.availableAmount().toPlainString(),
+                row.paidFor(type).toPlainString(),
+                row.availableFor(type).toPlainString(),
                 row.paidAt() == null ? null : row.paidAt().toString(),
                 row.tax().taxRate(),
                 row.tax().goodsCode(),

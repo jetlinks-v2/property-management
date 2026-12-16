@@ -442,7 +442,7 @@ class FundDocumentPersistenceTest extends DocumentIssuePersistenceTest {
         var value = input(List.of(item("FUND_TOPUP", a.entry().getId(), "20.01")));
         var receiptInput =
                 new DocumentIssueInput(
-                        "RECEIPT", "company", value.buyer(), null, null, value.items());
+                        "RECEIPT", "company", value.buyer(), null, null, value.items(), activeBook());
         var receipt = issue(submission(receiptInput));
         assertEquals(
                 new BigDecimal("100.01"),

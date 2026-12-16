@@ -81,7 +81,12 @@ class DocumentInputRulesTest {
         assertThrows(
                 RuntimeException.class,
                 () -> policy.normalize(input("INVOICE", "1", missing, item)));
-        assertNull(policy.normalize(input("RECEIPT", null, missing, item)).buyer().titleType());
+        var receipt = input("RECEIPT", null, missing, item);
+        assertThrows(RuntimeException.class, () -> policy.normalize(receipt));
+        var paper = new DocumentIssueInput("RECEIPT", receipt.companyId(), missing, null,
+                null, receipt.items(), "book-1");
+        assertNull(policy.normalize(paper).buyer().titleType());
+        assertEquals("book-1", policy.normalize(paper).receiptBookId());
     }
 
     @Test

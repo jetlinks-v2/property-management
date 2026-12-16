@@ -462,6 +462,7 @@ class DocumentReopenPersistenceTest extends DocumentIssuePersistenceTest {
                         NOW.plusHours(2)),
                 409);
         var bill = documentBill();
+        historicalPayment(bill, "10.00");
         var receiptInput =
                 new DocumentIssueInput(
                         "RECEIPT",
@@ -469,7 +470,7 @@ class DocumentReopenPersistenceTest extends DocumentIssuePersistenceTest {
                         input(List.of()).buyer(),
                         null,
                         null,
-                        List.of(item("RECEIVABLE", bill.getId(), "10")));
+                        List.of(item("RECEIVABLE", bill.getId(), "10")), activeBook());
         var receipt = issue(submission(receiptInput)).document();
         fixture.rejects(reopen.preview(project, receipt.getId(), correction(receipt), NOW), 404);
         assertEquals(3, documentRows.createQuery().where("projectId", project).count().block(WAIT));

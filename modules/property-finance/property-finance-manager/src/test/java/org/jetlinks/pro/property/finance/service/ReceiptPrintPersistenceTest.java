@@ -30,7 +30,9 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
     @Autowired org.jetlinks.pro.property.finance.document.ReceiptPdfRenderer renderer;
 
     DocumentStore.Detail receipt() {
-        var original = input(List.of(item("RECEIVABLE", documentBill().getId(), "100")));
+        var bill = documentBill();
+        historicalPayment(bill, "100.00");
+        var original = input(List.of(item("RECEIVABLE", bill.getId(), "100")));
         return issue(
                 submission(
                         new DocumentIssueInput(
@@ -39,7 +41,7 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
                                 original.buyer(),
                                 null,
                                 "收据备注 <script>alert('x')</script>",
-                                original.items())));
+                                original.items(), activeBook())));
     }
 
     byte[] pdf(String id) {
@@ -81,16 +83,14 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
         Files.write(artifact("receipt-print-sample.pdf"), first);
         assertTrue(text.contains("电子收据"), text);
         assertTrue(text.contains(d.getDocumentNumber()));
-        assertTrue(d.getDocumentNumber().matches("SJ[0-9]{17}[A-F0-9]{16}"));
+        assertEquals("000101", d.getDocumentNumber());
         assertTrue(text.contains("原开票公司"));
         assertFalse(text.contains("已更名实时单位"));
         assertTrue(text.contains(original.buyer().name()));
         assertTrue(text.contains(original.lines().get(0).snapshot().subjectName()));
         assertTrue(text.contains("100.00"));
         assertTrue(text.contains("壹佰元整"));
-        assertTrue(text.contains("收据金额"));
-        assertFalse(text.contains("今收到"));
-        assertFalse(text.contains("实收金额"));
+        assertTrue(text.contains("今收到 / 实收金额"));
         assertTrue(text.contains("<script>"));
         assertTrue(text(pdf(d.getId())).contains(d.getDocumentNumber()));
         assertEquals(

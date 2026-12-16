@@ -127,7 +127,7 @@ public class DocumentPreparationService {
             var credit = credits.getOrDefault(source.canonical(), BigDecimal.ZERO);
             if (credit.signum() < 0 || credit.compareTo(source.occupiedAmount()) > 0)
                 throw error("document_occupation_conflict", 409);
-            var available = source.availableAmount().add(credit);
+            var available = source.availableFor(input.documentType()).add(credit);
             if (gross.compareTo(available) > 0) throw error("document_quota_insufficient", 409);
             if (!reopen
                     && "INVOICE".equals(input.documentType())
@@ -140,7 +140,7 @@ public class DocumentPreparationService {
                             source.tax().taxRate(),
                             item.collectionMethod(),
                             item.differenceAmount());
-            lines.add(line(source, item, calculated, available));
+            lines.add(line(source, item, calculated, available, source.paidFor(input.documentType())));
             markers.add(marker(source));
             amount = amount.add(gross);
             tax = tax.add(calculated.taxAmount());
@@ -153,7 +153,8 @@ public class DocumentPreparationService {
                                     : "MIXED");
         }
         rules.amount(amount.toPlainString(), false);
-        String scene = scenes.size() == 1 ? scenes.iterator().next() : "MIXED";
+        String scene = "RECEIPT".equals(input.documentType()) ? "AFTER_PAYMENT"
+                : scenes.size() == 1 ? scenes.iterator().next() : "MIXED";
         // 来源版本、可用额度、冻结快照、规则及业务日全部进入指纹；不信任客户端传回的税额。
         var token =
                 PaymentRules.digest(
@@ -201,7 +202,7 @@ public class DocumentPreparationService {
             DocumentSourceService.Source source,
             DocumentIssueInput.Item item,
             DocumentRules.TaxAmounts tax,
-            BigDecimal available) {
+            BigDecimal available, BigDecimal paid) {
         return new Line(
                 source.canonical().type(),
                 source.canonical().id(),
@@ -216,7 +217,7 @@ public class DocumentPreparationService {
                 source.startDate(),
                 source.endDate(),
                 source.allowedAmount().toPlainString(),
-                source.paidAmount().toPlainString(),
+                paid.toPlainString(),
                 available.toPlainString(),
                 item.amount(),
                 source.tax().taxItemId(),

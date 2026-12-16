@@ -100,8 +100,8 @@ public class ReceiptBookService {
 
     // 在原收据确认事务内锁本并分号，预览、重放、打印均不占号。
     Mono<Void> allocate(DocumentEntity receipt, String id, Authentication auth) {
-        if (id == null || id.isBlank()) return Mono.empty();
-        if (!"RECEIPT".equals(receipt.getDocumentType())) return Mono.error(error("receipt_book_input", 400));
+        if (!"RECEIPT".equals(receipt.getDocumentType())) return Mono.empty();
+        if (id == null || id.isBlank()) return Mono.error(error("receipt_book_input", 400));
         return lock(receipt.getProjectId(), receipt.getTenantId(), id).flatMap(this::stock)
                 .flatMap(stock -> {
                     var view = stock.view();

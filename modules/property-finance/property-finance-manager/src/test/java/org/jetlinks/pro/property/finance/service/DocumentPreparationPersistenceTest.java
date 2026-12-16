@@ -367,9 +367,10 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                 .exchange()
                 .expectStatus()
                 .isBadRequest();
+        historicalPayment(bill, "50.00");
         var receipt =
                 new DocumentIssueInput(
-                        "RECEIPT", "company", input.buyer(), null, "只读预览", input.items());
+                        "RECEIPT", "company", input.buyer(), null, "只读预览", input.items(), "book");
         client.post()
                 .uri(path + "/receipts/_preview")
                 .bodyValue(receipt)
@@ -439,7 +440,8 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                         input.buyer(),
                         null,
                         "收据",
-                        List.of(item("RECEIVABLE", row.getId(), "20")));
+                        List.of(item("RECEIVABLE", row.getId(), "20")), "book");
+        historicalPayment(row, "20.00");
         assertEquals("RECEIPT", preview(receipt).documentType());
         assertEquals(
                 new BigDecimal("0.00"),

@@ -78,6 +78,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
         assertEquals(new BigDecimal("23.584906"), view.getIncomeExcludingTax());
         assertEquals("FULL", view.getTaxationCollectionMethod());
         reverse(full.document(), reversal(full.document(), "撤销全额票"));
+        historicalPayment(bills.findById(bill.getId()).block(WAIT), "10.00");
         var receipt = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
         issue(
                 submission(
@@ -87,7 +88,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                 receipt.buyer(),
                                 null,
                                 null,
-                                receipt.items())));
+                                receipt.items(), activeBook())));
         view = receivablePresentation.views(List.of(bill), "项目", false).block(WAIT).get(0);
         assertNull(view.getOutputTaxAmount());
         assertNull(view.getIncomeExcludingTax());
@@ -110,10 +111,11 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
     void ledgerSeparatesCurrentPaymentsFromIssueSnapshotAndExportsFrozenBusinessColumns()
             throws Exception {
         var bill = documentBill();
+        historicalPayment(bill, "10.00");
         var input = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
         var receiptInput =
                 new DocumentIssueInput(
-                        "RECEIPT", input.companyId(), input.buyer(), null, "台账备注", input.items());
+                        "RECEIPT", input.companyId(), input.buyer(), null, "台账备注", input.items(), activeBook());
         var receipt = issue(submission(receiptInput)).document();
         var snapshots = history.receiptSnapshots(project, page(0, 12)).contextWrite(fixture.allowed()).block(WAIT);
         assertEquals(1, snapshots.size());
@@ -126,13 +128,13 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                         .block(WAIT)
                         .getData()
                         .get(0);
-        assertEquals("UNPAID", before.getPaymentStatus());
-        assertEquals("UNPAID", before.getIssuePaymentStatus());
+        assertEquals("PARTIAL", before.getPaymentStatus());
+        assertEquals("PARTIAL", before.getIssuePaymentStatus());
         assertEquals("ISSUED", before.getStatus());
         cashier.collect(
                         project,
                         fixture.submission(
-                                fixture.input(bills.findById(bill.getId()).block(WAIT), "100.00")),
+                                fixture.input(bills.findById(bill.getId()).block(WAIT), "90.00")),
                         DATE)
                 .contextWrite(fixture.allowed())
                 .block(WAIT);
@@ -165,8 +167,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                         .getTotal());
         assertEquals("PAID", after.getPaymentStatus());
         assertEquals("100.00", after.getPaidAmount());
-        assertEquals("0.00", after.getIssuePaidAmount());
-        assertEquals("UNPAID", after.getIssuePaymentStatus());
+        assertEquals("10.00", after.getIssuePaidAmount());
+        assertEquals("PARTIAL", after.getIssuePaymentStatus());
         assertEquals("园区/1栋/101", after.getFullName());
         assertEquals("原物业服务", after.getSources().get(0).goodsName());
         assertEquals(receipt.getDocumentNumber(), after.getDocumentNumber());
@@ -187,7 +189,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
             assertEquals(
                     receipt.getDocumentNumber(), sheet.getRow(1).getCell(0).getStringCellValue());
             assertEquals("已收款", sheet.getRow(1).getCell(10).getStringCellValue());
-            assertEquals("未收款", sheet.getRow(1).getCell(12).getStringCellValue());
+            assertEquals("部分收款", sheet.getRow(1).getCell(12).getStringCellValue());
             assertEquals("台账备注", sheet.getRow(1).getCell(19).getStringCellValue());
         }
         bills.createUpdate().set("deleted", true).where("id", bill.getId()).execute().block(WAIT);
@@ -199,7 +201,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                         .get(0);
         assertEquals("UNKNOWN", unknown.getPaymentStatus());
         assertNull(unknown.getPaidAmount());
-        assertEquals("0.00", unknown.getIssuePaidAmount());
+        assertEquals("10.00", unknown.getIssuePaidAmount());
     }
 
     @Test
@@ -268,6 +270,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                                         item("RECEIVABLE", b.getId(), "20")))))
                         .document();
         var red = reverse(blue, reversal(blue, "已红冲"));
+        historicalPayment(bills.findById(a.getId()).block(WAIT), "5.00");
         var invoice = input(List.of(item("RECEIVABLE", a.getId(), "5")));
         var receipt =
                 issue(
@@ -278,7 +281,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                                 invoice.buyer(),
                                                 null,
                                                 null,
-                                                invoice.items())))
+                                                invoice.items(), activeBook())))
                         .document();
         reverse(receipt, reversal(receipt, "已作废"));
         var q = page(0, 1);
@@ -896,6 +899,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                 .where("id", b.getId())
                 .execute()
                 .block(WAIT);
+        historicalPayment(a, "20.00");
+        historicalPayment(bills.findById(b.getId()).block(WAIT), "10.00");
         var first = input(List.of(item("RECEIVABLE", a.getId(), "10")));
         var receipt =
                 issue(
@@ -906,7 +911,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                                 first.buyer(),
                                                 null,
                                                 null,
-                                                first.items())))
+                                                first.items(), activeBook())))
                         .document();
         var mixed =
                 input(
@@ -916,7 +921,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
         issue(
                 submission(
                         new DocumentIssueInput(
-                                "RECEIPT", "company", mixed.buyer(), null, null, mixed.items())));
+                                "RECEIPT", "company", mixed.buyer(), null, null, mixed.items(), activeBook())));
         var q = page(0, 1);
         var result =
                 history.query(project, "RECEIPT", q)

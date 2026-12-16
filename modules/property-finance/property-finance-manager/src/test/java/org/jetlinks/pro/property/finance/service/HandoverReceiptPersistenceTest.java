@@ -43,7 +43,7 @@ class HandoverReceiptPersistenceTest extends ReceiptVerificationPersistenceTest 
         var base = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
         var i =
                 new DocumentIssueInput(
-                        "RECEIPT", base.companyId(), base.buyer(), null, null, base.items());
+                        "RECEIPT", base.companyId(), base.buyer(), null, null, base.items(), activeBook());
         return issue(submission(i)).document();
     }
 

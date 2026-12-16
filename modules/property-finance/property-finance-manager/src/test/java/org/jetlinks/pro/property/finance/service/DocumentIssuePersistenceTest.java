@@ -39,9 +39,15 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                 .contextWrite(fixture.allowed()).block(WAIT);
         books.change(project, "BLANK_VOID", new ReceiptBookService.Command(id, 1L, null, "1", "1", null, "", "破损"))
                 .contextWrite(fixture.allowed()).block(WAIT);
-        var base = input(List.of(item("RECEIVABLE", documentBill().getId(), "50")));
-        var req = submission(new DocumentIssueInput("RECEIPT", base.companyId(), base.buyer(),
-                null, "", base.items(), id));
+        var bill = documentBill();
+        var base = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
+        var paper = new DocumentIssueInput("RECEIPT", base.companyId(), base.buyer(),
+                null, "", base.items(), id);
+        fixture.rejects(preparation.preview(project, paper, NOW), 409);
+        historicalPayment(bill, "50.00");
+        assertEquals("50.00", preview(paper).amount());
+        assertEquals("000002", books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0).next());
+        var req = submission(paper);
         var doc = issue(req).document();
         assertEquals("000002", doc.getDocumentNumber());
         assertEquals(doc.getId(), issue(req).document().getId());
@@ -70,6 +76,17 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                 null, null, null, "回收员", "", null)).contextWrite(fixture.allowed()).block(WAIT);
         assertEquals("RECOVERED", books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0).status());
     }
+    String activeBook() {
+        var active = books.options(project).contextWrite(fixture.allowed()).block(WAIT);
+        if (!active.isEmpty()) return active.get(0).id();
+        var cmd = new ReceiptBookService.Command(null, null, "PAPER", "000101", "000199", null, "", null);
+        books.change(project, "REGISTER", cmd).contextWrite(fixture.allowed()).block(WAIT);
+        var stock = books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0).book();
+        books.change(project, "TAKE", new ReceiptBookService.Command(stock.getId(), stock.getVersion(),
+                null, null, null, "测试员", "", null)).contextWrite(fixture.allowed()).block(WAIT);
+        return stock.getId();
+    }
+
     @Autowired DocumentReverseService reverse;
     @Autowired ReactiveRepository<DocumentEntity, String> documentRows;
     @Autowired ReactiveRepository<DocumentLineEntity, String> documentLines;
@@ -178,8 +195,9 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
     }
 
     @Test
-    void closedOperationDateBlocksReceiptVoidButOpenDayCanVoidUnpaidReceipt() {
+    void closedOperationDateBlocksReceiptVoidButOpenDayCanVoidReceipt() {
         var bill = documentBill();
+        historicalPayment(bill, "50.00");
         var invoice = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
         var input =
                 new DocumentIssueInput(
@@ -188,7 +206,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                         invoice.buyer(),
                         null,
                         invoice.remark(),
-                        invoice.items());
+                        invoice.items(), activeBook());
         var receipt = issue(submission(input)).document();
         var request = reversal(receipt, "误开收据");
         periods.close(project, NOW.toLocalDate()).contextWrite(fixture.allowed()).block(WAIT);
@@ -491,10 +509,11 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
     @Test
     void receiptVoidReleasesQuotaAndPreservesPayment() {
         var bill = documentBill();
+        historicalPayment(bill, "50.00");
         var invoice = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
         var receiptInput =
                 new DocumentIssueInput(
-                        "RECEIPT", "company", invoice.buyer(), null, "收据", invoice.items());
+                        "RECEIPT", "company", invoice.buyer(), null, "收据", invoice.items(), activeBook());
         var receipt = issue(submission(receiptInput)).document();
         assertEquals("ISSUED", receipt.getStatus());
         var voidInput = reversal(receipt, "错误收据");
@@ -507,7 +526,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
         assertEquals("VOIDED", reverse(second, reversal(second, "作废凭证不退款")).document().getStatus());
         assertEquals("VOIDED", documentRows.findById(second.getId()).block(WAIT).getStatus());
         assertEquals(
-                new BigDecimal("10.00"), bills.findById(bill.getId()).block(WAIT).getPaidAmount());
+                new BigDecimal("60.00"), bills.findById(bill.getId()).block(WAIT).getPaidAmount());
         assertEquals(
                 new BigDecimal("0.00"),
                 bills.findById(bill.getId()).block(WAIT).getInvoiceOccupiedAmount());
@@ -645,7 +664,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                         invoice.buyer(),
                         null,
                         null,
-                        List.of(item("RECEIVABLE", bill.getId(), "21")));
+                        List.of(item("RECEIVABLE", bill.getId(), "21")), activeBook());
         fixture.rejects(preparation.preview(project, receipt, NOW), 409);
         reverse(invoiceDoc, reversal(invoiceDoc, "退回额度"));
         var current = bills.findById(bill.getId()).block(WAIT);
@@ -656,7 +675,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                         item("RECEIVED", paid.lines().get(0).getId(), "10"))) {
             var r =
                     new DocumentIssueInput(
-                            "RECEIPT", "company", invoice.buyer(), null, null, List.of(item));
+                            "RECEIPT", "company", invoice.buyer(), null, null, List.of(item), activeBook());
             var doc = issue(submission(r)).document();
             assertEquals("VOIDED", reverse(doc, reversal(doc, "作废凭证")).document().getStatus());
         }
@@ -797,9 +816,10 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                 .expectBody()
                 .jsonPath("$.document.status")
                 .isEqualTo("SIMULATED_REVERSED");
+        historicalPayment(bills.findById(bill.getId()).block(WAIT), "50.00");
         var ri =
                 new DocumentIssueInput(
-                        "RECEIPT", "company", input.buyer(), null, null, input.items());
+                        "RECEIPT", "company", input.buyer(), null, null, input.items(), activeBook());
         var rp =
                 client.post()
                         .uri(path + "/receipts/_preview")

@@ -26,6 +26,7 @@ class ReceiptVerificationPersistenceTest extends DocumentIssuePersistenceTest {
 
     DocumentEntity receipt() {
         var bill = documentBill();
+        historicalPayment(bill, "50.00");
         var original = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
         var receipt =
                 new DocumentIssueInput(
@@ -34,7 +35,7 @@ class ReceiptVerificationPersistenceTest extends DocumentIssuePersistenceTest {
                         original.buyer(),
                         null,
                         original.remark(),
-                        original.items());
+                        original.items(), activeBook());
         return issue(submission(receipt)).document();
     }
 

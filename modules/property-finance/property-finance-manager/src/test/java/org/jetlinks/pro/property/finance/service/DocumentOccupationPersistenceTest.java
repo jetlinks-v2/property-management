@@ -106,6 +106,7 @@ class DocumentOccupationPersistenceTest extends DocumentSourcePersistenceTest {
     @Test
     void invoiceReceiptShareQuotaAndReplayCannotDoubleOccupyOrChangeRequest() {
         var bill = documentBill();
+        historicalPayment(bill, "100.00");
         var first = occupy("invoice-a", "INVOICE", "RECEIVABLE", bill.getId(), "80.00").block(WAIT);
         assertEquals(
                 first.get(0).getId(),
@@ -132,6 +133,7 @@ class DocumentOccupationPersistenceTest extends DocumentSourcePersistenceTest {
     @Test
     void twoDocumentsCompetingForSameBillCannotBothConsumeWholeQuota() {
         var bill = documentBill();
+        historicalPayment(bill, "100.00");
         var results =
                 Mono.zip(
                                 occupy(
@@ -286,6 +288,7 @@ class DocumentOccupationPersistenceTest extends DocumentSourcePersistenceTest {
     @Test
     void batchPrecheckAndSecondJournalFailureLeaveEverySourceUntouched() throws Exception {
         var bill = documentBill();
+        historicalPayment(bill, "100.00");
         var temporary = collect(input());
         var tempId = temporary.payment().getId();
         var refs =

@@ -174,16 +174,8 @@ public class DocumentStore {
         row.setReopenCount(previous == null ? 0 : previous.getReopenCount() + 1);
         row.setChannel("INVOICE".equals(view.documentType()) ? "SIMULATED" : "INTERNAL");
         row.setStatus("INVOICE".equals(view.documentType()) ? "SIMULATED_ISSUED" : "ISSUED");
-        // 模拟编号不伪装为税务发票号码；电子收据独立编号，不消费纸质票据分配池。
-        row.setDocumentNumber(
-                "INVOICE".equals(view.documentType())
-                        ? "SIM-" + id
-                        : "SJ"
-                                + java.time.LocalDateTime.parse(now)
-                                        .format(
-                                                java.time.format.DateTimeFormatter.ofPattern(
-                                                        "yyyyMMddHHmmssSSS"))
-                                + id.substring(0, 16).toUpperCase(Locale.ROOT));
+        // 内部唯一键跨项目去重；收据对外只使用票据本分配的纸质号码。
+        row.setDocumentNumber("INVOICE".equals(view.documentType()) ? "SIM-" + id : id);
         row.setCompanyId(view.companyId());
         row.setCompanyName(view.companyName());
         row.setSellerTaxNum(view.sellerTaxNum());
