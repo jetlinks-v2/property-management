@@ -136,7 +136,7 @@ class FundsPersistenceTest {
     @Autowired FinancialPeriodTestSupport periods;
 
     @Test
-    void newAdvanceRequiresBothBillingDatesBeforePreviewOrDirectSubmission() {
+    void standardAdvanceRequiresBothBillingDatesBeforePreviewOrDirectSubmission() {
         var input = input("TOPUP", "20.01");
         input.setStartDate(null);
         input.setEndDate(null);
@@ -153,6 +153,44 @@ class FundsPersistenceTest {
         rejects(service.preview(project, input, DATE), 400);
         assertEquals(0, entries.createQuery().where("projectId", project).count().block(WAIT));
         assertEquals(0, accounts.createQuery().where("projectId", project).count().block(WAIT));
+    }
+
+    @Test
+    void subjectAdvanceWithoutPeriodCreditsTheSameBalance() {
+        var input = input("TOPUP", "35.50");
+        input.setStandardId(null);
+        input.setSubjectId(setting.subjectId);
+        input.setStartDate(null);
+        input.setEndDate(null);
+        var first = run(input);
+        assertNull(first.entry().getCalcStartDate());
+        assertNull(first.entry().getCalcEndDate());
+        var second = run(input);
+        assertEquals(first.account().getId(), second.account().getId());
+        money("71.00", second.account().getBalance());
+    }
+
+    @Test
+    void subjectCollectionsAccumulateAcrossPeriodsAndKeepDepositsSeparate() {
+        var input = input("TOPUP", "100.01");
+        input.setStandardId(null);
+        input.setSubjectId(setting.subjectId);
+        var first = run(input);
+        input.setAmount(new BigDecimal("29.99"));
+        input.setStartDate("2024-03-01");
+        input.setEndDate("2024-03-31");
+        var second = run(input);
+        assertEquals(first.account().getId(), second.account().getId());
+        money("130.00", second.account().getBalance());
+        assertEquals("2024-03-01", second.entry().getCalcStartDate());
+        input.setType("DEPOSIT");
+        input.setStartDate(null);
+        input.setEndDate(null);
+        var deposit = run(input);
+        assertNotEquals(first.account().getId(), deposit.account().getId());
+        money("29.99", deposit.account().getBalance());
+        money("59.98", run(input).account().getBalance());
+        money("130.00", accounts.findById(first.account().getId()).block(WAIT).getBalance());
     }
 
     @Test

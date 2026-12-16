@@ -51,8 +51,8 @@ public class FundSourceService {
     }
 
     private Mono<Prepared> topup(String project, FundsInput input, boolean lock) {
-        if ("DEPOSIT".equals(input.getType()) && FundRules.blank(input.getStandardId()))
-            return deposit(project, input, lock);
+        if (FundRules.blank(input.getStandardId()))
+            return subjectTopup(project, input, lock);
         return current(
                         project,
                         input.getType(),
@@ -99,17 +99,17 @@ public class FundSourceService {
             throw error("setting_standard_unavailable", 409);
     }
 
-    /** 押金按已下发科目收取，不创建虚构标准；存入事实仍由同一余额账本原子写入。 */
-    private Mono<Prepared> deposit(String project, FundsInput input, boolean lock) {
+    /** 预收款和押金按项目已下发科目归集，计费期间仅记录在流水中。 */
+    private Mono<Prepared> subjectTopup(String project, FundsInput input, boolean lock) {
         return AssetsHolder.assertPermission(
                         AssetType.of("space"), input.getSpaceId(), CrudAssetPermission.save)
                 .then(archive.context(project, input.getSpaceId(), lock))
                 .flatMap(context -> collectionStandards
                         .issuedSubject(project, input.getSubjectId(), false)
-                        .flatMap(subject -> depositAccount(project, input, context, subject)));
+                        .flatMap(subject -> subjectAccount(project, input, context, subject)));
     }
 
-    private Mono<Prepared> depositAccount(
+    private Mono<Prepared> subjectAccount(
             String project, FundsInput input, PropertyHouseContext context, SubjectEntity subject) {
         if (!project.equals(context.house().projectId())
                 || !input.getSpaceId().equals(context.house().spaceId()))
@@ -137,7 +137,7 @@ public class FundSourceService {
                     return account;
                 }))
                 .map(account -> {
-                    // 空标准表示科目押金；旧版非空列保留，历史流水中的原标准快照不变。
+                    // 账户按科目归集，历史流水保留各自的快照。
                     account.setStandardId("");
                     account.setStandardName("");
                     account.setSubjectName(subject.getName());
@@ -278,6 +278,7 @@ public class FundSourceService {
                                     .map(
                                             account -> {
                                                 if (account.getBalance().signum() > 0
+                                                        && !FundRules.blank(account.getStandardId())
                                                         && !standardId.equals(
                                                                 account.getStandardId()))
                                                     throw error("fund_standard_conflict", 409);
