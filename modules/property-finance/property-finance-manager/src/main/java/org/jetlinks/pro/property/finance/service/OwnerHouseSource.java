@@ -4,20 +4,19 @@ import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
 
-import org.jetlinks.pro.assets.AssetType;
-import org.jetlinks.pro.assets.AssetsHolder;
-import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.archive.PropertyOwnerHouse;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectOptionsCommand;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.springframework.stereotype.Component;
 
-import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.List;
+import java.util.stream.Collectors;
 
-/** 跨服务只读本人房屋，并与当前应用组织读取范围取交集；不退回手机号或全量目录。 */
+/** 跨服务只读本人房屋，并与当前应用授权项目取交集；不退回手机号或全量目录。 */
 @Component
 @RequiredArgsConstructor
 public class OwnerHouseSource {
@@ -35,24 +34,25 @@ public class OwnerHouseSource {
                                 .switchIfEmpty(Mono.error(error("house_source_unavailable", 503)))
                                 .flatMap(support -> support.execute(command))
                                 .switchIfEmpty(Mono.error(error("house_source_unavailable", 503))))
-                // 本人关联不能代替应用授权：应用只能看到其授权项目内的本人房屋。
-                .flatMap(
-                        rows ->
-                                AssetsHolder.currentReactive()
-                                        .switchIfEmpty(Mono.error(error("permission_denied", 403)))
-                                        .flatMap(
-                                                holder ->
-                                                        holder.filter(
-                                                                        Flux.fromIterable(rows),
-                                                                        AssetType.of(
-                                                                                "organization"),
-                                                                        row ->
-                                                                                row.context()
-                                                                                        .house()
-                                                                                        .projectId(),
-                                                                        false,
-                                                                        CrudAssetPermission.read)
-                                                                .collectList()));
+                .flatMap(this::authorizedRooms);
+    }
+
+    // projectId 是空间根节点。基础项目命令统一检查绑定组织和根节点的读取权限。
+    private Mono<List<PropertyOwnerHouse>> authorizedRooms(List<PropertyOwnerHouse> rows) {
+        if (rows.isEmpty()) return Mono.just(List.of());
+        var roots = rows.stream()
+                .map(row -> row.context().house().projectId())
+                .collect(Collectors.toSet());
+        return CommandSupportManagerProviders.getCommandSupport(
+                        QueryPropertyProjectOptionsCommand.SERVICE_ID)
+                .switchIfEmpty(Mono.error(error("project_source_unavailable", 503)))
+                .flatMapMany(support -> support.execute(new QueryPropertyProjectOptionsCommand()))
+                .map(PropertyProjectInfo::id)
+                .filter(roots::contains)
+                .collect(Collectors.toSet())
+                .map(allowed -> rows.stream()
+                        .filter(row -> allowed.contains(row.context().house().projectId()))
+                        .toList());
     }
 
     public Mono<PropertyOwnerHouse> require(String project, String space) {

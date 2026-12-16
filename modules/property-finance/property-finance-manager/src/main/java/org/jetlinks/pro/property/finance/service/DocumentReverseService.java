@@ -249,6 +249,7 @@ public class DocumentReverseService {
                                     .set("tenantId", blue.getTenantId())
                                     .set("status", after);
                     if (invoice) update.set("reverseDocumentId", red.getId());
+                    else update.set("maintenanceReason", reason);
                     return update.where("id", blue.getId())
                             .and("version", blue.getVersion())
                             .and("status", blue.getStatus())

@@ -3,6 +3,7 @@ package org.jetlinks.pro.property.finance.service;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.property.finance.overview.OverviewResult;
 
 import org.hswebframework.ezorm.rdb.executor.SqlRequests;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
@@ -111,20 +112,17 @@ public class ReceivedReportService {
                                                                                                     false)
                                                                                             .netAmount()))
                                                             .collectList()
-                                                            .map(
-                                                                    rows ->
-                                                                            new org.jetlinks.pro
-                                                                                    .property
-                                                                                    .finance
-                                                                                    .overview
-                                                                                    .OverviewResult
-                                                                                    .Cash(
-                                                                                    ReceivedReportAmounts
-                                                                                            .of(
-                                                                                                    summary,
-                                                                                                    false),
-                                                                                    rows,
-                                                                                    grain)));
+                                                .flatMap(rows -> select(p.sql(),
+                                                        "select \"methodText\", sum(amount) as income from "
+                                                                + p.sql().source()
+                                                                + " where amount > 0 group by \"methodText\" order by income desc",
+                                                        List.of())
+                                                        .map(r -> new OverviewResult.Channel(text(r, "methodText"),
+                                                                Objects.toString(r.get("income"), "0.00")))
+                                                        .collectList()
+                                                        .map(channels -> new OverviewResult.Cash(
+                                                                ReceivedReportAmounts.of(summary, false),
+                                                                rows, grain, channels))));
                         });
     }
 
@@ -135,7 +133,7 @@ public class ReceivedReportService {
                         p ->
                                 select(
                                                 p.sql(),
-                                                "select " + SUMS + " from " + p.sql().source(),
+                                                "select " + SUMS + " from " + p.sql().source() + " where amount > 0",
                                                 List.of())
                                         .single()
                                         .map(row -> ReceivedReportAmounts.of(row, false)));

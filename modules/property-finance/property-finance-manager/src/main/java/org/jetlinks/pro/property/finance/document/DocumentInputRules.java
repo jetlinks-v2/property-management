@@ -40,7 +40,8 @@ public class DocumentInputRules {
                 buyer,
                 invoiceType,
                 text(input.remark(), 1000, false, "document_input_invalid"),
-                items);
+                items,
+                invoice ? null : text(input.receiptBookId(), 64, false, "document_input_invalid"));
     }
 
     private DocumentIssueInput.Buyer buyer(

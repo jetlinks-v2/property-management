@@ -29,6 +29,7 @@ public class DocumentRecordService {
     private final DocumentQueryScope visibility;
     private final DocumentStore store;
     private final ReactiveRepository<DocumentEntity, String> documents;
+    private final ReactiveRepository<DocumentLineEntity, String> documentLines;
     private final ReactiveRepository<DocumentOperationEntity, String> operations;
     private final ReactiveRepository<ReceivableEntity, String> bills;
     private final ReactiveRepository<PaymentAllocationEntity, String> paymentLines;
@@ -79,59 +80,43 @@ public class DocumentRecordService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Mono<List<DocumentLedgerRow>> exportData(
             String project, String type, QueryParamEntity input) {
+        return filtered(project, type, input).flatMap(this::rows);
+    }
+
+    private Mono<List<DocumentEntity>> filtered(String project, String type, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
                 .then(TenantHolder.currentId().defaultIfEmpty(""))
-                .flatMap(
-                        tenant ->
-                                visibility
-                                        .documents(project)
-                                        .flatMap(
-                                                permitted -> {
-                                                    DocumentStore.validateType(type);
-                                                    var q = page(input);
-                                                    q.setPaging(false);
-                                                    q.toNestQuery(
-                                                            n ->
-                                                                    n.and("projectId", project)
-                                                                            .and("tenantId", tenant)
-                                                                            .and(
-                                                                                    "documentType",
-                                                                                    type)
-                                                                            .and("deleted", false)
-                                                                            .accept(permitted));
-                                                    return documents
-                                                            .createQuery()
-                                                            .setParam(q)
-                                                            .count()
-                                                            .flatMap(
-                                                                    count -> {
-                                                                        if (count > 10000)
-                                                                            return Mono.error(
-                                                                                    FinanceScope
-                                                                                            .error(
-                                                                                                    "report_export_limit",
-                                                                                                    400));
-                                                                        return documents
-                                                                                .createQuery()
-                                                                                .setParam(q)
-                                                                                .fetch()
-                                                                                .take(10001)
-                                                                                .collectList()
-                                                                                .flatMap(
-                                                                                        found ->
-                                                                                                found
-                                                                                                                        .size()
-                                                                                                                > 10000
-                                                                                                        ? Mono
-                                                                                                                .error(
-                                                                                                                        FinanceScope
-                                                                                                                                .error(
-                                                                                                                                        "report_export_limit",
-                                                                                                                                        400))
-                                                                                                        : rows(
-                                                                                                                found));
-                                                                    });
-                                                }));
+                .flatMap(tenant -> visibility.documents(project).flatMap(permitted -> {
+                    DocumentStore.validateType(type);
+                    var q = page(input);
+                    q.setPaging(false);
+                    q.toNestQuery(n -> n.and("projectId", project).and("tenantId", tenant)
+                            .and("documentType", type).and("deleted", false).accept(permitted));
+                    return documents.createQuery().setParam(q).fetch().take(10001).collectList()
+                            .map(found -> {
+                                if (found.size() > 10000) throw FinanceScope.error("report_export_limit", 400);
+                                return found;
+                            });
+                }));
+    }
+
+    // 查改和合计只取开具时快照。整票权限已在 filtered 中应用，分批读行避免逐张回查实时余额。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Mono<List<DocumentLedgerRow>> receiptSnapshots(String project, QueryParamEntity input) {
+        return filtered(project, "RECEIPT", input)
+                .flatMapMany(Flux::fromIterable).buffer(250)
+                .concatMap(batch -> documentLines.createQuery()
+                        .where("projectId", project).and("deleted", false)
+                        .in("documentId", batch.stream().map(DocumentEntity::getId).toList())
+                        .fetch().sort(Comparator.comparing(DocumentLineEntity::getLineIndex))
+                        .collect(Collectors.groupingBy(DocumentLineEntity::getDocumentId))
+                        .flatMapMany(grouped -> Flux.fromIterable(batch).map(document -> {
+                            var detail = store.view(document, grouped.get(document.getId()));
+                            var row = snapshot(detail);
+                            row.setSources(null);
+                            return row;
+                        })))
+                .collectList();
     }
 
     private Mono<List<DocumentLedgerRow>> rows(List<DocumentEntity> rows) {
@@ -140,7 +125,7 @@ public class DocumentRecordService {
                 .collectList();
     }
 
-    private Mono<DocumentLedgerRow> row(DocumentStore.Detail detail) {
+    private DocumentLedgerRow snapshot(DocumentStore.Detail detail) {
         var row = new DocumentLedgerRow();
         org.springframework.beans.BeanUtils.copyProperties(detail.document(), row);
         var snapshots = detail.lines().stream().map(DocumentStore.Line::snapshot).toList();
@@ -188,6 +173,15 @@ public class DocumentRecordService {
         row.setIssuePaidAmount(knownIssuePayment ? paid.toPlainString() : null);
         row.setIssuePaymentStatus(
                 knownBasis && knownIssuePayment ? paymentStatus(paid, allowed) : "UNKNOWN");
+        return row;
+    }
+
+    private Mono<DocumentLedgerRow> row(DocumentStore.Detail detail) {
+        var row = snapshot(detail);
+        var snapshots = row.getSources();
+        var allowed = snapshots.stream().map(l -> l.allowedAmount() == null
+                ? BigDecimal.ZERO : new BigDecimal(l.allowedAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        boolean knownBasis = snapshots.stream().allMatch(l -> l.allowedAmount() != null);
         // 实时金额只读本财务来源事实，不重新读取税配置；损坏或缺失来源保持UNKNOWN。
         return Flux.fromIterable(snapshots)
                 .concatMap(
@@ -378,7 +372,12 @@ public class DocumentRecordService {
         var result = new ArrayList<Term>();
         if (terms == null) return result;
         for (var term : terms) {
-            if ("paymentStatus".equals(term.getColumn())) {
+            if ("documentNumber".equals(term.getColumn()) && Set.of("eq", "like").contains(Objects.toString(term.getTermType(), "eq"))) {
+                var filter = SqlTerm.of("coalesce(paper_number, document_number) "
+                        + ("like".equals(term.getTermType()) ? "like" : "=") + " ?", term.getValue());
+                filter.setType(term.getType());
+                result.add(filter);
+            } else if ("paymentStatus".equals(term.getColumn())) {
                 var filter = paymentFilter(term);
                 filter.setType(term.getType());
                 result.add(filter);

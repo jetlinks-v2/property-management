@@ -20,6 +20,7 @@ import javax.persistence.*;
 @Table(
         name = "pm_fin_document",
         indexes = {
+            @Index(name = "uk_fin_receipt_paper", columnList = "tenantId,projectId,paperNumber", unique = true),
             @Index(name = "idx_pm_fin_doc_project", columnList = "projectId,documentType,issuedAt"),
             @Index(name = "uk_pm_fin_doc_number", columnList = "documentNumber", unique = true),
             @Index(
@@ -49,6 +50,21 @@ public class DocumentEntity extends FinanceEntity {
 
     @Column(length = 80, nullable = false)
     private String documentNumber;
+
+    /** 纸质票号在项目内唯一。系统流水号仍保留原有的全局唯一约束。 */
+    @Column(length = 64)
+    private String receiptBookId;
+    @Column(length = 80)
+    private String receiptBookCode;
+    @Column(length = 15)
+    private String paperNumber;
+    @Column
+    private Boolean printed;
+    @Column
+    private Integer printCount;
+    @Column(length = 500)
+    private String maintenanceReason;
+
 
     @Column(length = 64)
     private String originalDocumentId;

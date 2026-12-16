@@ -9,7 +9,13 @@ public record DocumentIssueInput(
         Buyer buyer,
         String invoiceType,
         String remark,
-        List<Item> items) {
+        List<Item> items,
+        String receiptBookId) {
+    public DocumentIssueInput(String documentType, String companyId, Buyer buyer,
+                              String invoiceType, String remark, List<Item> items) {
+        this(documentType, companyId, buyer, invoiceType, remark, items, null);
+    }
+
     public record Buyer(
             String name,
             String taxNum,

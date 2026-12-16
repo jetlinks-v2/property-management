@@ -14,7 +14,10 @@ import org.jetlinks.pro.assets.impl.DynamicCustomDimensionAssetsHolder;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
+import org.jetlinks.pro.property.base.command.QueryPropertyProjectOptionsCommand;
+import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -65,7 +68,7 @@ class OwnerHouseSourceTest {
                                             SimpleDimensionType.of("test"),
                                             "app-role",
                                             type,
-                                            "project-a",
+                                            "org-1",
                                             CrudAssetPermission.read.getMask(),
                                             null));
                         });
@@ -90,24 +93,42 @@ class OwnerHouseSourceTest {
         return Context.of(AssetsHolder.class, holder, Authentication.class, auth);
     }
 
+    private void directory(MockedStatic<CommandSupportManagerProviders> commands) {
+        var projects = mock(CommandSupport.class);
+        commands.when(() -> CommandSupportManagerProviders.getCommandSupport(
+                        QueryPropertyProjectOptionsCommand.SERVICE_ID))
+                .thenReturn(Mono.just(projects));
+        // 模拟基础项目命令按组织授权返回根节点。同一组织绑定两个项目，另一个组织不可读。
+        when(projects.execute(any(QueryPropertyProjectOptionsCommand.class)))
+                .thenReturn(AssetsHolder.filterAssets(
+                        Flux.just(
+                                new PropertyProjectInfo("project-a", "甲", "org-1"),
+                                new PropertyProjectInfo("project-c", "丙", "org-1"),
+                                new PropertyProjectInfo("project-b", "乙", "org-2")),
+                        AssetType.of("organization"), PropertyProjectInfo::organizationId,
+                        CrudAssetPermission.read));
+    }
+
     @Test
     void ownRoomsAreIntersectedWithCurrentApplicationProjects() {
         when(scope.current()).thenReturn(Mono.just("charge-a"));
         when(support.execute(any(QueryCurrentPropertyHousesCommand.class)))
                 .thenReturn(
                         Mono.just(
-                                List.of(room("project-a", "room-a"), room("project-b", "room-b"))));
+                                List.of(room("project-a", "room-a"), room("project-b", "room-b"),
+                                        room("project-c", "room-c"), room("org-1", "unbound"))));
         try (var commands = mockStatic(CommandSupportManagerProviders.class)) {
             commands.when(
                             () ->
                                     CommandSupportManagerProviders.getCommandSupport(
                                             QueryCurrentPropertyHousesCommand.SERVICE_ID))
                     .thenReturn(Mono.just(support));
+            directory(commands);
             StepVerifier.create(source.rooms(null, null).contextWrite(assets(true)))
                     .assertNext(
                             rooms ->
                                     assertEquals(
-                                            List.of("room-a"),
+                                            List.of("room-a", "room-c"),
                                             rooms.stream()
                                                     .map(r -> r.context().house().spaceId())
                                                     .toList()))
@@ -136,6 +157,7 @@ class OwnerHouseSourceTest {
                                     CommandSupportManagerProviders.getCommandSupport(
                                             QueryCurrentPropertyHousesCommand.SERVICE_ID))
                     .thenReturn(Mono.just(support));
+            directory(commands);
             StepVerifier.create(source.rooms(null, null).contextWrite(assets(false)))
                     .assertNext(rooms -> assertTrue(rooms.isEmpty()))
                     .verifyComplete();

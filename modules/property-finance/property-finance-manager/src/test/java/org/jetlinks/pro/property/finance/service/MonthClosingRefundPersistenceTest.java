@@ -109,6 +109,7 @@ class MonthClosingRefundPersistenceTest extends HandoverRefundPersistenceTest {
         MonthClosingSources.class,
         AccountingCalendarService.class,
         AccountingCalendarRules.class,
+        ReceiptBookService.class,
         DocumentStore.class
     })
     @ImportAutoConfiguration(JacksonAutoConfiguration.class)

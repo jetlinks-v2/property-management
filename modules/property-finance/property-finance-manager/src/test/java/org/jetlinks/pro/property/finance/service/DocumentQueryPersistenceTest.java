@@ -115,6 +115,11 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                 new DocumentIssueInput(
                         "RECEIPT", input.companyId(), input.buyer(), null, "台账备注", input.items());
         var receipt = issue(submission(receiptInput)).document();
+        var snapshots = history.receiptSnapshots(project, page(0, 12)).contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(1, snapshots.size());
+        assertEquals(receipt.getDocumentNumber(), snapshots.get(0).getDocumentNumber());
+        assertEquals(0, receipt.getAmount().compareTo(snapshots.get(0).getAmount()));
+        assertNotNull(snapshots.get(0).getIssuePaidAmount());
         var before =
                 history.ledger(project, "RECEIPT", page(0, 12))
                         .contextWrite(fixture.allowed())

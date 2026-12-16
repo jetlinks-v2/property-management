@@ -27,7 +27,13 @@ public record OverviewResult(
     public record TrendPoint(
             String period, String incomeAmount, String refundAmount, String netAmount) {}
 
-    public record Cash(ReceivedReportAmounts summary, List<TrendPoint> trend, String grain) {}
+    public record Channel(String name, String amount) {}
+
+    public record Cash(ReceivedReportAmounts summary, List<TrendPoint> trend, String grain, List<Channel> channels) {
+        public Cash(ReceivedReportAmounts summary, List<TrendPoint> trend, String grain) {
+            this(summary, trend, grain, List.of());
+        }
+    }
 
     public record Balance(String type, String subjectId, String subjectName, String amount) {}
 

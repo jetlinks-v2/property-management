@@ -31,6 +31,7 @@ public class DocumentStore {
     private final ReactiveRepository<DocumentLineEntity, String> lines;
     private final ReactiveRepository<DocumentOperationEntity, String> operations;
     private final ObjectMapper mapper;
+    private final ReceiptBookService receiptBooks;
 
     Mono<DocumentEntity> find(String project, String type, String id, String tenant, boolean lock) {
         if (id == null || id.isBlank() || id.length() > 64)
@@ -88,6 +89,7 @@ public class DocumentStore {
     }
 
     Detail view(DocumentEntity document, List<DocumentLineEntity> rows) {
+        if (document.getPaperNumber() != null) document.setDocumentNumber(document.getPaperNumber());
         return new Detail(
                 document,
                 decode(document.getBuyerJson(), DocumentIssueInput.Buyer.class),
@@ -208,8 +210,8 @@ public class DocumentStore {
             line.setSourceSnapshotJson(source.snapshotJson());
             frozen.add(line);
         }
-        return documents
-                .insert(row)
+        return receiptBooks.allocate(row, prepared.input().receiptBookId(), auth)
+                .then(Mono.defer(() -> documents.insert(row)))
                 .thenMany(Flux.fromIterable(frozen).concatMap(lines::insert))
                 .then()
                 .then(
@@ -223,7 +225,7 @@ public class DocumentStore {
                                 row.getStatus(),
                                 row.getRemark(),
                                 auth))
-                .thenReturn(view(row, frozen));
+                .then(Mono.fromSupplier(() -> view(row, frozen)));
     }
 
     Mono<DocumentEntity> insertRed(

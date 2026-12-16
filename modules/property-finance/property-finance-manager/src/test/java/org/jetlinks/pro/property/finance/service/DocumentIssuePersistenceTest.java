@@ -26,6 +26,50 @@ import java.util.*;
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
     @Autowired DocumentIssueService issue;
+    @Autowired ReceiptBookService books;
+    @Autowired ReceiptMaintenanceService maintenance;
+
+    @Test
+    void paperBookNumbersPrintAndVoidAreTransactional() {
+        var register = new ReceiptBookService.Command(null, null, "TEST-BOOK", "000001", "000002", null, "", null);
+        books.change(project, "REGISTER", register).contextWrite(fixture.allowed()).block(WAIT);
+        var stock = books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0);
+        var id = stock.book().getId();
+        books.change(project, "TAKE", new ReceiptBookService.Command(id, 0L, null, null, null, "测试员", "", null))
+                .contextWrite(fixture.allowed()).block(WAIT);
+        books.change(project, "BLANK_VOID", new ReceiptBookService.Command(id, 1L, null, "1", "1", null, "", "破损"))
+                .contextWrite(fixture.allowed()).block(WAIT);
+        var base = input(List.of(item("RECEIVABLE", documentBill().getId(), "50")));
+        var req = submission(new DocumentIssueInput("RECEIPT", base.companyId(), base.buyer(),
+                null, "", base.items(), id));
+        var doc = issue(req).document();
+        assertEquals("000002", doc.getDocumentNumber());
+        assertEquals(doc.getId(), issue(req).document().getId());
+        var used = books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0);
+        assertEquals("EXHAUSTED", used.status());
+        assertEquals(1L, used.voided());
+        assertEquals(1L, used.issued());
+        assertNull(used.next());
+        var target = new ReceiptMaintenanceService.Target(doc.getId(), doc.getVersion());
+        maintenance.printed(project, target).contextWrite(fixture.allowed()).block(WAIT);
+        var printed = documentRows.findById(doc.getId()).block(WAIT);
+        assertTrue(printed.getPrinted());
+        assertEquals(1, printed.getPrintCount());
+        var reset = new ReceiptMaintenanceService.Batch(UUID.randomUUID().toString(),
+                List.of(new ReceiptMaintenanceService.Target(doc.getId(), printed.getVersion())), "打印卡纸");
+        maintenance.batch(project, reset, false).contextWrite(fixture.allowed()).block(WAIT);
+        var pending = documentRows.findById(doc.getId()).block(WAIT);
+        assertFalse(pending.getPrinted());
+        var cancel = new ReceiptMaintenanceService.Batch(UUID.randomUUID().toString(),
+                List.of(new ReceiptMaintenanceService.Target(doc.getId(), pending.getVersion())), "误开");
+        maintenance.batch(project, cancel, true).contextWrite(fixture.allowed()).block(WAIT);
+        var finished = books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0);
+        assertEquals(2L, finished.voided());
+        assertEquals(0L, finished.remaining());
+        books.change(project, "RECOVER", new ReceiptBookService.Command(id, finished.book().getVersion(),
+                null, null, null, "回收员", "", null)).contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals("RECOVERED", books.query(project).contextWrite(fixture.allowed()).block(WAIT).get(0).status());
+    }
     @Autowired DocumentReverseService reverse;
     @Autowired ReactiveRepository<DocumentEntity, String> documentRows;
     @Autowired ReactiveRepository<DocumentLineEntity, String> documentLines;
@@ -942,6 +986,9 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
     @Import({
         DocumentPreparationPersistenceTest.Config.class,
         DocumentOccupationLedger.class,
+        ReceiptBookService.class,
+        ReceiptMaintenanceService.class,
+        BillingJobProperties.class,
         DocumentStore.class,
         DocumentIssueService.class,
         DocumentReverseService.class

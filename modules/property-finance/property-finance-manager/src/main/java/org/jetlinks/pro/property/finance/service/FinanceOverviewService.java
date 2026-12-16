@@ -67,7 +67,7 @@ public class FinanceOverviewService {
                                                                                                                             received.overviewHandover(
                                                                                                                                             input
                                                                                                                                                     .cash(
-                                                                                                                                                            true))
+                                                                                                                                                            false))
                                                                                                                                     .map(
                                                                                                                                             handover ->
                                                                                                                                                     new OverviewResult(
