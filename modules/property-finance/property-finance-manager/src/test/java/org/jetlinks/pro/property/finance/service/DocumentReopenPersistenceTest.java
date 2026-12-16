@@ -27,7 +27,7 @@ class DocumentReopenPersistenceTest extends DocumentIssuePersistenceTest {
     @Autowired DocumentReopenService reopen;
 
     DocumentEntity blue() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         return issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "100")))))
                 .document();
     }
@@ -377,7 +377,7 @@ class DocumentReopenPersistenceTest extends DocumentIssuePersistenceTest {
     @Test
     void differentialVoucherAndTaxSurviveReplacementAndInitialIssueExpiryDoesNotBlockReopen() {
         maximum(2);
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var voucher =
                 new DocumentIssueInput.DifferenceVoucher(
                         "09",

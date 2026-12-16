@@ -115,19 +115,21 @@ public class DocumentPreparationService {
         var amount = BigDecimal.ZERO;
         var tax = BigDecimal.ZERO;
         var net = BigDecimal.ZERO;
-        var scenes = new HashSet<String>();
         for (int index = 0; index < rows.size(); index++) {
             var source = rows.get(index);
-            // 押金不参与新开票或新开收据；历史票据的读取和释放仍保留原快照。
-            if (source.fund() != null && !"ADVANCE".equals(source.fund().account().getType()))
-                throw error("document_deposit_not_allowed", 400);
+            if ("INVOICE".equals(input.documentType()) && source.fund() != null) {
+                if (!"ADVANCE".equals(source.fund().account().getType()))
+                    throw error("document_deposit_not_allowed", 400);
+                if (source.standardId() == null)
+                    throw error("document_source_snapshot_invalid", 409);
+            }
             var item = input.items().get(index);
             assertCompatible(input, first, source);
             var gross = rules.amount(item.amount(), false);
             var credit = credits.getOrDefault(source.canonical(), BigDecimal.ZERO);
             if (credit.signum() < 0 || credit.compareTo(source.occupiedAmount()) > 0)
                 throw error("document_occupation_conflict", 409);
-            var available = source.availableFor(input.documentType()).add(credit);
+            var available = source.issuableAmount(credit);
             if (gross.compareTo(available) > 0) throw error("document_quota_insufficient", 409);
             if (!reopen
                     && "INVOICE".equals(input.documentType())
@@ -140,21 +142,13 @@ public class DocumentPreparationService {
                             source.tax().taxRate(),
                             item.collectionMethod(),
                             item.differenceAmount());
-            lines.add(line(source, item, calculated, available, source.paidFor(input.documentType())));
+            lines.add(line(source, item, calculated, available, source.collectedAmount()));
             markers.add(marker(source));
             amount = amount.add(gross);
             tax = tax.add(calculated.taxAmount());
             net = net.add(calculated.netAmount());
-            scenes.add(
-                    source.paidAmount().signum() == 0
-                            ? "BEFORE_PAYMENT"
-                            : source.paidAmount().compareTo(source.allowedAmount()) >= 0
-                                    ? "AFTER_PAYMENT"
-                                    : "MIXED");
         }
         rules.amount(amount.toPlainString(), false);
-        String scene = "RECEIPT".equals(input.documentType()) ? "AFTER_PAYMENT"
-                : scenes.size() == 1 ? scenes.iterator().next() : "MIXED";
         // 来源版本、可用额度、冻结快照、规则及业务日全部进入指纹；不信任客户端传回的税额。
         var token =
                 PaymentRules.digest(
@@ -176,7 +170,7 @@ public class DocumentPreparationService {
                         first.customerName(),
                         input.buyer(),
                         input.invoiceType(),
-                        scene,
+                        "AFTER_PAYMENT",
                         now.toLocalDate().toString(),
                         amount.toPlainString(),
                         tax.toPlainString(),

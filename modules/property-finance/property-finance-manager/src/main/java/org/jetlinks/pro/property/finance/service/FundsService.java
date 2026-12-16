@@ -333,6 +333,11 @@ public class FundsService {
             return Mono.error(error("fund_preview_expired", 409));
         var a = p.source();
         a.setCompanyName(config.company().getCompanyName());
+        if ("TOPUP".equals(i.getAction()) && FundRules.blank(i.getStandardId())) {
+            var snapshot = com.alibaba.fastjson.JSON.parseObject(a.getDocumentSnapshotJson());
+            snapshot.put("sellerTaxNum", config.company().getTaxNumber());
+            a.setDocumentSnapshotJson(snapshot.toJSONString());
+        }
         if (p.target() != null) p.target().setCompanyName(a.getCompanyName());
         var signed = "TOPUP".equals(i.getAction()) ? i.getAmount() : i.getAmount().negate();
         var cash =

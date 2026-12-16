@@ -277,6 +277,12 @@ class DocumentSourcePersistenceTest extends TemporaryPersistenceTest {
         assertEquals(new BigDecimal("40.00"), source.paymentLines().get(0).getRefundedAmount());
     }
 
+    ReceivableEntity paidDocumentBill() {
+        var row = documentBill();
+        historicalPayment(row, "100.00");
+        return bills.findById(row.getId()).block(WAIT);
+    }
+
     ReceivableEntity documentBill() {
         var row = fixture.bill("document");
         var snapshot = JSON.parseObject(row.getSnapshotJson());

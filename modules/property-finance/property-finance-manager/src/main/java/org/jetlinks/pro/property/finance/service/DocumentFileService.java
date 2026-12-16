@@ -34,7 +34,6 @@ public class DocumentFileService {
                 List.of(
                         "number",
                         "status",
-                        "scene",
                         "source",
                         "house",
                         "customer",
@@ -61,7 +60,7 @@ public class DocumentFileService {
                         "rule");
         var labels =
                 List.of(
-                        "票据号", "票据状态", "开具场景", "来源类型", "房屋", "收费对象", "购方抬头", "开具公司", "科目", "计费期间",
+                        "票据号", "票据状态", "来源类型", "房屋", "收费对象", "购方抬头", "开具公司", "科目", "计费期间",
                         "当前收款状态", "当前已收金额", "开具时收款状态", "开具时已收金额", "开具金额", "税额", "不含税金额", "开具时间",
                         "开具人", "备注", "收费标准", "税目", "税率", "征收方式", "扣除金额", "抬头类型", "开具规则");
         var names = new LinkedHashMap<String, String>();
@@ -103,7 +102,6 @@ public class DocumentFileService {
         var v = new LinkedHashMap<String, String>();
         v.put("number", r.getDocumentNumber());
         v.put("status", label(r.getStatus(), locale));
-        v.put("scene", label(r.getIssueScene(), locale));
         v.put("source", label(r.getSourceType(), locale));
         v.put("house", r.getFullName());
         v.put("customer", r.getCustomerName());

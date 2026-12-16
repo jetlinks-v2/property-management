@@ -222,7 +222,7 @@ class DocumentOccupationPersistenceTest extends DocumentSourcePersistenceTest {
 
     @Test
     void journalInsertFailureRollsBackCounterAndReleaseFailureRollsBackJournal() throws Exception {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var constraint = "occupation_" + UUID.randomUUID().toString().replace("-", "");
         sql(
                 "ALTER TABLE pm_fin_document_occupation ADD CONSTRAINT "

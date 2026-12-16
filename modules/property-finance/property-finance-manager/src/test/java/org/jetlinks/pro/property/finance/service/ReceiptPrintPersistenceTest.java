@@ -164,7 +164,7 @@ class ReceiptPrintPersistenceTest extends DocumentQueryPersistenceTest {
                 .expectErrorMatches(e -> TaxItemPersistenceTest.status(e, 404))
                 .verify(WAIT);
         var invoice =
-                issue(submission(input(List.of(item("RECEIVABLE", documentBill().getId(), "1")))))
+                issue(submission(input(List.of(item("RECEIVABLE", paidDocumentBill().getId(), "1")))))
                         .document();
         fixture.rejects(printing.pdf(project, invoice.getId()), 404);
         var authority = new CarryForwardAuthorityTest();

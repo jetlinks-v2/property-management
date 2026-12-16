@@ -136,10 +136,10 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void closedOperationDateBlocksNewIssueButRestoresSuccessfulOriginal() {
-        var firstBill = documentBill();
+        var firstBill = paidDocumentBill();
         var first = submission(input(List.of(item("RECEIVABLE", firstBill.getId(), "50"))));
         var saved = issue(first);
-        var nextBill = documentBill();
+        var nextBill = paidDocumentBill();
         var next = submission(input(List.of(item("RECEIVABLE", nextBill.getId(), "50"))));
         periods.close(project, NOW.toLocalDate()).contextWrite(fixture.allowed()).block(WAIT);
         FinancialPeriodTestSupport.rejectsClosed(
@@ -154,7 +154,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void closedOperationDateBlocksRedButOpenDayCanReverseHistoricalInvoice() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var saved = issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))));
         var request = reversal(saved.document(), "跨期纠正");
         bills.createUpdate()
@@ -229,7 +229,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void successfulReverseRecoversAfterItsOperationPeriodCloses() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))))
                         .document();
@@ -245,7 +245,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void openOperationDayCanIssueForHistoricalClosedReceivable() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         bills.createUpdate()
                 .set("financialClosed", true)
                 .where("id", bill.getId())
@@ -271,7 +271,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void previewDoesNotInitializeFinancialPeriodAndFailedIssueRollsBackInitialization() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var input = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
         var before = periodRows.createQuery().where("projectId", project).count().block(WAIT);
         preview(input);
@@ -288,7 +288,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void successfulRequestCanRecoverAfterItsOwnOccupationAndAcrossDayWithoutLiveCustomer() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var request = submission(input(List.of(item("RECEIVABLE", bill.getId(), "100"))));
         var first = issue(request);
         assertEquals("SIMULATED_ISSUED", first.document().getStatus());
@@ -322,7 +322,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void concurrentSameRequestReturnsOneDocumentAndDifferentRequestsCannotDoubleSpend() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var request = submission(input(List.of(item("RECEIVABLE", bill.getId(), "100"))));
         var same =
                 Mono.zip(issue.confirm(project, request, NOW), issue.confirm(project, request, NOW))
@@ -331,7 +331,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
         assertEquals(same.getT1().document().getId(), same.getT2().document().getId());
         assertEquals(
                 1, occupationRows.createQuery().where("projectId", project).count().block(WAIT));
-        var otherBill = documentBill();
+        var otherBill = paidDocumentBill();
         var a = submission(input(List.of(item("RECEIVABLE", otherBill.getId(), "100"))));
         var b =
                 new DocumentIssueService.Submission(
@@ -356,7 +356,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void staleTokenAndRevokedFrozenSpaceRejectAndNeverOccupy() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var request = submission(input(List.of(item("RECEIVABLE", bill.getId(), "50"))));
         bills.createUpdate().set("version", 7L).where("id", bill.getId()).execute().block(WAIT);
         fixture.rejects(issue.confirm(project, request, NOW), 409);
@@ -386,7 +386,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void issueAuditFailureRollsBackAllRecordsAndOccupation() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var request = submission(input(List.of(item("RECEIVABLE", bill.getId(), "50"))));
         var constraint = "reject_document_issue";
         sql(
@@ -418,7 +418,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void simulatedRedIsNegativeAtomicIdempotentAndNotLimitedByReopenZero() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var request = submission(input(List.of(item("RECEIVABLE", bill.getId(), "50"))));
         var blue = issue(request).document();
         var redInput = reversal(blue, "开票信息有误");
@@ -463,7 +463,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void reverseAuditFailureRestoresBlueQuotaAndNoNegativeRecordSurvives() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))))
                         .document();
@@ -569,8 +569,8 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void multiSourceDifferentialDocumentKeepsVouchersAndOldSnapshotsOnRed() {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         var voucher =
                 new DocumentIssueInput.DifferenceVoucher(
                         "09",
@@ -618,7 +618,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void concurrentReverseSameRequestRestoresOneResultAndStaleVersionRejects() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "100")))))
                         .document();
@@ -655,6 +655,7 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
     @Test
     void invoiceAndReceiptShareQuotaAndVoidingPreservesPaymentAliases() {
         var bill = documentBill();
+        var paid = historicalPayment(bill, "100.00");
         var invoice = input(List.of(item("RECEIVABLE", bill.getId(), "80")));
         var invoiceDoc = issue(submission(invoice)).document();
         var receipt =
@@ -667,8 +668,6 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                         List.of(item("RECEIVABLE", bill.getId(), "21")), activeBook());
         fixture.rejects(preparation.preview(project, receipt, NOW), 409);
         reverse(invoiceDoc, reversal(invoiceDoc, "退回额度"));
-        var current = bills.findById(bill.getId()).block(WAIT);
-        var paid = historicalPayment(current, "100.00");
         for (var item :
                 List.of(
                         item("RECEIVABLE", bill.getId(), "10"),
@@ -722,7 +721,8 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                                 (exchange, chain) ->
                                         chain.filter(exchange).contextWrite(fixture.allowed()))
                         .build();
-        var bill = documentBill();
+        allowHistoricalPaymentForHttp();
+        var bill = paidDocumentBill();
         var input = input(List.of(item("RECEIVABLE", bill.getId(), "50")));
         var path = "/property/finance/projects/" + project;
         var preview =
@@ -816,7 +816,6 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
                 .expectBody()
                 .jsonPath("$.document.status")
                 .isEqualTo("SIMULATED_REVERSED");
-        historicalPayment(bills.findById(bill.getId()).block(WAIT), "50.00");
         var ri =
                 new DocumentIssueInput(
                         "RECEIPT", "company", input.buyer(), null, null, input.items(), activeBook());
@@ -855,13 +854,14 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void replayAndReverseCheckEveryFrozenSpaceEvenWhenCurrentSourcesHaveChanged() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var b = documentBill();
         bills.createUpdate()
                 .set("spaceId", "secret-space")
                 .where("id", b.getId())
                 .execute()
                 .block(WAIT);
+        historicalPayment(bills.findById(b.getId()).block(WAIT), "100.00");
         var request =
                 submission(
                         input(
@@ -918,8 +918,8 @@ class DocumentIssuePersistenceTest extends DocumentPreparationPersistenceTest {
 
     @Test
     void lastFrozenLineFailureAndRedInsertFailureRollbackTheWholeDocument() {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         var request =
                 submission(
                         input(

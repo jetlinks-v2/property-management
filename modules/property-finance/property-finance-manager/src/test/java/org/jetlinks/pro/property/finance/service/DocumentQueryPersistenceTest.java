@@ -34,7 +34,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void receivableUsesSixDigitFrozenInvoiceTaxAndDropsReversedOrReceiptFacts() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var initial = receivablePresentation.views(List.of(bill), "项目", false).block(WAIT).get(0);
         assertNull(initial.getOutputTaxAmount());
         var voucher =
@@ -78,7 +78,6 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
         assertEquals(new BigDecimal("23.584906"), view.getIncomeExcludingTax());
         assertEquals("FULL", view.getTaxationCollectionMethod());
         reverse(full.document(), reversal(full.document(), "撤销全额票"));
-        historicalPayment(bills.findById(bill.getId()).block(WAIT), "10.00");
         var receipt = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
         issue(
                 submission(
@@ -188,9 +187,9 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
             assertEquals("票据号", sheet.getRow(0).getCell(0).getStringCellValue());
             assertEquals(
                     receipt.getDocumentNumber(), sheet.getRow(1).getCell(0).getStringCellValue());
-            assertEquals("已收款", sheet.getRow(1).getCell(10).getStringCellValue());
-            assertEquals("部分收款", sheet.getRow(1).getCell(12).getStringCellValue());
-            assertEquals("台账备注", sheet.getRow(1).getCell(19).getStringCellValue());
+            assertEquals("已收款", sheet.getRow(1).getCell(9).getStringCellValue());
+            assertEquals("部分收款", sheet.getRow(1).getCell(11).getStringCellValue());
+            assertEquals("台账备注", sheet.getRow(1).getCell(18).getStringCellValue());
         }
         bills.createUpdate().set("deleted", true).where("id", bill.getId()).execute().block(WAIT);
         var unknown =
@@ -206,7 +205,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void invoicePdfCarriesBusinessLabelsAndHistoricalTax() throws Exception {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var input = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
         var blue =
                 issue(
@@ -259,8 +258,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void historyIsPagedByWholeDocumentsAndPreservesBlueRedAndVoidedFacts() {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         var blue =
                 issue(
                                 submission(
@@ -270,7 +269,6 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                                         item("RECEIVABLE", b.getId(), "20")))))
                         .document();
         var red = reverse(blue, reversal(blue, "已红冲"));
-        historicalPayment(bills.findById(a.getId()).block(WAIT), "5.00");
         var invoice = input(List.of(item("RECEIVABLE", a.getId(), "5")));
         var receipt =
                 issue(
@@ -347,13 +345,14 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void realHolderFiltersWholeMixedDocumentBeforePagingAndDoesNotLeakItsTotal() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var b = documentBill();
         bills.createUpdate()
                 .set("spaceId", "secret-room")
                 .where("id", b.getId())
                 .execute()
                 .block(WAIT);
+        historicalPayment(bills.findById(b.getId()).block(WAIT), "100.00");
         var visible =
                 issue(submission(input(List.of(item("RECEIVABLE", a.getId(), "10"))))).document();
         var visibleSecond =
@@ -404,7 +403,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void logsHaveIndependentPagingButRequireWholeOriginalDocumentScope() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))))
                         .document();
@@ -448,7 +447,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void candidatesUseCanonicalPaymentOnceAndFrozenTaxWithCorrectPagingAndSearch() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
+        documentBill(); // 未收款的应收不能占用候选分页。
         var payment = collect(input());
         var temp =
                 candidates
@@ -496,8 +496,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
     }
 
     @Test
-    void exhaustedAndExpiredCandidatesRemainVisibleWithExplicitReason() {
-        var bill = documentBill();
+    void exhaustedCandidatesAreExcludedAndExpiredCandidatesExplainWhy() {
+        var bill = paidDocumentBill();
         issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "100")))));
         var q = candidate("RECEIVABLE", "company", "customer", null);
         var exhausted =
@@ -505,11 +505,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                         .query(project, "INVOICE", q, NOW)
                         .contextWrite(fixture.allowed())
                         .block(WAIT)
-                        .getData()
-                        .get(0);
-        assertFalse(exhausted.selectable());
-        assertEquals(
-                "error.property_finance_document_quota_insufficient", exhausted.unavailableCode());
+                        .getTotal();
+        assertEquals(0, exhausted);
         var paid = documentBill();
         cashier.collect(project, fixture.submission(fixture.input(paid, "100.00")), DATE)
                 .contextWrite(fixture.allowed())
@@ -546,8 +543,8 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void realHolderFiltersCandidatesBeforePaginationAndReadOnlyPermissionCannotSelect() {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         bills.createUpdate()
                 .set("spaceId", "secret-room")
                 .where("id", b.getId())
@@ -593,7 +590,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void pagingCapsFiltersAndTenantIsolationAreEnforcedWithoutChangingInput() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "10")))))
                         .document();
@@ -674,7 +671,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Test
     void changedOrBrokenSourcesNeverBecomeSuccessfulEmptyPagesOrRewriteHistory() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "10")))))
                         .document();
@@ -747,6 +744,18 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                                         chain.filter(exchange).contextWrite(fixture.allowed()))
                         .build();
         var bill = documentBill();
+        for (var route : List.of("invoices", "receipts")) {
+            client.post()
+                    .uri("/property/finance/projects/" + project + "/" + route + "/sources/_query")
+                    .bodyValue(candidate("RECEIVABLE", "company", "customer", List.of("room")))
+                    .exchange()
+                    .expectStatus()
+                    .isOk()
+                    .expectBody()
+                    .jsonPath("$.total")
+                    .isEqualTo(0);
+        }
+        historicalPayment(bill, "40.00");
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "10")))))
                         .document();
@@ -817,16 +826,6 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                 .exchange()
                 .expectStatus()
                 .isNotFound();
-        client.post()
-                .uri(path + "/receipts/sources/_query")
-                .bodyValue(candidate("RECEIVABLE", "company", "customer", List.of("room")))
-                .exchange()
-                .expectStatus()
-                .isOk()
-                .expectBody()
-                .jsonPath("$.total")
-                .isEqualTo(0);
-        historicalPayment(bills.findById(bill.getId()).block(WAIT), "40.00");
         for (var route : List.of("invoices", "receipts")) {
             client.post()
                     .uri(path + "/" + route + "/sources/_query")
@@ -840,7 +839,7 @@ class DocumentQueryPersistenceTest extends DocumentIssuePersistenceTest {
                     .jsonPath("$.data[0].sourceId")
                     .isEqualTo(bill.getId())
                     .jsonPath("$.data[0].availableAmount")
-                    .isEqualTo("receipts".equals(route) ? "30.00" : "90.00")
+                    .isEqualTo("30.00")
                     .jsonPath("$.data[0].taxRate")
                     .isEqualTo("0.06")
                     .jsonPath("$.data[0].snapshotJson")
