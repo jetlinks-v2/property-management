@@ -45,24 +45,21 @@ class CarryForwardRunPersistenceTest extends CarryForwardApplicationPersistenceT
     }
 
     @Test
-    void automaticRunSkipsBalanceFromAnotherStandard() {
+    void accountWithLegacyStandardCanPayAnotherStandard() {
         var a = topup("150.00");
         accounts.createUpdate().set("standardId", "other-standard")
                 .where("id", a.getId()).execute().block(WAIT);
-        var result = execute();
-        assertEquals("SUCCEEDED", result.getStatus());
-        assertEquals(1, result.getSkipped());
-        money("150.00", accounts.findById(a.getId()).block(WAIT).getBalance());
-        money("100.00", currentBill().getArrears());
-        money("0.00", currentBill().getFeeReductionAmount());
-        assertEquals(0, payments.createQuery().where("projectId", project).count().block(WAIT));
+        assertEquals("SUCCEEDED", execute().getStatus());
+        money("60.00", accounts.findById(a.getId()).block(WAIT).getBalance());
+        money("0.00", currentBill().getArrears());
     }
 
     @Test
-    void unfinishedLegacyRunWithNoStandardCannotExpandItsScan() {
+    void unfinishedStandardScopedRunCannotExpandItsScan() {
         var run = authorized(runner.prepare(project, plan.getId(), now));
-        input.setStandardIds(List.of());
-        runs.createUpdate().set("configJson", JSON.toJSONString(input))
+        var legacy = JSON.parseObject(JSON.toJSONString(input));
+        legacy.put("standardIds", List.of("legacy"));
+        runs.createUpdate().set("configJson", legacy.toJSONString())
                 .where("id", run.getId()).execute().block(WAIT);
         var owner = store.claim(run.getId()).block(WAIT);
         StepVerifier.create(store.stagePage(run.getId(), owner, 2))
@@ -72,37 +69,59 @@ class CarryForwardRunPersistenceTest extends CarryForwardApplicationPersistenceT
     }
 
     @Test
-    void selectedStandardFiltersScannedBillsAndDirectApplicationWithoutChangingFunds() {
+    void anotherSubjectIsExcludedFromSchedulingAndDirectApplication() {
         var a = topup("150.00");
-        input.setStandardIds(List.of("other-standard"));
-        plans.createUpdate()
-                .set("configJson", JSON.toJSONString(input))
-                .where("id", plan.getId())
-                .execute()
-                .block(WAIT);
+        input.setSubjectIds(List.of("other-subject"));
+        plans.createUpdate().set("configJson", JSON.toJSONString(input))
+                .where("id", plan.getId()).execute().block(WAIT);
         var result = execute();
-        assertEquals("SUCCEEDED", result.getStatus());
         assertEquals(0, works.createQuery().where("runId", result.getId()).count().block(WAIT));
-        StepVerifier.create(
-                        service.apply(project, request(a.getId()), DATE)
-                                .contextWrite(fixture.fixture.allowed()))
-                .expectErrorMatches(e -> TaxItemPersistenceTest.status(e, 409))
-                .verify(WAIT);
-        StepVerifier.create(
-                        service.apply(project, request(null), DATE)
-                                .contextWrite(fixture.fixture.allowed()))
-                .expectErrorMatches(e -> TaxItemPersistenceTest.status(e, 409))
-                .verify(WAIT);
+        fixture.rejects(service.apply(project, request(a.getId()), DATE), 409);
         money("150.00", accounts.findById(a.getId()).block(WAIT).getBalance());
         money("100.00", currentBill().getArrears());
-        input.setStandardIds(List.of(bill.getStandardId()));
-        plans.createUpdate()
-                .set("configJson", JSON.toJSONString(input))
-                .where("id", plan.getId())
-                .execute()
-                .block(WAIT);
-        money("90.00", run(request(a.getId())).getAmount());
-        money("60.00", accounts.findById(a.getId()).block(WAIT).getBalance());
+    }
+
+    @Test
+    void subjectBalancePaysThreePeriodsAcrossStandardsExactlyOnce() {
+        checkPeriods("400.00", "100.00", "0.00");
+    }
+
+    @Test
+    void oldestPeriodIsSettledFirstWhenBalanceIsInsufficient() {
+        checkPeriods("250.00", "0.00", "50.00");
+    }
+
+    private void checkPeriods(String amount, String balance, String lastArrears) {
+        var deposit = fixture.input("TOPUP", amount);
+        deposit.setStandardId(null);
+        deposit.setSubjectId(bill.getSubjectId());
+        deposit.setStartDate(null);
+        deposit.setEndDate(null);
+        var account = fixture.run(deposit).account();
+        assertTrue(account.getStandardId() == null || account.getStandardId().isBlank());
+        input.setRemissionMode("NONE");
+        input.setRemissionValue(null);
+        input.setPeriodStart("2023-11-01");
+        plans.createUpdate().set("configJson", JSON.toJSONString(input))
+                .where("id", plan.getId()).execute().block(WAIT);
+        var rows = new ArrayList<>(List.of(bill, fixture.fixture.bill("second"), fixture.fixture.bill("third")));
+        rows.sort(Comparator.comparing(ReceivableEntity::getId).reversed());
+        for (int n = 0; n < rows.size(); n++) {
+            var month = YearMonth.of(2023, 11).plusMonths(n);
+            bills.createUpdate().set("subjectId", bill.getSubjectId())
+                    .set("standardId", n == 0 ? bill.getStandardId() : "second-standard")
+                    .set("calcStartDate", month.atDay(1).toString())
+                    .set("calcEndDate", month.atEndOfMonth().toString())
+                    .set("snapshotJson", bill.getSnapshotJson())
+                    .where("id", rows.get(n).getId()).execute().block(WAIT);
+        }
+        var first = execute();
+        assertEquals("SUCCEEDED", first.getStatus());
+        assertEquals(first.getId(), execute().getId());
+        assertEquals(3, payments.createQuery().where("projectId", project).count().block(WAIT));
+        for (int n = 0; n < rows.size(); n++)
+            money(n == 2 ? lastArrears : "0.00", bills.findById(rows.get(n).getId()).block(WAIT).getArrears());
+        money(balance, accounts.findById(account.getId()).block(WAIT).getBalance());
     }
 
     @Test

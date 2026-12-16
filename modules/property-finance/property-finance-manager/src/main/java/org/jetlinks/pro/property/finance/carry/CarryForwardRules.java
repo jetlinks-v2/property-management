@@ -30,16 +30,9 @@ public final class CarryForwardRules {
                 || p.getSubjectIds().size() != 1
                 || p.getEnabled() == null
                 || p.getIncludeLateFee() == null) throw error("carry_plan_invalid", 400);
-        var ids = new HashSet<String>();
-        for (var id : p.getSubjectIds())
-            if (id == null || id.isBlank() || id.length() > 64 || !ids.add(id))
-                throw error("carry_plan_invalid", 400);
-        if (p.getStandardIds() == null || p.getStandardIds().size() != 1)
+        var subject = p.getSubjectIds().get(0);
+        if (subject == null || subject.isBlank() || subject.length() > 64)
             throw error("carry_plan_invalid", 400);
-        ids.clear();
-        for (var id : p.getStandardIds())
-            if (id == null || id.isBlank() || id.length() > 64 || !ids.add(id))
-                throw error("carry_plan_invalid", 400);
         try {
             if (LocalDate.parse(p.getPeriodEnd()).isBefore(LocalDate.parse(p.getPeriodStart())))
                 throw error("carry_plan_invalid", 400);
@@ -138,7 +131,7 @@ public final class CarryForwardRules {
                 arrears.subtract(remission).subtract(amount));
     }
 
-    /** 预收款与账单须属于同项目、房屋、科目、标准、公司及收费对象，禁止跨标准抵扣。 */
+    /** 同一科目的预收余额可覆盖不同标准，仍须匹配项目、房屋、收费对象和公司。 */
     public static boolean matches(
             String project,
             CarryForwardPlanInput p,
@@ -148,24 +141,21 @@ public final class CarryForwardRules {
         if (!Objects.equals(project, bill.getProjectId())
                 || !Objects.equals(project, account.getProjectId())
                 || !"ADVANCE".equals(account.getType())
-                || !Objects.equals(bill.getSpaceId(), account.getSpaceId())
-                || !Objects.equals(bill.getSubjectId(), account.getSubjectId())
-                || !Objects.equals(bill.getStandardId(), account.getStandardId())
                 || !p.getSubjectIds().contains(bill.getSubjectId())
-                || !includesStandard(p, bill.getStandardId())
                 || Boolean.TRUE.equals(bill.getDeleted())
                 || Boolean.TRUE.equals(account.getDeleted())
                 || bill.getCalcStartDate().compareTo(p.getPeriodStart()) < 0
-                || bill.getCalcEndDate().compareTo(p.getPeriodEnd()) > 0
+                || bill.getCalcEndDate().compareTo(p.getPeriodEnd()) > 0) return false;
+        return offsetMatches(bill, account);
+    }
+
+    public static boolean offsetMatches(ReceivableEntity bill, FundAccountEntity account) {
+        if (!Objects.equals(bill.getProjectId(), account.getProjectId())
+                || !Objects.equals(bill.getSpaceId(), account.getSpaceId())
+                || !Objects.equals(bill.getSubjectId(), account.getSubjectId())
                 || !SettingRules.selectedCustomer(bill, account.getCustomerId())) return false;
         var company = SettingRules.standard(bill.getSnapshotJson()).getCompanyId();
         return company == null || company.equals(account.getCompanyId());
-    }
-
-    public static boolean includesStandard(CarryForwardPlanInput p, String standardId) {
-        return p.getStandardIds() != null
-                && p.getStandardIds().size() == 1
-                && p.getStandardIds().contains(standardId);
     }
 
     private static BigDecimal money(BigDecimal value) {

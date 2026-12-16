@@ -53,6 +53,30 @@ public class ReceivableService {
                                                                                 false))));
     }
 
+    /** 先按账单快照核对全部收费对象及公司，再统计和分页，避免错选及空页。 */
+    public Mono<PagerResult<ReceivableView>> offsetBills(
+            String project, FundAccountEntity account, QueryParamEntity input) {
+        input.toNestQuery(n -> n.and("spaceId", account.getSpaceId())
+                .and("subjectId", account.getSubjectId()).gt("arrears", 0));
+        return scope.project(project, CrudAssetPermission.read).flatMap(info ->
+                secured(project, input).flatMap(query -> {
+                    long start = (long) query.getPageIndex() * query.getPageSize();
+                    var scan = query.clone();
+                    scan.setPaging(false);
+                    var selected = new ArrayList<ReceivableEntity>();
+                    return bills.createQuery().setParam(scan).fetch()
+                            .filter(row -> org.jetlinks.pro.property.finance.carry.CarryForwardRules.offsetMatches(row, account))
+                            .index()
+                            .doOnNext(entry -> {
+                                if (entry.getT1() >= start && selected.size() < query.getPageSize())
+                                    selected.add(entry.getT2());
+                            })
+                            .count()
+                            .flatMap(count -> presentation.views(selected, info.name(), false)
+                                    .map(rows -> PagerResult.of(Math.toIntExact(count), rows, query)));
+                }));
+    }
+
     private Mono<QueryParamEntity> secured(String project, QueryParamEntity input) {
         return Mono.defer(
                 () -> {

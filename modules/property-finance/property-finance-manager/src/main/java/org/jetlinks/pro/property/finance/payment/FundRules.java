@@ -50,6 +50,7 @@ public final class FundRules {
                         n(i.getTargetSpaceId()),
                         n(i.getTargetRelationshipId()),
                         n(i.getTargetStandardId()),
+                        n(i.getTargetSubjectId()),
                         n(i.getAttachmentFileId())))
             if (id.length() > 64) throw error("fund_invalid", 400);
         if (n(i.getAttachmentName()).length() > 255
@@ -81,7 +82,7 @@ public final class FundRules {
         if ("TRANSFER".equals(i.getAction())
                 && (blank(i.getTargetSpaceId())
                         || blank(i.getTargetRelationshipId())
-                        || blank(i.getTargetStandardId())
+                        || blank(i.getTargetSubjectId())
                         || !"ADVANCE".equals(i.getTargetType()))) throw error("fund_invalid", 400);
         if ("DEDUCT".equals(i.getAction())
                 && (!"DEPOSIT".equals(i.getType()) || blank(i.getTargetStandardId())))
@@ -148,6 +149,7 @@ public final class FundRules {
                                 .toList());
         // 已持久化的旧请求指纹保持不变；收款科目必须参与幂等校验。
         if (!blank(i.getSubjectId())) fields.add(i.getSubjectId());
+        if (!blank(i.getTargetSubjectId())) fields.add("targetSubject:" + i.getTargetSubjectId());
         return JSON.toJSONString(fields);
     }
 

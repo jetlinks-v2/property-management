@@ -85,16 +85,7 @@ public class FundsController {
             @PathVariable String projectId,
             @PathVariable String id,
             @RequestBody QueryParamEntity q) {
-        return service.detail(projectId, id)
-                .flatMap(
-                        a -> {
-                            q.toNestQuery(
-                                    n ->
-                                            n.and("spaceId", a.getSpaceId())
-                                                    .and("subjectId", a.getSubjectId())
-                                                    .gt("arrears", 0));
-                            return receivables.query(projectId, q);
-                        });
+        return service.detail(projectId, id).flatMap(account -> receivables.offsetBills(projectId, account, q));
     }
 
     @PostMapping("/quote")

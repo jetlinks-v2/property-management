@@ -35,7 +35,6 @@ public class CarryForwardPlanService {
     private final ReactiveRepository<CarryForwardSubjectEntity, String> claims;
     private final ReactiveRepository<CarryForwardPlanLogEntity, String> logs;
     private final ReactiveRepository<SubjectEntity, String> subjectRows;
-    private final ReactiveRepository<StandardEntity, String> standards;
 
     /** 只提供本项目已下发科目，不要求配置人员拥有全局科目维护权限。 */
     public Mono<List<SubjectOption>> options(String project) {
@@ -67,36 +66,6 @@ public class CarryForwardPlanService {
                                                 .collectList());
     }
 
-    /** 标准选项复用计划查询权限，限定本项目已下发科目，不开放全局标准数据。 */
-    public Mono<List<StandardOption>> standardOptions(String project) {
-        return options(project)
-                .flatMap(
-                        ids ->
-                                ids.isEmpty()
-                                        ? Mono.just(List.of())
-                                        : standards
-                                                .createQuery()
-                                                .where("projectId", project)
-                                                .and("deleted", false)
-                                                .in(
-                                                        "subjectId",
-                                                        ids.stream()
-                                                                .map(SubjectOption::id)
-                                                                .toList())
-                                                .fetch()
-                                                .sort(
-                                                        Comparator.comparing(
-                                                                StandardEntity::getStandardCode))
-                                                .map(
-                                                        row ->
-                                                                new StandardOption(
-                                                                        row.getId(),
-                                                                        row.getSubjectId(),
-                                                                        row.getStandardName(),
-                                                                        row.getStandardCode()))
-                                                .collectList());
-    }
-
     public Mono<PagerResult<Detail>> query(String project, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
                 .then(
@@ -107,11 +76,19 @@ public class CarryForwardPlanService {
                                             n -> n.and("projectId", project).and("deleted", false));
                                     return QueryHelper.transformPageResult(
                                             QueryHelper.queryPager(q, plans::createQuery),
-                                            rows ->
-                                                    Flux.fromIterable(rows)
-                                                            .map(CarryForwardPlanService::detail)
-                                                            .collectList());
-                                }));
+                                            this::withSubjectNames);
+                        }));
+    }
+
+    private Mono<List<Detail>> withSubjectNames(List<CarryForwardPlanEntity> rows) {
+        var details = rows.stream().map(CarryForwardPlanService::detail).toList();
+        var ids = details.stream().flatMap(d -> d.input().getSubjectIds().stream()).distinct().toList();
+        if (ids.isEmpty()) return Mono.just(details);
+        return subjectRows.createQuery().in("id", ids).and("deleted", false).fetch()
+                .collectMap(SubjectEntity::getId, SubjectEntity::getName)
+                .map(names -> details.stream().map(d -> new Detail(d.plan(), d.input(),
+                        d.input().getSubjectIds().stream().map(id -> names.getOrDefault(id, "—"))
+                                .collect(java.util.stream.Collectors.joining("、")))).toList());
     }
 
     public Mono<Detail> detail(String project, String id) {
@@ -146,7 +123,6 @@ public class CarryForwardPlanService {
                                             var input = normalized(submitted);
                                             return lockSubjects(
                                                             project, input.getSubjectIds(), true)
-                                                    .then(lockStandards(project, input))
                                                     .then(
                                                             TenantHolder.currentId()
                                                                     .defaultIfEmpty(""))
@@ -219,7 +195,6 @@ public class CarryForwardPlanService {
         // 与科目下发/撤回采用同序；仅在稳定科目和下发行加锁后锁计划，防止并发偷占或失去下发关系。
         return lockSubjects(project, ids, false)
                 .then(lockSubjects(project, input.getSubjectIds(), true))
-                .then(lockStandards(project, input))
                 .then(row(project, before.getId(), true, false))
                 .doOnNext(locked -> version(locked, input.getVersion()));
     }
@@ -241,11 +216,6 @@ public class CarryForwardPlanService {
                                                                     project,
                                                                     input.getSubjectIds(),
                                                                     enabled)
-                                                            .then(
-                                                                    enabled
-                                                                            ? lockStandards(
-                                                                                    project, input)
-                                                                            : Mono.empty())
                                                             .then(row(project, id, true, false))
                                                             .flatMap(
                                                                     locked ->
@@ -383,26 +353,6 @@ public class CarryForwardPlanService {
                 .then();
     }
 
-    private Mono<Void> lockStandards(String project, CarryForwardPlanInput input) {
-        var q = new QueryParamEntity();
-        q.setForUpdate(true);
-        // 科目及下发行已锁定，再按ID锁标准，和收费标准维护保持同序。
-        return Flux.fromIterable(new TreeSet<>(input.getStandardIds()))
-                .concatMap(
-                        id ->
-                                standards
-                                        .createQuery()
-                                        .setParam(q)
-                                        .where("id", id)
-                                        .and("projectId", project)
-                                        .and("deleted", false)
-                                        .in("subjectId", input.getSubjectIds())
-                                        .fetchOne()
-                                        .switchIfEmpty(
-                                                Mono.error(error("standard_not_found", 404))))
-                .then();
-    }
-
     private Mono<ProjectSubjectEntity> lockIssued(String project, String subject) {
         var q = new QueryParamEntity();
         q.setForUpdate(true);
@@ -418,7 +368,6 @@ public class CarryForwardPlanService {
     private Mono<Void> replaceClaims(
             String project, String plan, CarryForwardPlanInput input, Authentication auth) {
         String subject = input.getSubjectIds().get(0);
-        String standard = input.getStandardIds().get(0);
         return claims.createQuery()
                 .where("projectId", project)
                 .and("planId", plan)
@@ -428,8 +377,7 @@ public class CarryForwardPlanService {
                 .flatMap(
                         current -> {
                             if (current.size() == 1
-                                    && subject.equals(current.get(0).getSubjectId())
-                                    && standard.equals(current.get(0).getStandardId()))
+                                        && subject.equals(current.get(0).getSubjectId()))
                                 return Mono.empty();
                             var claim = new CarryForwardSubjectEntity();
                             claim.setId(UUID.randomUUID().toString());
@@ -437,7 +385,6 @@ public class CarryForwardPlanService {
                             claim.setProjectId(project);
                             claim.setPlanId(plan);
                             claim.setSubjectId(subject);
-                            claim.setStandardId(standard);
                             claim.setActiveKey("ACTIVE");
                             // 释放旧范围与取得新范围同事务；唯一键冲突时连同计划、审计一起回滚。
                             return release(project, plan, null, auth)
@@ -513,7 +460,6 @@ public class CarryForwardPlanService {
         var copy = JSON.parseObject(JSON.toJSONString(input), CarryForwardPlanInput.class);
         copy.setName(copy.getName().trim());
         copy.setSubjectIds(copy.getSubjectIds().stream().sorted().toList());
-        copy.setStandardIds(copy.getStandardIds().stream().sorted().toList());
         return copy;
     }
 
@@ -540,9 +486,11 @@ public class CarryForwardPlanService {
     }
 
     /** input为可读配置，plan只提供身份和版本；不返回后台租户、内部原始JSON。 */
-    public record Detail(CarryForwardPlanEntity plan, CarryForwardPlanInput input) {}
+    public record Detail(CarryForwardPlanEntity plan, CarryForwardPlanInput input, String subjectName) {
+        public Detail(CarryForwardPlanEntity plan, CarryForwardPlanInput input) {
+            this(plan, input, null);
+        }
+    }
 
     public record SubjectOption(String id, String name, String code, Boolean enabled) {}
-
-    public record StandardOption(String id, String subjectId, String name, String code) {}
 }

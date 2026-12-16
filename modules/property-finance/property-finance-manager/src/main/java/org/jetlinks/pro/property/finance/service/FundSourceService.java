@@ -188,15 +188,15 @@ public class FundSourceService {
     }
 
     private Mono<Prepared> target(String project, FundsInput input, Prepared source, boolean lock) {
-        if ("TRANSFER".equals(input.getAction()))
-            return current(
-                            project,
-                            input.getTargetType(),
-                            input.getTargetSpaceId(),
-                            input.getTargetRelationshipId(),
-                            input.getTargetStandardId(),
-                            input.getCompanyId(),
-                            lock)
+        if ("TRANSFER".equals(input.getAction())) {
+            var destination = new FundsInput();
+            destination.setCompanyId(input.getCompanyId());
+            destination.setType(input.getTargetType());
+            destination.setSpaceId(input.getTargetSpaceId());
+            destination.setRelationshipId(input.getTargetRelationshipId());
+            destination.setSubjectId(input.getTargetSubjectId());
+            return subjectTopup(project, destination, lock)
+                    .map(Prepared::source)
                     .map(
                             target -> {
                                 if (target.getId().equals(source.source().getId()))
@@ -206,8 +206,9 @@ public class FundSourceService {
                                         target,
                                         source.referenceIdentity()
                                                 + ":"
-                                                + input.getTargetStandardId());
+                                        + input.getTargetSubjectId());
                             });
+        }
         if ("DEDUCT".equals(input.getAction()))
             return standard(project, input.getTargetStandardId(), input.getCompanyId(), false)
                     .thenReturn(source);
@@ -341,8 +342,9 @@ public class FundSourceService {
             return collectionStandards.issuedSubject(project, input.getSubjectId(), true).then();
         var ids = new TreeSet<String>();
         if ("TOPUP".equals(input.getAction())) ids.add(input.getStandardId());
-        if (Set.of("TRANSFER", "DEDUCT").contains(input.getAction()))
-            ids.add(input.getTargetStandardId());
+        if ("TRANSFER".equals(input.getAction()))
+            return collectionStandards.issuedSubject(project, input.getTargetSubjectId(), true).then();
+        if ("DEDUCT".equals(input.getAction())) ids.add(input.getTargetStandardId());
         return collectionStandards.lock(project, input.getCompanyId(), ids);
     }
 
