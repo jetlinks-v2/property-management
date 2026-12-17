@@ -123,6 +123,8 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<RepairOrderEntity> quote(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"quote",request);}
  @PostMapping("/{id}/actions/sign") @ResourceAction(id="sign",name="登记业主签字")
  public Mono<RepairOrderEntity> sign(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"sign",request);}
+ @PostMapping("/{id}/actions/collectCash") @ResourceAction(id="collectCash",name="登记现金收款")
+ public Mono<RepairOrderEntity> collectCash(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"collectCash",request);}
  @PostMapping("/{id}/actions/ownerEvaluate") @ResourceAction(id="ownerEvaluate",name="登记业主评价")
  public Mono<RepairOrderEntity> ownerEvaluate(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"ownerEvaluate",request);}
 }

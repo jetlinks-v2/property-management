@@ -33,6 +33,8 @@ public class RepairActionRequest {
  @Size(max=128) private String callbackPerson;
  @DecimalMin("0.00") @Digits(integer=10,fraction=2) private java.math.BigDecimal materialAmount;
  @DecimalMin("0.00") @Digits(integer=10,fraction=2) private java.math.BigDecimal artificialAmount;
+ @Size(max=64) private String priceId;
+ @DecimalMin("0.01") @Digits(integer=11,fraction=2) private java.math.BigDecimal cashAmount;
  @Size(max=64) private String signatureFileId;
  @Size(max=128) private String ownerName;
  @Size(max=64) private String ownerPhone;

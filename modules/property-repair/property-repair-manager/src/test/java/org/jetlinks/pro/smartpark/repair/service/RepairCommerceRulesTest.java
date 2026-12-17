@@ -49,4 +49,32 @@ class RepairCommerceRulesTest {
         assertEquals(5,RepairFlowRules.nextStatus(order,"ownerEvaluate","registrar",new RepairActionRequest(),false));
         order.setOwnerEvaluated(true);assertThrows(BusinessException.class,()->RepairFlowRules.nextStatus(order,"ownerEvaluate","registrar",new RepairActionRequest(),false));
     }
+
+    @Test void cashRequiresSignedExactPositiveAmountAndCannotBeRecordedTwice() {
+        var order=new RepairOrderEntity();order.setStatus(5);order.setPaid(true);order.setTotalAmount(new BigDecimal("18.50"));
+        var input=new RepairActionRequest();input.setCashAmount(new BigDecimal("18.50"));
+        assertThrows(BusinessException.class,()->RepairFlowRules.nextStatus(order,"collectCash","staff",input,false));
+        order.setSigned(true);
+        for(String amount:java.util.List.of("0","-1","18.49","18.51")) {
+            input.setCashAmount(new BigDecimal(amount));
+            assertThrows(BusinessException.class,()->RepairFlowRules.nextStatus(order,"collectCash","staff",input,false));
+        }
+        input.setCashAmount(new BigDecimal("18.5"));
+        assertEquals(5,RepairFlowRules.nextStatus(order,"collectCash","staff",input,false));
+        order.setCashTime(9L);
+        assertThrows(BusinessException.class,()->RepairFlowRules.nextStatus(order,"collectCash","staff",input,false));
+    }
+
+    @Test void priceIsValidatedAndCopiedFromServerOnly() {
+        var price=new org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity();
+        price.setKind("repairPrice");price.setName("换锁");
+        price.setConfiguration(Map.of("unit","次","repairKind","门锁","materialAmount",25,"artificialAmount",10));
+        RepairConfigurationRules.validate(price);
+        var order=new RepairOrderEntity();var input=new RepairActionRequest();
+        input.setMaterialAmount(BigDecimal.ZERO);input.setArtificialAmount(BigDecimal.TEN);
+        assertThrows(BusinessException.class,()->RepairCommerceService.applyPrice(order,input,price));
+        input.setMaterialAmount(new BigDecimal("25.00"));RepairCommerceService.applyPrice(order,input,price);
+        price.setName("新名称");assertEquals("换锁",order.getRepairItemName());assertEquals("次",order.getRepairUnit());
+        for(Object value:java.util.List.of(-1,0.001,"100",100000000))assertThrows(BusinessException.class,()->RepairConfigurationRules.price(value));
+    }
 }
