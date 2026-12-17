@@ -8,7 +8,6 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.*;
 import org.junit.jupiter.api.*;
-import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.*;
@@ -88,11 +87,7 @@ class CashierPersistenceTest {
     }
 
     ReceivableEntity bill(String suffix) {
-        var row = new ReceivableEntity();
-        var wrapper = new BeanWrapperImpl(row);
-        for (var field : wrapper.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
-                wrapper.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
+        var row = ReceivableEntity.newBill();
         row.setId(UUID.randomUUID().toString());
         row.setBillKey(row.getId());
         StandardPersistenceTest.initialize(row);

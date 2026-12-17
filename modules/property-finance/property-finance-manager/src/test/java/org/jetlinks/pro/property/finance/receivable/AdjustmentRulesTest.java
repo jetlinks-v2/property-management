@@ -8,7 +8,6 @@ import org.jetlinks.pro.property.finance.service.ReceivableCalculationService;
 import org.jetlinks.pro.property.finance.setting.BillingTaskKind;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.BeanWrapperImpl;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -94,11 +93,7 @@ class AdjustmentRulesTest {
     final AdjustmentRules rules = new AdjustmentRules(calculation, amounts);
 
     ReceivableEntity bill() {
-        var row = new ReceivableEntity();
-        var wrapper = new BeanWrapperImpl(row);
-        for (var field : wrapper.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
-                wrapper.setPropertyValue(field.getName(), BigDecimal.ZERO);
+        var row = ReceivableEntity.newBill();
         row.setId("bill");
         row.setVersion(2L);
         row.setDeleted(false);

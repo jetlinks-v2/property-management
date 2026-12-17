@@ -19,7 +19,7 @@ final class BusinessBills {
             Authentication auth, LocalDate today) {
         var standard = quote.standard();
         var customer = quote.customer();
-        var bill = new ReceivableEntity();
+        var bill = ReceivableEntity.newBill();
         bill.setId(UUID.randomUUID().toString());
         bill.setBillNo(FinanceDocumentNumbers.next("YS"));
         InvoiceCompanyService.init(bill, auth);
@@ -61,17 +61,6 @@ final class BusinessBills {
         bill.setDiscountLocked(false);
         bill.setChargeLocked(false);
         bill.setSplit(false);
-        var zero = BigDecimal.ZERO.setScale(2);
-        bill.setAdjustmentAmount(zero);
-        bill.setAssessmentAmount(zero);
-        bill.setTemporaryDispatchAmount(zero);
-        bill.setFeeReductionAmount(zero);
-        bill.setAccruedLateFeeAmount(zero);
-        bill.setLateFeeReductionAmount(zero);
-        bill.setFinalLateFeeAmount(zero);
-        bill.setPaidAmount(zero);
-        bill.setInvoiceOccupiedAmount(zero);
-        bill.setPaymentOccupiedAmount(zero);
         var total = new BigDecimal(quote.preview().totalAmount());
         bill.setPeriodPrincipalAmount(total);
         bill.setActualReceivableAmount(total);

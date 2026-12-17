@@ -17,7 +17,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.receivable.*;
-import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.core.io.buffer.*;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.stereotype.Service;
@@ -27,7 +26,6 @@ import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.*;
 import reactor.core.scheduler.Schedulers;
 
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.LocalDate;
@@ -750,7 +748,7 @@ public class HistoricalReceivableService {
             PropertyHouseCustomer customer,
             StandardEntity standard,
             Authentication auth) {
-        var row = new ReceivableEntity();
+        var row = ReceivableEntity.newBill();
         row.setId(UUID.randomUUID().toString());
         init(row, auth);
         row.setProjectId(project);
@@ -787,10 +785,6 @@ public class HistoricalReceivableService {
         row.setDiscountLocked(false);
         row.setChargeLocked(false);
         row.setSplit(false);
-        var wrapper = new BeanWrapperImpl(row);
-        for (var field : wrapper.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
-                wrapper.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
         row.setPeriodPrincipalAmount(line.original());
         row.setFeeReductionAmount(line.reduction());
         row.setActualReceivableAmount(line.actual());
@@ -846,7 +840,9 @@ public class HistoricalReceivableService {
         log.setAfterVersion(0L);
         log.setBeforeJson("{}");
         log.setAfterJson(ReceivableService.auditSnapshot(row));
-        log.setDetailJson(JSON.toJSONString(Map.of("importId", row.getImportId())));
+        log.setDetailJson(row.getImportId() == null
+                ? "{}"
+                : JSON.toJSONString(Map.of("importId", row.getImportId())));
         log.setOperatorId(auth.getUser().getId());
         log.setOperatorName(FinanceScope.operatorName(auth));
         log.setCreateTime(System.currentTimeMillis());

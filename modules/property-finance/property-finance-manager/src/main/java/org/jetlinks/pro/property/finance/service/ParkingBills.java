@@ -1,7 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
 import com.alibaba.fastjson.JSON;
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
@@ -11,7 +10,6 @@ import org.jetlinks.pro.property.base.archive.PropertyHouseCustomer;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.FinanceDocumentNumbers;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
-import org.springframework.beans.BeanWrapperImpl;
 
 final class ParkingBills {
     private ParkingBills() {}
@@ -19,7 +17,7 @@ final class ParkingBills {
     static ReceivableEntity create(ParkingBookingEntity booking, StandardEntity standard, String tenant,
             PropertyHouseContext house, PropertyHouseCustomer customer,
             FinancialPeriodControlEntity control, Authentication auth, LocalDate today) {
-        var bill = new ReceivableEntity();
+        var bill = ReceivableEntity.newBill();
         bill.setId(UUID.randomUUID().toString());
         bill.setBillNo(FinanceDocumentNumbers.next("CW"));
         InvoiceCompanyService.init(bill, auth);
@@ -63,10 +61,6 @@ final class ParkingBills {
         bill.setDiscountLocked(false);
         bill.setChargeLocked(false);
         bill.setSplit(false);
-        var bean = new BeanWrapperImpl(bill);
-        for (var field : bean.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
-                bean.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
         bill.setPeriodPrincipalAmount(amount);
         bill.setActualReceivableAmount(amount);
         bill.setArrears(amount);
