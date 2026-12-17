@@ -20,13 +20,11 @@ public class BusinessReceivableController {
     private final BillingJobProperties billing;
 
     @PostMapping("/_preview")
-    @ResourceAction(id = "businessCharge", name = "业务出账")
     public Mono<Preview> preview(@PathVariable String projectId, @RequestBody Input input) {
         return service.preview(projectId, input, LocalDate.now(ZoneId.of(billing.getZone())));
     }
 
     @PostMapping
-    @ResourceAction(id = "businessCharge", name = "业务出账")
     public Mono<Bill> create(@PathVariable String projectId, @RequestBody Submission input) {
         return service.create(projectId, input, LocalDate.now(ZoneId.of(billing.getZone())));
     }

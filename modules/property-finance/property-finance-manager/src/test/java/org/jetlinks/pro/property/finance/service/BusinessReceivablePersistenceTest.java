@@ -37,6 +37,7 @@ class BusinessReceivablePersistenceTest {
     }
 
     @Autowired BusinessReceivableService service;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean FinanceScope scope;
     @Autowired StandardService standardService;
     @Autowired ProjectSubjectService subjectService;
     @Autowired ReactiveRepository<StandardEntity, String> standards;
@@ -54,6 +55,7 @@ class BusinessReceivablePersistenceTest {
 
     @BeforeEach
     void setup() {
+        doReturn(TenantHolder.currentId().defaultIfEmpty("tenant-a")).when(scope).currentTenant();
         fixture = new HouseSettingPersistenceTest();
         fixture.archive = archive;
         fixture.standards = standards;
@@ -102,6 +104,41 @@ class BusinessReceivablePersistenceTest {
     Status status(String params) {
         return client.get().uri(path + "/status?businessType=REPAIR&businessId=work" + params)
                 .exchange().expectStatus().isOk().expectBody(Status.class).returnResult().getResponseBody();
+    }
+
+    @Test
+    void loginTenantSurvivesPaymentAndExplicitTenantCannotSeeTheBill() {
+        var today = java.time.LocalDate.now();
+        var quote = service.preview(fixture.project, input, today)
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        var bill = service.create(fixture.project, request("default", quote.previewToken()), today)
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        var row = bills.findById(bill.receivableId()).block(HouseSettingPersistenceTest.WAIT);
+        assertEquals("tenant-a", row.getTenantId());
+        assertEquals("UNPAID", status("").payStatus());
+        bills.createUpdate().set("paidAmount", new BigDecimal("230.00")).set("arrears", BigDecimal.ZERO)
+                .set("tenantId", "tenant-a").where("id", bill.receivableId()).execute().block();
+        var own = service.status(fixture.project, "REPAIR", "work", null)
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        assertEquals(bill.receivableId(), own.bills().get(0).receivableId());
+        assertEquals("230.00", own.totalAmount());
+        assertEquals("PAID", own.payStatus());
+        assertEquals("PAID", status("&requestId=default").payStatus());
+        assertEquals(bill.receivableId(), create(request("default", quote.previewToken())).receivableId());
+        var other = service.status(fixture.project, "REPAIR", "work", null)
+                .contextWrite(TenantHolder.makeCurrent("tenant-b")).contextWrite(fixture.allowed())
+                .block(HouseSettingPersistenceTest.WAIT);
+        assertEquals("NOT_BILLED", other.payStatus());
+    }
+
+    @Test
+    void missingTenantCannotPreviewCreateOrQuery() {
+        doReturn(Mono.empty()).when(scope).currentTenant();
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isForbidden();
+        client.post().uri(path).bodyValue(request("empty", "a".repeat(64))).exchange().expectStatus().isForbidden();
+        client.get().uri(path + "/status?businessType=REPAIR&businessId=work")
+                .exchange().expectStatus().isForbidden();
+        assertEquals(0, bills.createQuery().where("projectId", fixture.project).count().block());
     }
 
     @Test

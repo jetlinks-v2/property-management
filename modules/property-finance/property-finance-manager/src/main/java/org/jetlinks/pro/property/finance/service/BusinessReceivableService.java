@@ -31,22 +31,27 @@ public class BusinessReceivableService {
     private final HouseArchiveSource archive;
     private final BusinessChargeRules rules;
 
-    private Mono<String> tenant(String project, CrudAssetPermission permission) {
-        return scope.project(project, permission)
-                .then(TenantHolder.currentId().filter(id -> !id.isBlank()))
-                .switchIfEmpty(Mono.error(error("project_forbidden", 403)));
+    private <T> Mono<T> inProject(String project, CrudAssetPermission permission,
+            java.util.function.Function<String, Mono<T>> action) {
+        return scope.authenticated().then(Mono.defer(scope::currentTenant))
+                .filter(id -> !id.isBlank())
+                .switchIfEmpty(Mono.error(error("business_tenant_required", 403)))
+                .flatMap(tenant -> scope.project(project, permission)
+                        .then(Mono.defer(() -> action.apply(tenant)))
+                        .contextWrite(TenantHolder.makeCurrent(tenant)));
     }
 
-    private Mono<String> authorize(String project, Input input) {
-        BusinessChargeRules.validate(input);
-        return tenant(project, CrudAssetPermission.save)
-                .delayUntil(ignored -> AssetsHolder.assertPermission(
-                        AssetType.of("space"), input.spaceId(), CrudAssetPermission.save));
+    private <T> Mono<T> withHouse(String project, Input input,
+            java.util.function.Function<String, Mono<T>> action) {
+        return inProject(project, CrudAssetPermission.save, tenant -> {
+            BusinessChargeRules.validate(input);
+            return AssetsHolder.assertPermission(AssetType.of("space"), input.spaceId(), CrudAssetPermission.save)
+                    .then(Mono.defer(() -> action.apply(tenant)));
+        });
     }
 
     public Mono<Preview> preview(String project, Input input, LocalDate date) {
-        return Mono.defer(() -> authorize(project, input))
-                .flatMap(tenant -> quote(tenant, project, input, date, false))
+        return withHouse(project, input, tenant -> quote(tenant, project, input, date, false))
                 .map(BusinessChargeRules.Quote::preview);
     }
 
@@ -76,7 +81,7 @@ public class BusinessReceivableService {
 
     @Transactional
     public Mono<Bill> create(String project, Submission request, LocalDate date) {
-        return Mono.defer(() -> authorize(project, request.input())).flatMap(tenant -> {
+        return withHouse(project, request.input(), tenant -> {
             String prefix = BusinessChargeRules.prefix(tenant, project, request.businessType(), request.businessId());
             String fingerprint = BusinessChargeRules.fingerprint(request);
             String key = prefix + BusinessChargeRules.digest(request.requestId());
@@ -106,7 +111,7 @@ public class BusinessReceivableService {
     }
 
     public Mono<Status> status(String project, String type, String businessId, String requestId) {
-        return tenant(project, CrudAssetPermission.read).flatMap(tenant -> {
+        return inProject(project, CrudAssetPermission.read, tenant -> {
             String prefix = BusinessChargeRules.prefix(tenant, project, type, businessId);
             var query = bills.createQuery().where("tenantId", tenant).and("projectId", project)
                     .and("sourceType", type).and("deleted", false).and("split", false);

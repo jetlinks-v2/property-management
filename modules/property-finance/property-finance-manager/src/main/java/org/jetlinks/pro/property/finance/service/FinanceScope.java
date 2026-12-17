@@ -31,6 +31,11 @@ public class FinanceScope {
                 .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new));
     }
 
+    /** 与平台租户列监听器使用同一个租户解析入口，涵盖已选租户和登录身份。 */
+    public Mono<String> currentTenant() {
+        return org.jetlinks.pro.tenant.Tenant.currentReactive().map(org.jetlinks.pro.tenant.Tenant::getId);
+    }
+
     /** 审计姓名保存操作当时的显示名；账号仅作缺失姓名时的兜底，授权始终使用用户 ID。 */
     static String operatorName(Authentication auth) {
         var user = auth.getUser();
