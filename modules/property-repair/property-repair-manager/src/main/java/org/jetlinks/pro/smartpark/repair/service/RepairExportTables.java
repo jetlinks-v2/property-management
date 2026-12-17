@@ -75,19 +75,35 @@ final class RepairExportTables {
     private static final List<Column<RepairReportRow>> STATES = List.of(
         number("待分派",RepairReportRow::getNoDistributed),number("待接单",RepairReportRow::getWaitAccept),
         number("待跟进",RepairReportRow::getWaitFollow),number("处理中",RepairReportRow::getHandling),
-        number("已完成",RepairReportRow::getFinished),number("待回访",RepairReportRow::getWaitCallback),
-        number("待审核",RepairReportRow::getWaitAudit),number("已归档",RepairReportRow::getArchived),
-        number("已关闭",RepairReportRow::getClose),number("已废弃",RepairReportRow::getAbandoned));
+        number("待回访",RepairReportRow::getWaitCallback),number("已归档",RepairReportRow::getArchived),
+        number("已废弃",RepairReportRow::getAbandoned));
 
     static List<Column<RepairReportRow>> report(RepairExportType type) {
         var columns = new ArrayList<Column<RepairReportRow>>();
         columns.add(new Column<>("项目名称",RepairReportRow::getProjectName));
         switch(type) {
+            case category,handler -> {
+                boolean category=type==RepairExportType.category;
+                columns.add(new Column<>(category?"分类":"处理人",r->r.getGroupName()==null?(category?"未分类":"未分派"):r.getGroupName()));
+                columns.add(number("报事量",RepairReportRow::getTotal));
+                columns.add(number("已完成",RepairReportRow::getCompleted));
+                columns.add(number("处理中",RepairReportRow::getProcessing));
+                columns.add(number("待处理",RepairReportRow::getPending));
+                if(category){
+                    columns.add(number("已废弃",RepairReportRow::getAbandoned));
+                    columns.add(new Column<>("完成率",r->r.getGroupRate()==null?"—":r.getGroupRate()+"%"));
+                }else{
+                    columns.add(new Column<>("完成率",r->r.getHandlerRate()+"%"));
+                    columns.add(new Column<>("及时完成率",r->r.getOnTimeRate()==null?"—":r.getOnTimeRate()+"%"));
+                    columns.add(new Column<>("平均处理时长（小时）",r->r.getAverageHours()==null?"—":r.getAverageHours().toPlainString()));
+                }
+            }
             case node -> columns.addAll(STATES);
             case paid -> columns.addAll(List.of(number("有偿报事接单量",RepairReportRow::getPaidCount),
-                new Column<>("好评率",r -> r.getPaidPositiveRate()+"%"),number("抽佣提成金额（元）",RepairReportRow::getCommissionAmount),
                 number("材料费",RepairReportRow::getMaterialAmount),number("人工费",RepairReportRow::getArtificialAmount),
-                number("合计费用",RepairReportRow::getTotalAmount),number("物业抽佣",RepairReportRow::getPropertyAmount)));
+                number("合计费用",RepairReportRow::getTotalAmount),number("已收金额（元）",RepairReportRow::getCollectedAmount),
+                number("未收金额（元）",RepairReportRow::getOutstandingAmount),
+                new Column<>("收款率",r -> r.getCollectionRate()==null?"—":r.getCollectionRate()+"%")));
             case overdue -> columns.addAll(List.of(number("30～59(天)",RepairReportRow::getRange1),number("60～89(天)",RepairReportRow::getRange2),
                 number("90～119(天)",RepairReportRow::getRange3),number("120～365(天)",RepairReportRow::getRange4),number("1年以上",RepairReportRow::getRange5)));
             case follow -> columns.addAll(List.of(number("30分钟",RepairReportRow::getFollow1),number("1小时",RepairReportRow::getFollow2),
@@ -96,8 +112,7 @@ final class RepairExportTables {
                 columns.add(number("报事发生量",RepairReportRow::getTotal));columns.addAll(STATES);
                 columns.addAll(List.of(new Column<>("待分派率",r -> r.getNoDistributedRate()+"%"),new Column<>("接单率",r -> r.getOrderRate()+"%"),
                     new Column<>("废弃率",r -> r.getAbandonedRate()+"%"),new Column<>("报事完成率",r -> r.getReportCompletionRate()+"%"),
-                    new Column<>("及时抢单率",r -> r.getOrderGrabbingRate()+"%"),new Column<>("完成及时率",r -> r.getTimelyCompletionRate()+"%"),
-                    new Column<>("业主评价率",r -> r.getOwnerEvaluationRate()+"%"),new Column<>("报事好评率",r -> r.getPositiveReviewRate()+"%")));
+                    new Column<>("及时抢单率",r -> r.getOrderGrabbingRate()+"%"),new Column<>("完成及时率",r -> r.getTimelyCompletionRate()+"%")));
             }
             default -> throw new IllegalArgumentException("Not a report projection");
         }

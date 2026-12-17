@@ -30,7 +30,8 @@ class RepairExportDocumentTest {
 
     @Test void xlsxKeepsTextLiteralAndNumericReportValues() throws Exception {
         var row=new RepairReportRow();row.setProjectName("=HYPERLINK(\"bad\")");row.setPaidCount(2);
-        row.setPersonAmount(new BigDecimal("12.340000"));row.setProviderAmount(new BigDecimal("0.66"));
+        row.setMaterialAmount(new BigDecimal("12.34"));row.setArtificialAmount(new BigDecimal("0.66"));
+        row.setTotalAmount(new BigDecimal("13.00"));row.setCollectedAmount(new BigDecimal("6.50"));row.setOutstandingAmount(new BigDecimal("6.50"));
         var content=new RepairExportDocument();
         var value=RepairExportTables.row(row,RepairExportTables.report(RepairExportType.paid),List.of("a","b"));
         try(var workbook=workbook(content,RepairExportType.paid,Flux.just(value))) {
@@ -39,7 +40,10 @@ class RepairExportDocumentTest {
             assertEquals(CellType.STRING,sheet.getRow(1).getCell(0).getCellType());
             assertTrue(sheet.getRow(1).getCell(0).getStringCellValue().startsWith("'=HYPERLINK"));
             assertEquals(2,sheet.getRow(1).getCell(1).getNumericCellValue());
-            assertEquals(13,sheet.getRow(1).getCell(3).getNumericCellValue());
+            assertEquals("收款率",sheet.getRow(0).getCell(7).getStringCellValue());
+            assertEquals(13,sheet.getRow(1).getCell(4).getNumericCellValue());
+            assertEquals(6.5,sheet.getRow(1).getCell(6).getNumericCellValue());
+            assertEquals("50.00%",sheet.getRow(1).getCell(7).getStringCellValue());
             assertEquals(1,content.rowCount());assertEquals(List.of("a","b"),content.orderIds());
         }
     }
