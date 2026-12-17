@@ -15,13 +15,18 @@ public final class ProjectFeeDefaults {
     /** 初始模板名是既有项目的固定 ID 种子，与用户修改后的名称、价格和核价状态无关。 */
     public static boolean isBuiltinStandard(StandardEntity row) {
         if (row.getProjectId() == null || row.getId() == null) return false;
-        return PRICES.stream().anyMatch(price -> price.idFor(row.getProjectId()).equals(row.getId()));
+        return PRICES.stream().anyMatch(price -> price.matches(row));
     }
 
     record Item(String directory, String key, String name, String type) {}
     record Price(String subject, String method, String name, String price, String unit, String expression) {
         String idFor(String project) {
             return id(project, "standard", name);
+        }
+
+        boolean matches(StandardEntity row) {
+            var key = idFor(row.getProjectId());
+            return key.equals(row.getId()) || key.equals(row.getBuiltinTemplateId());
         }
     }
 

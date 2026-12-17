@@ -163,6 +163,34 @@ class StandardPersistenceTest {
                 .count().block(WAIT));
     }
 
+    @Test
+    void mappedProjectKeepsSharedSubjectAndOriginalStandardAcrossSupplements() {
+        var old = service.create(projectId, input(null, "现行物业单价")).contextWrite(auth()).block(WAIT);
+        var link = issued.createQuery().where("projectId", projectId).and("subjectId", subjectId).fetchOne().block(WAIT);
+        issued.createUpdate().set("builtinCode", "PROPERTY_RESIDENTIAL").where("id", link.getId()).execute().block(WAIT);
+        standardRows.createUpdate().set("builtinTemplateId", ProjectFeeDefaults.id(projectId, "standard", "住宅物业费"))
+                .where("id", old.getId()).execute().block(WAIT);
+        var result = initializer.supplement(projectId).contextWrite(auth()).block(WAIT);
+        assertEquals(7, result.subjects());
+        assertEquals(13, result.standards());
+        assertTrue(result.conflicts().isEmpty());
+        var row = projectSubjects.detail(projectId, link.getId()).contextWrite(auth()).block(WAIT);
+        assertEquals("PROPERTY_RESIDENTIAL", row.subject().getBuiltinCode());
+        assertNull(subjects.findById(subjectId).block(WAIT).getBuiltinCode());
+        assertEquals("PROPERTY_RESIDENTIAL", collectionSource.issuedSubject(projectId, subjectId, false).block(WAIT).getBuiltinCode());
+        assertEquals(List.of(subjectId), collectionSource.issuedSubjects(projectId)
+                .filter(s -> "PROPERTY_RESIDENTIAL".equals(s.getBuiltinCode())).map(SubjectEntity::getId).collectList().block(WAIT));
+        conflict(projectSubjects.delete(projectId, link.getId(), link.getVersion()), 409);
+        var edit = input(null, "新名称");
+        edit.setVersion(old.getVersion());
+        var updated = service.update(projectId, old.getId(), edit).contextWrite(auth()).block(WAIT);
+        assertTrue(updated.isBuiltin());
+        assertEquals(old.getId(), updated.getId());
+        conflict(service.delete(projectId, old.getId(), updated.getVersion()), 409);
+        assertEquals(new ProjectFeeInitializer.Result(0, 0, 0, List.of()),
+                initializer.supplement(projectId).contextWrite(auth()).block(WAIT));
+    }
+
     private void checkTiers(List<StandardView> rows, String method, Map<Integer, String> expected) {
         var summary = rows.stream().filter(row -> method.equals(row.getBillingMethod())).findFirst().orElseThrow();
         var standard = standardRows.findById(summary.getId()).block(WAIT);

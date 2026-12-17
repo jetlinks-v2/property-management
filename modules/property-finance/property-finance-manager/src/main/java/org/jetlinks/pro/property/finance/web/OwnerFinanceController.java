@@ -75,6 +75,12 @@ public class OwnerFinanceController {
         return energy.overview(project, space, month);
     }
 
+    @GetMapping("/projects/{project}/spaces/{space}/prepay/subjects")
+    public Mono<List<PrepayOptionsService.DepositSubject>> depositSubjects(
+            @PathVariable String project, @PathVariable String space) {
+        return energy.depositSubjects(project, space);
+    }
+
     @PostMapping("/projects/{project}/spaces/{space}/prepay/deposit/quote")
     public Mono<OwnerEnergyService.DepositQuote> deposit(@PathVariable String project, @PathVariable String space, @RequestBody OwnerEnergyService.DepositInput input) {
         return energy.quote(project, space, input);
@@ -124,8 +130,8 @@ public class OwnerFinanceController {
                                         .map(
                                                 row ->
                                                         new OwnerSetting(
-                                                                row.id(),
-                                                                row.settlementMethod(),
+                                                                row.id(), row.subjectId(), row.subjectName(),
+                                                                row.standardName(), row.settlementMethod(),
                                                                 row.activities()))
                                         .toList());
     }
@@ -148,9 +154,10 @@ public class OwnerFinanceController {
         return LocalDate.now(ZoneId.of(properties.getZone()));
     }
 
-    /** 收费配置仅供自动匹配，不向业主输出内部科目、标准名称或其他付款人。 */
+    /** 业主按科目选择预存设置，标准名用于区分同科目的多个设置，不返回其他付款人。 */
     public record OwnerSetting(
-            String id, String settlementMethod, List<PrepayOptionsService.Activity> activities) {}
+            String id, String subjectId, String subjectName, String standardName,
+            String settlementMethod, List<PrepayOptionsService.Activity> activities) {}
 
     public record Review(String quoteId) {}
 

@@ -76,8 +76,11 @@ public class ProjectFeeInitializer implements ProjectInitializer {
         }
         for (Item item : ITEMS) {
             String key = id(project, "subject", item.key());
-            var link = issued.stream().filter(r -> key.equals(r.getSubjectId())).findFirst().orElse(null);
-            var subject = items.stream().filter(s -> key.equals(s.getId())).findFirst().orElse(null);
+            var link = issued.stream().filter(r -> !r.getDeleted() && item.key().equals(r.getBuiltinCode()))
+                    .findFirst().orElseGet(() -> issued.stream().filter(r -> key.equals(r.getSubjectId()))
+                            .findFirst().orElse(null));
+            var subjectId = link == null ? key : link.getSubjectId();
+            var subject = items.stream().filter(s -> subjectId.equals(s.getId())).findFirst().orElse(null);
             if (link == null) {
                 var dir = byName.get(item.directory());
                 if (dir == null || items.stream().anyMatch(s -> !s.getDeleted() && item.name().equals(s.getName())
@@ -105,9 +108,8 @@ public class ProjectFeeInitializer implements ProjectInitializer {
             if (link.getDeleted() || subject == null || subject.getDeleted()) continue;
             for (Price price : PRICES) {
                 if (!price.subject().equals(item.key())) continue;
-                String standardId = price.idFor(project);
-                if (rows.stream().anyMatch(r -> standardId.equals(r.getId())
-                        || (!r.getDeleted() && key.equals(r.getSubjectId()) && price.name().equals(r.getStandardName()))))
+                if (rows.stream().anyMatch(r -> price.matches(r)
+                        || (!r.getDeleted() && subjectId.equals(r.getSubjectId()) && price.name().equals(r.getStandardName()))))
                     continue;
                 var standard = standard(parser, price, subject, link);
                 if (Boolean.TRUE.equals(link.getInvoiceEnabled())) {

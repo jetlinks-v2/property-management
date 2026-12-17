@@ -79,9 +79,12 @@ public class RepairOrderManager {
  public Mono<RepairOrderEntity> action(String id,String action,RepairActionRequest request){
   return contexts.current().flatMap(ctx->people.employee(ctx.userId()).then(ownedOrder(id,ctx))
    .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order))
-   .flatMap(order->processes.findById(processId(id,request.getRequestId())).flatMap(process->{
+   .flatMap(order->applyAuthorized(order,ctx,action,request)));
+ }
+ Mono<RepairOrderEntity> applyAuthorized(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
+  return processes.findById(processId(order.getId(),request.getRequestId())).flatMap(process->{
     RepairFlowRules.require(Objects.equals(process.getActorId(),ctx.userId())&&Objects.equals(process.getAction(),action),"request_conflict");return Mono.just(order);
-   }).switchIfEmpty(Mono.defer(()->apply(order,ctx,action,request)))));
+   }).switchIfEmpty(Mono.defer(()->apply(order,ctx,action,request)));
  }
  private Mono<RepairOrderEntity> apply(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
   RepairFlowRules.require(Objects.equals(order.getVersion(),request.getVersion()),"version_conflict");
@@ -202,7 +205,7 @@ public class RepairOrderManager {
   return spaces.space(request.getBusinessProjectId(),request.getSpaceId())
    .doOnNext(space->RepairFlowRules.require(Boolean.TRUE.equals(space.getLeaf()),"room_required"));
  }
- private Mono<Void> validateFiles(List<String> ids){
+ Mono<Void> validateFiles(List<String> ids){
   if(ids==null||ids.isEmpty())return Mono.empty();
   // 文件由 Cloud 持有；目标报修应用保留真实操作人，由文件所有者校验租户及读取权限。
   var command=new org.jetlinks.pro.property.base.command.AssertPropertyFilesCommand();command.setFileIds(ids.stream().distinct().toList());

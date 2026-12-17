@@ -29,12 +29,12 @@ public class CollectionStandardSource {
                                 .where("projectId", project).and("subjectId", id)
                                 .and("deleted", false).fetchOne()
                                 .switchIfEmpty(Mono.error(error("setting_subject_unavailable", 409))))
-                        .thenReturn(subject));
+                        .map(relation -> relation.projectView(subject)));
     }
 
     Flux<SubjectEntity> issuedSubjects(String project) {
         return issued.createQuery().where("projectId", project).and("deleted", false).fetch()
-                .concatMap(relation -> subjects.subject(relation.getSubjectId(), false))
+                .concatMap(relation -> subjects.subject(relation.getSubjectId(), false).map(relation::projectView))
                 .filter(subject -> Boolean.TRUE.equals(subject.getEnabled()));
     }
 

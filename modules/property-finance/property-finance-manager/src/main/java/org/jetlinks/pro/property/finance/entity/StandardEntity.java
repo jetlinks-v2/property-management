@@ -68,6 +68,11 @@ public class StandardEntity extends FinanceEntity {
     @Column
     private Boolean pendingConfirmation;
 
+    /** 旧标准沿用原 ID，记录其对应的项目模板 ID，不能随标准改名而改变。 */
+    @JsonIgnore
+    @Column(length = 64)
+    private String builtinTemplateId;
+
     @Column(length = 4000, nullable = false)
     private String formulaExpression;
 

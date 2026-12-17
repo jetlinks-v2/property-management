@@ -218,7 +218,7 @@ public class ProjectSubjectService {
                                 relation(projectId, id, false)
                                         .flatMap(
                                                 selected -> subjects.subject(selected.getSubjectId(), true)
-                                                        .flatMap(subject -> subject.getBuiltinCode() != null
+                                                        .flatMap(subject -> subject.getBuiltinCode() != null || selected.getBuiltinCode() != null
                                                                 ? Mono.error(error("builtin_delete", 409))
                                                                 : relation(projectId, id, true)))
                                         .flatMap(
@@ -397,5 +397,9 @@ public class ProjectSubjectService {
 
     public record IssueResult(long created, long retained) {}
 
-    public record Row(ProjectSubjectEntity relation, SubjectEntity subject) {}
+    public record Row(ProjectSubjectEntity relation, SubjectEntity subject) {
+        public Row {
+            subject = relation.projectView(subject);
+        }
+    }
 }

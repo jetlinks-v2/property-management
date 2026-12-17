@@ -354,6 +354,7 @@ public class StandardService {
                     || List.of(
                                     "id",
                                     "standardCode",
+                                    "builtinTemplateId",
                                     "codeKey",
                                     "version",
                                     "deleted",
