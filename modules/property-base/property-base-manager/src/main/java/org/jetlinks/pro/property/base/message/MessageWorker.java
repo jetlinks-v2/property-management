@@ -163,8 +163,8 @@ class MessageWorker {
         d.setCustomerName(h.name());
         d.setPhone(h.phone());
         d.setChannel(channel);
-        d.setContent(item.content());
-        d.setUnits("sms".equals(channel) ? segments(item.content()) : 0);
+        d.setContent("sms".equals(channel) ? item.smsContent() : item.content());
+        d.setUnits("sms".equals(channel) ? segments(d.getContent()) : 0);
         d.setCreateTime(System.currentTimeMillis());
         d.setStatus("unknown");
         return store.deliveries

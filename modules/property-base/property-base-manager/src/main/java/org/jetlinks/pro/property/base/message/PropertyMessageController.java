@@ -26,6 +26,7 @@ import java.util.*;
 @Resource(id = "property-message", name = "物业消息服务")
 public class PropertyMessageController {
     private final MessageAccess access;
+    private final SmsTrial trial;
     private final MessageSettings settings;
     private final PropertyMessages messages;
     private final MessageAudience audience;
@@ -75,6 +76,20 @@ public class PropertyMessageController {
                 .flatMap(a -> audience.resolve(a, scene, false))
                 .flatMapIterable(list -> list)
                 .map(MessageAudience.Target::display);
+    }
+
+    @GetMapping("/sms-trial")
+    @Operation(summary = "核对当前账号的短信试发信息")
+    @ResourceAction(id = "send", name = "发送")
+    public Mono<SmsTrial.Preview> previewTrial(@PathVariable String projectId) {
+        return require(projectId, "send").flatMap(trial::preview);
+    }
+
+    @PostMapping("/sms-trial")
+    @Operation(summary = "仅向当前账号绑定手机号试发一条短信")
+    @ResourceAction(id = "send", name = "发送")
+    public Mono<SmsTrial.Preview> sendTrial(@PathVariable String projectId) {
+        return require(projectId, "send").flatMap(trial::send);
     }
 
     @PostMapping("/preview")

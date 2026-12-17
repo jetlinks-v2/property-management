@@ -72,7 +72,9 @@ class MessageChannels {
             Template template,
             Map<String, String> vars) {
         return switch (d.getChannel()) {
-            case "sms" -> routes.sms().send(d.getId(), t.telephone(), template, vars);
+            case "sms" -> SmsTrial.CODE.equals(template.smsTemplate())
+                    ? SmsTrial.submit(routes.sms(), d.getId(), t.telephone())
+                    : routes.sms().send(d.getId(), t.telephone(), template, vars);
             case "wx" ->
                     routes.token()
                             .flatMap(

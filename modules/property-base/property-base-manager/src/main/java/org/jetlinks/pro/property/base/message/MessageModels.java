@@ -165,8 +165,12 @@ public final class MessageModels {
                                     return "";
                                 });
         check(!rest.contains("{{") && !rest.contains("}}"), "variable");
-        if (t.channels.contains("sms"))
+        if (t.channels.contains("sms")) {
             check(text(t.smsTemplate) && t.smsTemplate.matches("SMS_[0-9]+"), "sms_template");
+            if (SmsTrial.CODE.equals(t.smsTemplate))
+                check("debt".equals(t.scene) && !t.channels.contains("wx")
+                        && (t.mapping == null || t.mapping.isEmpty()), "sms_trial_only");
+        }
         if (t.channels.contains("wx"))
             check(text(t.wxTemplate) && t.mapping != null && !t.mapping.isEmpty(), "wechat");
         if (t.mapping != null)

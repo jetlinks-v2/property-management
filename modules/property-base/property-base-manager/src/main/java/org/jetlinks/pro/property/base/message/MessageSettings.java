@@ -205,6 +205,7 @@ public class MessageSettings {
                 .doOnNext(
                         r -> {
                             var t = store.read(r, Template.class);
+                        check(!p.channels().contains("sms") || !SmsTrial.CODE.equals(t.smsTemplate()), "sms_trial_single");
                             var variables = new HashMap<String, String>();
                             FACTS.forEach(key -> variables.put(key, "-"));
                             if (p.variables() != null)

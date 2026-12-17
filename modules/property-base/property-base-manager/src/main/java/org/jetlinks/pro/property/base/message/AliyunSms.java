@@ -32,6 +32,10 @@ final class AliyunSms {
         this.json = json;
     }
 
+    String signName() {
+        return signName;
+    }
+
     static AsyncClient client(String id, String secret) {
         var credential = Credential.builder().accessKeyId(id).accessKeySecret(secret).build();
         return AsyncClient.builder()
