@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 @Asset(type = "space", idProperty = "projectId")
 @Table(name = "pm_wh_movement", indexes = {
         @Index(name = "idx_pm_wh_flow_scope", columnList = "projectId,warehouseId,materialId,createdAt"),
+        @Index(name = "idx_pm_wh_flow_business", columnList = "projectId,businessType,businessId"),
         @Index(name = "uk_pm_wh_flow_document", columnList = "documentId,warehouseId,materialId", unique = true)
 })
 public class WarehouseMovementEntity extends ExtendableEntity<String> {
@@ -28,6 +29,9 @@ public class WarehouseMovementEntity extends ExtendableEntity<String> {
     @Column(length = 64, nullable = false) private String documentId;
     @Column(length = 48, nullable = false) private String documentNo;
     @Column(length = 16, nullable = false) private String kind;
+    @Column(length = 24) private String businessType;
+    @Column(length = 64) private String businessId;
+    @Column(length = 128) private String businessNo;
     @Column(precision = 22, scale = 6, nullable = false) private BigDecimal beforeQuantity;
     @Column(precision = 22, scale = 6, nullable = false) private BigDecimal quantity;
     @Column(precision = 22, scale = 6, nullable = false) private BigDecimal afterQuantity;

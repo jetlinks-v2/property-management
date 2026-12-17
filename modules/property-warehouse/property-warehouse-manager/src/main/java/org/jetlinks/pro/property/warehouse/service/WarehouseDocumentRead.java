@@ -33,10 +33,20 @@ public class WarehouseDocumentRead {
     }
 
     public Mono<PagerResult<Detail>> query(WarehouseKind kind, WarehouseListQuery input) {
+        return query(kind, input, null, null);
+    }
+
+    Mono<PagerResult<Detail>> issues(WarehouseListQuery input, String businessType, String businessId) {
+        return query(WarehouseKind.OUT, input, businessType, businessId);
+    }
+
+    private Mono<PagerResult<Detail>> query(WarehouseKind kind, WarehouseListQuery input,
+                                            String businessType, String businessId) {
         return access.projects(input.projectId()).flatMap(projects -> {
             var query = input.page();
             if (projects.isEmpty()) return Mono.just(PagerResult.of(0, List.of(), query));
             query.and("projectId", "in", projects).and("kind", "eq", kind.name());
+            if (businessType != null) query.and("businessType", "eq", businessType).and("businessId", "eq", businessId);
             if (present(input.status())) query.and("status", "eq", input.status());
             if (present(input.warehouseId())) query.and("warehouseId", "eq", input.warehouseId());
             WarehouseColumnFilters.contains(query, input.columns(), Set.of("number", "warehouseName", "targetWarehouseName",
