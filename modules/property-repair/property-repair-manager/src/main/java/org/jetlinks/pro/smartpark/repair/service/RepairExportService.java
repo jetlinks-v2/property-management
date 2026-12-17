@@ -31,7 +31,7 @@ public class RepairExportService {
     private final QueryHelper helper;
     private final RepairExportScope visibility;
 
-    public Mono<RepairExportEntity> create(QueryParamEntity query,RepairExportType type,String format,Integer reviewStatus,String reviewKind){
+    public Mono<RepairExportEntity> create(QueryParamEntity query,RepairExportType type,String format,RepairReviewQueryService.Filter reviewFilter){
         RepairFlowRules.require(java.util.Set.of("xlsx","csv").contains(format),"export_format_invalid");
         QueryParamEntity scoped=type==RepairExportType.paid
             ?query.toNestQuery().and("paid",true).getParam():query;
@@ -46,19 +46,19 @@ public class RepairExportService {
             Mono<Integer> count=type==RepairExportType.review?Mono.just(0):orders.createQuery().setParam(scoped).count();
             return exports.insert(task).then(count)
                 .doOnNext(size->RepairFlowRules.require(size<=MAX_ROWS,"export_limit"))
-                .flatMap(ignored->generate(task,scoped,type,format,reviewStatus,reviewKind))
+                .flatMap(ignored->generate(task,scoped,type,format,reviewFilter))
                 .onErrorResume(error->exports.createUpdate().set(RepairExportEntity::getStatus,"failed")
                     .set(RepairExportEntity::getCompleteTime,System.currentTimeMillis()).where(RepairExportEntity::getId,task.getId())
                     .execute().then(Mono.error(error)));
         });
     }
-    private Flux<RepairExportTables.Row> rows(QueryParamEntity scoped,RepairExportType type,Integer reviewStatus,String reviewKind){
+    private Flux<RepairExportTables.Row> rows(QueryParamEntity scoped,RepairExportType type,RepairReviewQueryService.Filter reviewFilter){
         scoped.setPaging(false);
         if(type.aggregated()) {
             var columns=RepairExportTables.report(type);
-            return reports.exportRows(scoped).map(row->RepairExportTables.row((RepairReportRow)row,columns,row.sourceOrderIds()));
+            return reports.exportRows(scoped,type).map(row->RepairExportTables.row((RepairReportRow)row,columns,row.sourceOrderIds()));
         }
-        if(type==RepairExportType.review) return reviews.exportRows(scoped,reviewStatus,reviewKind)
+        if(type==RepairExportType.review) return reviews.exportRows(scoped,reviewFilter)
             .map(row->RepairExportTables.row(row,RepairExportTables.REVIEWS,java.util.List.of(row.getId())));
         if(type==RepairExportType.evaluation) return orders.createQuery().setParam(scoped).fetch()
             .map(row->RepairExportTables.row(row,RepairExportTables.EVALUATIONS,java.util.List.of(row.getId())));
@@ -74,9 +74,9 @@ public class RepairExportService {
         return helper.select(sql,RepairOrderExportRow::new).where(scoped).fetch()
             .map(row->RepairExportTables.row(row,RepairExportTables.ORDERS,java.util.List.of(row.getId())));
     }
-    private Mono<RepairExportEntity> generate(RepairExportEntity task,QueryParamEntity scoped,RepairExportType type,String format,Integer reviewStatus,String reviewKind){
+    private Mono<RepairExportEntity> generate(RepairExportEntity task,QueryParamEntity scoped,RepairExportType type,String format,RepairReviewQueryService.Filter reviewFilter){
         RepairExportDocument content=new RepairExportDocument();
-        return files.saveFile(task.getName(),content.encode(type,format,rows(scoped,type,reviewStatus,reviewKind))).flatMap(file->{
+        return files.saveFile(task.getName(),content.encode(type,format,rows(scoped,type,reviewFilter))).flatMap(file->{
             task.setOrderIds(content.orderIds());task.setSourceCount(task.getOrderIds().size());task.setRowCount(content.rowCount());
             task.setFileId(file.getId());task.setStatus("completed");task.setCompleteTime(System.currentTimeMillis());
             return exports.updateById(task.getId(),task).thenReturn(task);
@@ -85,10 +85,10 @@ public class RepairExportService {
     public Mono<PagerResult<RepairExportEntity>> query(QueryParamEntity query){
         query.setPaging(true);query.setPageIndex(Math.max(0,query.getPageIndex()));
         query.setPageSize(Math.min(100,Math.max(1,query.getPageSize())));
-        return contexts.current().flatMap(context->visibility.inject(query,context)).flatMap(exports::queryPager);
+        return contexts.current().flatMap(context->visibility.inject(query,context,"query")).flatMap(exports::queryPager);
     }
     public Mono<RepairExportEntity> visible(String id){
-        return contexts.current().flatMap(context->visibility.inject(QueryParamEntity.newQuery().where("id",id).getParam(),context))
+        return contexts.current().flatMap(context->visibility.inject(QueryParamEntity.newQuery().where("id",id).getParam(),context,"export"))
             .flatMap(query->exports.createQuery().setParam(query).fetchOne())
             .switchIfEmpty(Mono.error(new NotFoundException()));
     }

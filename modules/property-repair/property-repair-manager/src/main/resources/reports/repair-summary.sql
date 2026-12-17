@@ -25,6 +25,9 @@ select
   coalesce(sum(material_amount),0) as "materialAmount",
   coalesce(sum(artificial_amount),0) as "artificialAmount",
   coalesce(sum(total_amount),0) as "totalAmount",
+  coalesce(sum(case when paid = true and cash_time is not null then cash_amount end),0) as "collectedAmount",
+  coalesce(sum(case when paid = true then greatest(coalesce(total_amount,0) -
+    case when cash_time is not null then coalesce(cash_amount,0) else 0 end, 0) end),0) as "outstandingAmount",
   coalesce(sum(person_amount),0) as "personAmount",
   coalesce(sum(provider_amount),0) as "providerAmount",
   coalesce(sum(property_amount),0) as "propertyAmount",
@@ -33,10 +36,10 @@ select
   sum(case when finish_deadline >= ? and finish_deadline < ? then 1 else 0 end) as "range3",
   sum(case when finish_deadline >= ? and finish_deadline < ? then 1 else 0 end) as "range4",
   sum(case when finish_deadline < ? then 1 else 0 end) as "range5",
-  sum(case when accept_time - create_time < 1860000 then 1 else 0 end) as "follow1",
-  sum(case when accept_time - create_time >= 1860000 and accept_time - create_time < 3660000 then 1 else 0 end) as "follow2",
-  sum(case when accept_time - create_time >= 3660000 and accept_time - create_time < 7260000 then 1 else 0 end) as "follow3",
-  sum(case when accept_time - create_time >= 43260000 then 1 else 0 end) as "follow4",
+  sum(case when follow.first_follow_time - create_time between 0 and 1800000 then 1 else 0 end) as "follow1",
+  sum(case when follow.first_follow_time - create_time > 1800000 and follow.first_follow_time - create_time <= 3600000 then 1 else 0 end) as "follow2",
+  sum(case when follow.first_follow_time - create_time > 3600000 and follow.first_follow_time - create_time <= 7200000 then 1 else 0 end) as "follow3",
+  sum(case when follow.first_follow_time - create_time >= 86400000 then 1 else 0 end) as "follow4",
   sum(case when paid = true and staff_evaluated = true then 1 else 0 end) + sum(case when paid = true and owner_evaluated = true then 1 else 0 end) as "paidReviews",
   sum(case when paid = true and staff_evaluated = true and staff_satisfaction >= 3 then 1 else 0 end) + sum(case when paid = true and owner_evaluated = true and owner_satisfaction >= 3 then 1 else 0 end) as "paidPositive"
 from sp_repair_order
@@ -48,5 +51,11 @@ left join (
  where p.action in ('dispatch','transfer','autoDispatch')
  group by p.order_id
 ) dispatch on dispatch.order_id=sp_repair_order.id
+left join (
+ select order_id,min(create_time) as first_follow_time
+ from sp_repair_process
+ where action = 'follow'
+ group by order_id
+) follow on follow.order_id=sp_repair_order.id
 group by business_project_id
 order by "projectName", "projectId"

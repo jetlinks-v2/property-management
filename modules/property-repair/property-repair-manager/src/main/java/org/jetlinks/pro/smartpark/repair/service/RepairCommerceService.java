@@ -22,7 +22,16 @@ public class RepairCommerceService {
     public Mono<Void> prepare(String action, RepairOrderEntity order, RepairActionRequest input, RepairContext context) {
         return switch (action) {
             case "toPaid" -> { order.setPaid(true); yield Mono.empty(); }
-            case "quote" -> quote(order, input).then(reply("finish", order, input, context));
+            case "quote" -> {
+                Mono<Void> item=input.getPriceId()==null?Mono.empty():configurationManager
+                    .enabled(input.getPriceId(),"repairPrice",order.getBusinessProjectId(),context)
+                    .doOnNext(price->applyPrice(order,input,price)).then();
+                yield item.then(Mono.defer(()->quote(order,input))).then(reply("finish", order, input, context));
+            }
+            case "collectCash" -> Mono.fromRunnable(()->{
+                order.setCashAmount(order.getTotalAmount());order.setCashTime(System.currentTimeMillis());
+                order.setCashUserId(context.userId());order.setCashUserName(context.userName());
+            });
             case "sign" -> {
                 requireOwner(input);
                 RepairFlowRules.require(input.getSignatureFileId() != null && !input.getSignatureFileId().isBlank(), "signature_file_required");
@@ -40,6 +49,16 @@ public class RepairCommerceService {
             case "follow", "finish", "close" -> reply(action, order, input, context);
             default -> Mono.empty();
         };
+    }
+
+    static void applyPrice(RepairOrderEntity order,RepairActionRequest input,
+                           org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity price){
+        var data=price.getConfiguration();
+        RepairFlowRules.require(input.getMaterialAmount()!=null && input.getArtificialAmount()!=null
+            && RepairConfigurationRules.price(data.get("materialAmount")).compareTo(input.getMaterialAmount())==0
+            && RepairConfigurationRules.price(data.get("artificialAmount")).compareTo(input.getArtificialAmount())==0,"price_changed");
+        order.setRepairItemName(price.getName());order.setRepairUnit((String)data.get("unit"));
+        order.setRepairKind((String)data.get("repairKind"));
     }
 
     private Mono<Void> quote(RepairOrderEntity order, RepairActionRequest input) {

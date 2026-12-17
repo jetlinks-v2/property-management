@@ -34,25 +34,25 @@ public class RepairExportScope {
 
     private record Access(Authentication authentication,AssetsHolder holder,org.jetlinks.pro.assets.scope.AssetScopeContext context) {}
 
-    private Mono<Access> current(RepairContext context) {
+    private Mono<Access> current(RepairContext context,String action) {
         // 定向调用认证服务，避免集群认证supplier在RPC失败时退回旧快照；错误直接传播。
         GetAuthenticationCommand command=new GetAuthenticationCommand().setUserId(context.userId());
         return CommandServices.getReactive(SdkServices.authService)
             // 此旧命令声明同步响应类型，使用官方异步桥接重用其认证反序列化规则。
             .flatMap(support -> support.executeToMono(command)).cast(Authentication.class)
             .flatMap(authentication -> scopeResolver.resolve(AssetScope.of(BusinessApplicationDimension.TYPE,context.applicationId()),authentication))
-            .filter(activation -> activation.authentication().hasPermission("repair-order","export"))
+            .filter(activation -> activation.authentication().hasPermission("repair-order",action))
             .flatMap(activation -> AssetsHolder.fromAuth(activation.authentication(),activation.context())
                 .map(holder -> new Access(activation.authentication(),holder,activation.context())))
             .switchIfEmpty(Mono.error(new AccessDenyException()));
     }
 
     public Mono<AssetsHolder> holder(RepairContext context) {
-        return current(context).map(Access::holder);
+        return current(context,"export").map(Access::holder);
     }
 
-    public Mono<QueryParamEntity> inject(QueryParamEntity query,RepairContext context) {
-        return current(context).flatMap(accessScope -> {
+    public Mono<QueryParamEntity> inject(QueryParamEntity query,RepairContext context,String action) {
+        return current(context,action).flatMap(accessScope -> {
             List<DimensionInfo> organizations=accessScope.authentication().getDimensions("org").stream()
                 .filter(dimension -> dimension.getOption(OrgAssetsAccessSupport.IS_DIRECT)
                     .map(value -> Boolean.TRUE.equals(value) || "true".equals(value.toString())).orElse(false))

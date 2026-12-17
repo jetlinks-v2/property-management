@@ -27,6 +27,13 @@ public final class RepairFlowRules {
    case "ownerEvaluate" -> {require(Set.of(2,8,5).contains(status),"invalid_state");require(!Boolean.TRUE.equals(order.getOwnerEvaluated()),"owner_already_evaluated");yield status;}
    case "toPaid" -> {require(status==1,"invalid_state");require(Objects.equals(actor,order.getAssignedUserId()),"not_assignee");require(!Boolean.TRUE.equals(order.getPaid()),"already_paid");yield status;}
    case "quote" -> {require(status==1&&Boolean.TRUE.equals(order.getPaid()),"invalid_state");require(Objects.equals(actor,order.getAssignedUserId()),"not_assignee");require(!Boolean.TRUE.equals(order.getSignatureRequested()),"quote_already_submitted");yield status;}
+   case "collectCash" -> {
+    require(Set.of(1,2,5,8,9).contains(status)&&Boolean.TRUE.equals(order.getPaid())&&Boolean.TRUE.equals(order.getSigned()),"invalid_state");
+    require(order.getCashTime()==null,"cash_already_recorded");
+    require(request.getCashAmount()!=null&&request.getCashAmount().signum()>0&&order.getTotalAmount()!=null
+     &&request.getCashAmount().compareTo(order.getTotalAmount())==0,"cash_amount_mismatch");
+    yield status;
+   }
    case "sign" -> {require(status==1&&Boolean.TRUE.equals(order.getSignatureRequested()),"invalid_state");require(!Boolean.TRUE.equals(order.getSigned()),"already_signed");yield status;}
    case "review" -> status; // 类型、角色和结果由持久化审核快照决定。
    default -> throw new BusinessException("error.repair.unsupported_action",400);

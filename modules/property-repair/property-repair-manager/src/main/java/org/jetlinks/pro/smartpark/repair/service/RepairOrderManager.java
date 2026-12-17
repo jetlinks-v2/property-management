@@ -55,9 +55,11 @@ public class RepairOrderManager {
  public Mono<RepairOrderEntity> create(CreateRepairRequest request){
   return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
    .then(Mono.zip(extensions.project(request.getBusinessProjectId()),configurations.enabled(request.getCategoryId(),"category",request.getBusinessProjectId(),ctx),configurations.enabled(request.getChannelId(),"channel",request.getBusinessProjectId(),ctx),formOptions.load(ctx,request.getBusinessProjectId())))
-   .flatMap(tuple -> {tuple.getT4().normalize(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
+   .flatMap(tuple -> {tuple.getT4().normalizeStaff(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
     .then(creation.create(request,tuple.getT1(),tuple.getT2(),tuple.getT3(),ctx,
-     order->intake.populate(order,request,tuple.getT2(),ctx,tuple.getT4()),
+     order->intake.populate(order,request,tuple.getT2(),ctx,tuple.getT4())
+      .then(request.getLevelId()==null?Mono.<Void>empty():configurations.enabled(request.getLevelId(),"level",request.getBusinessProjectId(),ctx)
+       .doOnNext(level->RepairWorkflowService.applyLevel(order,level)).then()),
      order->AssetsHolder.bindAssets(Flux.just(order),RepairAssetType.repairOrder,RepairOrderEntity::getId).then(), space)));}));
  }
 
@@ -128,6 +130,7 @@ public class RepairOrderManager {
     if(order.getFinishDeadline()==null)update.setNull(RepairOrderEntity::getFinishDeadline);
     if(order.getCandidateRoleId()==null)update.setNull(RepairOrderEntity::getCandidateRoleId);
     if(order.getCandidateSource()==null)update.setNull(RepairOrderEntity::getCandidateSource);
+    if(order.getLevelSortIndex()==null)update.setNull(RepairOrderEntity::getLevelSortIndex);
     return update.where(RepairOrderEntity::getId,order.getId()).and(RepairOrderEntity::getVersion,version).execute()
      .flatMap(changed->{if(changed!=1)return Mono.error(new BusinessException("error.repair.version_conflict",409));
       return writeProcess(order,ctx,action,request.getRequestId(),before,request.getDescription(),request.getAttachmentIds(),request)
@@ -196,7 +199,8 @@ public class RepairOrderManager {
  }
  private Mono<PropertySpaceInfo> validateSpace(CreateRepairRequest request){
   if(request.getSpaceId()==null||request.getSpaceId().isBlank())return Mono.just(new PropertySpaceInfo());
-  return spaces.space(request.getBusinessProjectId(),request.getSpaceId());
+  return spaces.space(request.getBusinessProjectId(),request.getSpaceId())
+   .doOnNext(space->RepairFlowRules.require(Boolean.TRUE.equals(space.getLeaf()),"room_required"));
  }
  private Mono<Void> validateFiles(List<String> ids){
   if(ids==null||ids.isEmpty())return Mono.empty();

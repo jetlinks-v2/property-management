@@ -8,13 +8,21 @@ import java.util.Set;
 /** 配置树的唯一规则：三级分类、分类下的标签、标签下的描述选项。 */
 public final class RepairConfigurationRules {
     private RepairConfigurationRules() { }
-    public static final Set<String> KINDS = Set.of("channel", "category", "label", "description", "level",
+    public static final Set<String> KINDS = Set.of("repairPrice", "channel", "category", "label", "description", "level",
         "satisfaction", "evaluationLabel", "reply", "commission", "qr", "intakeOptions");
 
     public static void validate(RepairConfigurationEntity input) {
         RepairFlowRules.require(KINDS.contains(input.getKind()), "configuration_kind_invalid");
         Map<String, Object> data = input.getConfiguration() == null ? Map.of() : input.getConfiguration();
         RepairFlowRules.require(!Set.of("label","satisfaction").contains(input.getKind())||input.getEnabled()!=null,"configuration_status_required");
+        if("repairPrice".equals(input.getKind())) {
+            RepairFlowRules.require(input.getName()!=null&&!input.getName().isBlank()&&input.getName().length()<=128,"price_invalid");
+            for(String key:java.util.List.of("repairKind","unit")) {
+                Object text=data.get(key);
+                RepairFlowRules.require(text instanceof String s && !s.isBlank() && s.length()<=(key.equals("unit")?16:64),"price_invalid");
+            }
+            for(String key:java.util.List.of("artificialAmount","materialAmount")) price(data.get(key));
+        }
         input.setFormOptionsProject("intakeOptions".equals(input.getKind())?input.getBusinessProjectId():null);
         input.setCommissionProject("commission".equals(input.getKind())?input.getBusinessProjectId():null);
         if("intakeOptions".equals(input.getKind())) {
@@ -82,6 +90,17 @@ public final class RepairConfigurationRules {
     }
 
     /** 不截断小数或默认补1，保持原等级表单的必填整数范围。 */
+    static java.math.BigDecimal price(Object value) {
+        RepairFlowRules.require(value instanceof Number,"price_invalid");
+        try {
+            var amount=new java.math.BigDecimal(value.toString()).setScale(2,java.math.RoundingMode.UNNECESSARY);
+            RepairFlowRules.require(amount.signum()>=0 && amount.precision()<=10,"price_invalid");
+            return amount;
+        } catch(NumberFormatException|ArithmeticException ex) {
+            throw new org.hswebframework.web.exception.BusinessException("error.repair.price_invalid",400);
+        }
+    }
+
     public static int levelCoefficient(Object value) {
         try {
             int coefficient = new java.math.BigDecimal(Objects.toString(value, "")).intValueExact();

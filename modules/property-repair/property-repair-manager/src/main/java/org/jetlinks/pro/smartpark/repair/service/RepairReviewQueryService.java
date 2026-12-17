@@ -8,20 +8,25 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 /** 从已注入工单权限的查询获取审核清单；不会因审核角色或前端筛选扩大工单可见范围。 */
 @Service @AllArgsConstructor
 public class RepairReviewQueryService {
  private final QueryHelper helper;
- public Mono<PagerResult<RepairReviewOrderRow>> query(QueryParamEntity scoped,Integer status,String kind){
-  var selection=selection(scoped,status,kind);
+ public record Filter(Integer status, String kind, Long from, Long to, List<String> ids) {}
+
+ public Mono<PagerResult<RepairReviewOrderRow>> query(QueryParamEntity scoped, Filter filter){
+  var selection=selection(scoped,filter);
   return selection.fetchPaged(Math.max(0,scoped.getPageIndex()),Math.min(200,Math.max(1,scoped.getPageSize())));
  }
- public Flux<RepairReviewOrderRow> exportRows(QueryParamEntity scoped,Integer status,String kind){
-  return selection(scoped,status,kind).fetch();
+ public Flux<RepairReviewOrderRow> exportRows(QueryParamEntity scoped, Filter filter){
+  return selection(scoped,filter).fetch();
  }
- private QueryHelper.ExecuteSpec<RepairReviewOrderRow> selection(QueryParamEntity scoped,Integer status,String kind){
+ private QueryHelper.ExecuteSpec<RepairReviewOrderRow> selection(QueryParamEntity scoped, Filter filter){
+  var status=filter.status();
+  var kind=filter.kind();
   RepairFlowRules.require(status==null||Set.of(1,2,3).contains(status),"review_status_invalid");
   RepairFlowRules.require(kind==null||Set.of("delay","close","levelChange","archive","abandon").contains(kind),"review_kind_invalid");
   String sql="select sp_repair_order.*,r.id as \"reviewId\",r.kind as \"reviewKind\",r.status as \"reviewStatus\","
@@ -32,6 +37,9 @@ public class RepairReviewQueryService {
   var parameters=new ArrayList<Object>();
   if(status!=null){sql+=" and r.status=?";parameters.add(status);}
   if(kind!=null){sql+=" and r.kind=?";parameters.add(kind);}
+  if(filter.from()!=null){sql+=" and r.create_time>=?";parameters.add(filter.from());}
+  if(filter.to()!=null){sql+=" and r.create_time<=?";parameters.add(filter.to());}
+  if(filter.ids()!=null){sql+=" and r.id=any(?)";parameters.add(filter.ids().toArray(String[]::new));}
   sql+=" order by r.create_time desc,r.id";
   // 排序固定在审核时间；用户筛选仍按工单字段解析，避免状态字段与审核状态混淆。
   scoped.setSorts(java.util.List.of());
