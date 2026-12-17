@@ -1,0 +1,197 @@
+package org.jetlinks.pro.property.finance.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+import java.math.BigDecimal;
+import java.util.*;
+import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.jetlinks.pro.property.finance.business.BusinessReceivables.*;
+import org.jetlinks.pro.property.finance.entity.*;
+import org.jetlinks.pro.property.finance.standard.*;
+import org.jetlinks.pro.property.finance.web.*;
+import org.jetlinks.pro.tenant.holder.TenantHolder;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.*;
+import org.springframework.test.context.*;
+import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.core.publisher.Mono;
+
+@SpringBootTest(classes = BusinessReceivablePersistenceTest.Config.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE)
+class BusinessReceivablePersistenceTest {
+    @Configuration
+    @Import({FundsPersistenceTest.Config.class, BusinessChargeRules.class, BusinessReceivableService.class})
+    static class Config {}
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        HouseSettingPersistenceTest.database(registry);
+    }
+
+    @BeforeAll
+    static void messages() {
+        CollectionImportPersistenceTest.messages();
+    }
+
+    @Autowired BusinessReceivableService service;
+    @Autowired StandardService standardService;
+    @Autowired ProjectSubjectService subjectService;
+    @Autowired ReactiveRepository<StandardEntity, String> standards;
+    @Autowired ReactiveRepository<ProjectSubjectEntity, String> issued;
+    @Autowired ReactiveRepository<SubjectEntity, String> subjects;
+    @Autowired ReactiveRepository<ReceivableEntity, String> bills;
+    @Autowired ReactiveRepository<ReceivableLogEntity, String> logs;
+    @Autowired CashierConfiguration configuration;
+    @Autowired HouseArchiveSource archive;
+    WebTestClient client;
+    HouseSettingPersistenceTest fixture;
+    String base;
+    String path;
+    Input input;
+
+    @BeforeEach
+    void setup() {
+        fixture = new HouseSettingPersistenceTest();
+        fixture.archive = archive;
+        fixture.standards = standards;
+        fixture.subjects = issued;
+        fixture.subjectRows = subjects;
+        fixture.setup();
+        var company = new FinanceCompanyEntity();
+        company.setId("company");
+        when(configuration.balanceCompany(anyString(), anyString(), anyBoolean())).thenReturn(Mono.just(company));
+        standards.createUpdate().set("billingMethod", "CUSTOM").set("settlementMethod", "ONCE")
+                .set("formulaExpression", "${STANDARD_PRICE}*${WORKLOAD}")
+                .set("formulaDisplay", "[收费标准_单价]*[工程量数值]")
+                .set("price", new BigDecimal("100"))
+                .set("variablesSnapshotJson", StandardSnapshots.variables(
+                        VariableDefinition.presets("STANDARD_PRICE", "WORKLOAD")))
+                .where("id", fixture.standardId).execute().block();
+        client = WebTestClient.bindToController(
+                        new BusinessReceivableController(service, new BillingJobProperties()),
+                        new StandardController(standardService, mock(FormulaVariableService.class)),
+                        new ProjectSubjectController(subjectService, mock(TaxItemService.class), mock(ProjectCompanyService.class)))
+                .controllerAdvice(new TaxItemPersistenceTest.HttpErrors())
+                .webFilter((exchange, chain) -> chain.filter(exchange)
+                        .contextWrite(TenantHolder.makeCurrent("tenant-a")).contextWrite(fixture.allowed()))
+                .build();
+        base = "/property/finance/projects/" + fixture.project;
+        path = base + "/business-receivables";
+        input = new Input("room", "customer", fixture.standardId, Map.of("WORKLOAD", BigDecimal.valueOf(2)),
+                new BigDecimal("30.00"));
+    }
+
+    Preview preview() {
+        return client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isOk()
+                .expectBody(Preview.class).returnResult().getResponseBody();
+    }
+
+    Submission request(String id, String token) {
+        return new Submission("REPAIR", "work", "BX001", id, input.spaceId(), input.customerId(),
+                input.standardId(), input.variables(), input.materialAmount(), token, "维修");
+    }
+
+    Bill create(Submission request) {
+        return client.post().uri(path).bodyValue(request).exchange().expectStatus().isOk()
+                .expectBody(Bill.class).returnResult().getResponseBody();
+    }
+
+    Status status(String params) {
+        return client.get().uri(path + "/status?businessType=REPAIR&businessId=work" + params)
+                .exchange().expectStatus().isOk().expectBody(Status.class).returnResult().getResponseBody();
+    }
+
+    @Test
+    void selectProjectSubjectAndStandard() {
+        client.post().uri(base + "/subjects/_query").bodyValue(Map.of("pageSize", 20))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data[0].subject.id").isEqualTo(fixture.subjectId);
+        client.post().uri(base + "/standards/_query?subjectId=" + fixture.subjectId + "&effectiveStatus=EFFECTIVE")
+                .bodyValue(Map.of("terms", List.of(Map.of("column", "settlementMethod", "termType", "eq", "value", "ONCE"))))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data[0].id").isEqualTo(fixture.standardId)
+                .jsonPath("$.data[0].businessChargeSupported").isEqualTo(true)
+                .jsonPath("$.data[0].inputParams[0].code").isEqualTo("WORKLOAD");
+    }
+
+    @Test
+    void chargeOnceAndReadCurrentPayments() {
+        var quote = preview();
+        assertEquals("200.00", quote.serviceAmount());
+        assertEquals("230.00", quote.totalAmount());
+        assertEquals("NOT_BILLED", status("").payStatus());
+        var request = request("first", quote.previewToken());
+        var first = create(request);
+        assertEquals("UNPAID", first.payStatus());
+        assertEquals(first.receivableId(), create(request).receivableId());
+        assertEquals(1, logs.createQuery().where("receivableId", first.receivableId()).count().block());
+        assertEquals("link", bills.findById(first.receivableId()).block().getCustomerRelationshipId());
+        bills.createUpdate().set("paidAmount", BigDecimal.TEN).set("arrears", new BigDecimal("220"))
+                .where("id", first.receivableId()).execute().block();
+        assertEquals("PARTIAL", status("").payStatus());
+        assertEquals("10.00", create(request).paidAmount());
+        bills.createUpdate().set("paidAmount", new BigDecimal("230")).set("arrears", BigDecimal.ZERO)
+                .where("id", first.receivableId()).execute().block();
+        assertEquals("PAID", status("").payStatus());
+        var second = create(request("second", quote.previewToken()));
+        assertNotEquals(first.receivableId(), second.receivableId());
+        assertEquals("460.00", status("").totalAmount());
+        assertEquals("PARTIAL", status("").payStatus());
+        assertEquals("PAID", status("&requestId=first").payStatus());
+        assertEquals("UNPAID", status("&requestId=second").payStatus());
+        assertEquals("NOT_BILLED", status("&requestId=missing").payStatus());
+    }
+
+    @Test
+    void fixedPriceHasNoQuantityAndOneConcurrentBillSurvives() {
+        standards.createUpdate().set("formulaExpression", "${STANDARD_PRICE}")
+                .set("variablesSnapshotJson", StandardSnapshots.variables(VariableDefinition.presets("STANDARD_PRICE")))
+                .where("id", fixture.standardId).execute().block();
+        input = new Input("room", "customer", fixture.standardId, null, null);
+        var quote = preview();
+        assertEquals("100.00", quote.totalAmount());
+        var submission = request("double-click", quote.previewToken());
+        var results = reactor.core.publisher.Flux.range(0, 3)
+                .flatMap(index -> service.create(fixture.project, submission, java.time.LocalDate.now()))
+                .collectList().contextWrite(TenantHolder.makeCurrent("tenant-a"))
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        assertEquals(3, results.size());
+        assertEquals(1, results.stream().map(Bill::receivableId).distinct().count());
+        assertEquals("100.00", status("").totalAmount());
+        var id = results.get(0).receivableId();
+        bills.createUpdate().set("writeOffAmount", new BigDecimal("100")).set("arrears", BigDecimal.ZERO)
+                .where("id", id).execute().block();
+        assertEquals("WRITTEN_OFF", status("").payStatus());
+        bills.createUpdate().set("deleted", true).where("id", id).execute().block();
+        assertEquals("NOT_BILLED", status("").payStatus());
+        client.post().uri(path).bodyValue(submission).exchange().expectStatus().isEqualTo(409);
+    }
+
+    @Test
+    void rejectUnrelatedCustomerAndUnsupportedStandard() {
+        input = new Input("room", "other", fixture.standardId, input.variables(), null);
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isEqualTo(409);
+        input = new Input("room", "customer", fixture.standardId, input.variables(), null);
+        standards.createUpdate().set("settlementMethod", "MONTHLY")
+                .where("id", fixture.standardId).execute().block();
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isEqualTo(409);
+        assertEquals("NOT_BILLED", status("").payStatus());
+    }
+
+    @Test
+    void rejectUnexpectedVariablesAndPriceChanges() {
+        for (var variables : List.of(Map.of(), Map.of("WORKLOAD", 0), Map.of("WORKLOAD", 1, "STANDARD_PRICE", 1))) {
+            client.post().uri(path + "/_preview").bodyValue(Map.of("spaceId", "room", "customerId", "customer",
+                    "standardId", fixture.standardId, "variables", variables)).exchange().expectStatus().isBadRequest();
+        }
+        var quote = preview();
+        create(request("first", quote.previewToken()));
+        standards.createUpdate().set("price", BigDecimal.TEN).where("id", fixture.standardId).execute().block();
+        client.post().uri(path).bodyValue(request("second", quote.previewToken())).exchange().expectStatus().isEqualTo(409);
+        client.post().uri(path).bodyValue(request("first", preview().previewToken())).exchange().expectStatus().isEqualTo(409);
+        assertEquals("230.00", status("").totalAmount());
+    }
+}

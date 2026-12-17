@@ -221,6 +221,14 @@ public class ReceivableEntity extends FinanceEntity {
     @Column(precision = 20, scale = 2, nullable = false)
     private BigDecimal arrears;
 
+    @Column(precision = 20, scale = 2)
+    @JsonSerialize(using = ToStringSerializer.class)
+    private BigDecimal writeOffAmount;
+
+    @Column(precision = 20, scale = 2)
+    @JsonSerialize(using = ToStringSerializer.class)
+    private BigDecimal beforeWriteOffAmount;
+
     @JsonSerialize(using = ToStringSerializer.class)
     @Column(precision = 20, scale = 2, nullable = false)
     private BigDecimal invoiceOccupiedAmount;

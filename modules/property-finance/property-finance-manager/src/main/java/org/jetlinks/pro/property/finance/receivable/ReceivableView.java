@@ -125,7 +125,7 @@ public class ReceivableView extends ReceivableEntity {
     private void readCollection(ReceivableEntity row, LocalDate asOf) {
         boolean paid = row.getPaidAmount() != null && row.getPaidAmount().signum() > 0;
         boolean settled = row.getArrears() != null && row.getArrears().signum() <= 0;
-        setPayStatus(settled ? "PAID" : paid ? "PARTIAL" : "UNPAID");
+        setPayStatus(row.getWriteOffAmount() != null ? "WRITTEN_OFF" : settled ? "PAID" : paid ? "PARTIAL" : "UNPAID");
         var due = row.getDueDate() == null ? null : LocalDate.parse(row.getDueDate());
         var received = row.getPaidDate() == null ? null : LocalDate.parse(row.getPaidDate());
         // 部分回款仍继续计算逾期；结清后才停止在缴款日，避免沿用上次部分付款日。
@@ -152,7 +152,7 @@ public class ReceivableView extends ReceivableEntity {
             }
         }
         setCollectionStatus(
-                settled
+                row.getWriteOffAmount() != null ? "WRITTEN_OFF" : settled
                         ? "PAID"
                         : paid
                                 ? "PARTIAL"
