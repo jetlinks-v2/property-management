@@ -267,10 +267,7 @@ public class HandoverSources {
                                                                                         .setBusinessType(
                                                                                                 "REFUND");
                                                                                 line.setCashAmount(
-                                                                                        "CASH"
-                                                                                                        .equals(
-                                                                                                                p
-                                                                                                                        .getDestination())
+                                                                                        java.util.Set.of("CASH", "REVERSAL").contains(p.getDestination())
                                                                                                 ? line
                                                                                                         .getAmount()
                                                                                                 : BigDecimal

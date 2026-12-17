@@ -6,7 +6,9 @@ import org.hswebframework.web.api.crud.entity.*;
 import org.hswebframework.web.authorization.annotation.*;
 import org.jetlinks.pro.property.finance.entity.ReceivableChangeEntity;
 import org.jetlinks.pro.property.finance.service.ReceivableChangeAuditService;
+import org.jetlinks.pro.property.finance.service.ReceivableApprovalQuery;
 import org.springframework.web.bind.annotation.*;
+import java.util.Map;
 
 import reactor.core.publisher.Mono;
 
@@ -20,6 +22,14 @@ import java.time.LocalDate;
 @Resource(id = "property-finance-receivable", name = "应收款管理")
 public class ReceivableChangeAuditController {
     private final ReceivableChangeAuditService service;
+    private final ReceivableApprovalQuery approvals;
+
+    @PostMapping("/_inbox")
+    @ResourceAction(id = "query", name = "查询")
+    public Mono<PagerResult<Map<String, Object>>> inbox(
+            @PathVariable String projectId, @RequestBody ReceivableApprovalQuery.Filter filter) {
+        return approvals.query(projectId, filter);
+    }
 
     @PostMapping("/_query")
     @ResourceAction(id = "query", name = "查询")

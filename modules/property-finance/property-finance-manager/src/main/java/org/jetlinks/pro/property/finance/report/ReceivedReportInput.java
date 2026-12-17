@@ -53,7 +53,7 @@ public class ReceivedReportInput extends ReportExportInput {
                                 "RECEIVABLE",
                                 "TEMPORARY",
                                 "REFUND",
-                                "TEMPORARY_REFUND",
+                                "TEMPORARY_REFUND", "REVERSAL", "FUND_REVERSAL",
                                 "ADVANCE",
                                 "DEPOSIT",
                                 "ADVANCE_REFUND",

@@ -142,15 +142,19 @@ public class FundRevokeService {
             FundAccountEntity a,
             FundCreditEntity credit,
             FinanceCompanyEntity company) {
-        if (!Objects.equals(a.getVersion(), input.accountVersion()))
+        if (input.accountVersion() != null && !Objects.equals(a.getVersion(), input.accountVersion()))
             throw error("version_conflict", 409);
-        if (!"ADVANCE".equals(a.getType())
+        if ((!"ADVANCE".equals(a.getType())
+                        && !(input.accountVersion() == null && "DEPOSIT".equals(a.getType())))
+                || a.getRefundReservedAmount() != null && a.getRefundReservedAmount().signum() > 0
                 || !Objects.equals(a.getCompanyId(), entry.getCompanyId())
                 || !Objects.equals(a.getSpaceId(), entry.getSpaceId())
                 || credit.getOriginalAmount().compareTo(entry.getAmount()) != 0
                 || credit.getRemainingAmount().compareTo(credit.getOriginalAmount()) != 0
                 || credit.getInvoiceOccupiedAmount().signum() > 0
-                || a.getInvoiceOccupiedAmount().signum() > 0
+                || (input.accountVersion() != null
+                        ? a.getInvoiceOccupiedAmount().signum() > 0
+                        : a.getBalance().subtract(entry.getAmount()).compareTo(a.getInvoiceOccupiedAmount()) < 0)
                 || Boolean.TRUE.equals(credit.getDayClosed())
                 || Boolean.TRUE.equals(credit.getMonthClosed())
                 || a.getBalance().compareTo(entry.getAmount()) < 0)
@@ -191,7 +195,7 @@ public class FundRevokeService {
         var input = new FundsInput();
         var original = p.entry();
         input.setAction("REVOKE_TOPUP");
-        input.setType("ADVANCE");
+        input.setType(p.account().getType());
         input.setAccountId(p.account().getId());
         input.setVersion(p.account().getVersion());
         input.setSourceEntryId(original.getId());
@@ -220,6 +224,19 @@ public class FundRevokeService {
                         r.input().fingerprint(),
                         auth)
                 .map(entry -> new FundsService.Result(p.account(), null, entry));
+    }
+
+    // 仅供返销审核，原单锁定后取当前版本，允许押金与预存整笔冲回。
+    Mono<Void> reverseApproved(String project, String sourceId, String reason,
+                               java.time.LocalDateTime time, Authentication auth) {
+        var input = new FundRevokeInput(sourceId, null, time.toString(), reason, null, null);
+        return prepare(project, input, true).flatMap(p -> {
+            var versioned = new FundRevokeInput(sourceId, p.account().getVersion(), time.toString(), reason, null, null);
+            var date = time.toLocalDate();
+            var id = UUID.randomUUID().toString();
+            var submission = new Submission(id, preview(versioned, date, p).token(), versioned);
+            return write(id, submission, date, p, auth);
+        }).switchIfEmpty(Mono.error(error("fund_revoke_source_blocked", 409))).then();
     }
 
     private Mono<FundsService.Result> existing(String project, String id, String fingerprint) {

@@ -20,6 +20,7 @@ public class ReceivableCalculationService {
 
     public void calculate(
             ReceivableEntity row, StandardEntity standard, LocalDate date, BillingTaskKind kind) {
+        if (row.getWriteOffAmount() != null) return;
         row.setCalculatedAsOfDate(date.toString());
         if (row.getPeriodPrincipalAmount() == null)
             row.setPeriodPrincipalAmount(SettingRules.money(principal(row, standard)));

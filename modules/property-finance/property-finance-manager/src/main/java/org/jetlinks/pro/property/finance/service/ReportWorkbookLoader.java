@@ -135,6 +135,7 @@ final class ReportWorkbookLoader {
             {"TEMPORARY", "临时收款", "Temporary payment"},
             {"TEMP_PAYMENT", "临时收款", "Temporary payment"},
             {"REFUND", "收款退款", "Refund"},
+            {"REVERSAL", "收款返销", "Reversal"}, {"FUND_REVERSAL", "存入返销", "Top-up reversal"},
             {"TEMPORARY_REFUND", "临时退款", "Temporary refund"},
             {"ADVANCE", "预收款", "Advance"},
             {"DEPOSIT", "押金", "Deposit"},

@@ -553,10 +553,54 @@ class FundsPersistenceTest {
         var deposit = run(d).account();
         var deduction = debit(deposit, "DEDUCT", "2.00");
         deduction.setType("DEPOSIT");
-        deduction.setTargetStandardId(setting.standardId);
         var result = run(deduction);
         money("10.00", result.account().getBalance());
         money("0.00", result.entry().getCashAmount());
+        assertEquals("DEDUCT", result.entry().getAction());
+        assertNull(result.entry().getPaymentId());
+    }
+
+    @Test
+    void depositTransferOnlyCreditsSameHouseCustomerAndSubjectOnce() {
+        var topup = input("TOPUP", "50.00");
+        topup.setStandardId(null);
+        topup.setSubjectId(setting.subjectId);
+        topup.setType("DEPOSIT");
+        var deposit = run(topup).account();
+        var transfer = debit(deposit, "TRANSFER", "20.00");
+        transfer.setType("DEPOSIT");
+        transfer.setStandardId(null);
+        transfer.setTargetType("ADVANCE");
+        transfer.setTargetSubjectId(setting.subjectId);
+        transfer.setTargetSpaceId("other-room");
+        transfer.setTargetRelationshipId(deposit.getRelationshipId());
+        rejects(service.preview(project, transfer, DATE), 409);
+        transfer.setTargetSpaceId(deposit.getSpaceId());
+        transfer.setTargetRelationshipId("other-customer");
+        rejects(service.preview(project, transfer, DATE), 409);
+        transfer.setTargetRelationshipId(deposit.getRelationshipId());
+        var req = request(transfer);
+        var first = service.execute(project, req, DATE).contextWrite(fixture.allowed()).block(WAIT);
+        var retry = service.execute(project, req, DATE).contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(first.entry().getId(), retry.entry().getId());
+        assertEquals("TRANSFER_OUT", first.entry().getAction());
+        assertEquals("ADVANCE", first.target().getType());
+        assertEquals(deposit.getCustomerId(), first.target().getCustomerId());
+        assertEquals(setting.subjectId, first.target().getSubjectId());
+        money("30.00", first.account().getBalance());
+        money("20.00", first.target().getBalance());
+        money("0.00", first.entry().getCashAmount());
+        var incoming = entries.findById(first.entry().getTransactionId() + ":in").block(WAIT);
+        assertEquals("TRANSFER_IN", incoming.getAction());
+        assertEquals(deposit.getId(), incoming.getPeerAccountId());
+        money("0.00", incoming.getCashAmount());
+        transfer.setVersion(first.account().getVersion());
+        transfer.setAmount(new BigDecimal("30.00"));
+        var second = run(transfer);
+        assertEquals(first.target().getId(), second.target().getId());
+        money("0.00", second.account().getBalance());
+        money("50.00", second.target().getBalance());
+        assertEquals(0, payments.createQuery().where("projectId", project).count().block(WAIT));
     }
 
     @Test

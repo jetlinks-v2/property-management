@@ -84,8 +84,7 @@ public final class FundRules {
                         || blank(i.getTargetRelationshipId())
                         || blank(i.getTargetSubjectId())
                         || !"ADVANCE".equals(i.getTargetType()))) throw error("fund_invalid", 400);
-        if ("DEDUCT".equals(i.getAction())
-                && (!"DEPOSIT".equals(i.getType()) || blank(i.getTargetStandardId())))
+        if ("DEDUCT".equals(i.getAction()) && !"DEPOSIT".equals(i.getType()))
             throw error("fund_invalid", 400);
         if (i.getQuantity() != null
                 && (i.getQuantity().signum() <= 0
