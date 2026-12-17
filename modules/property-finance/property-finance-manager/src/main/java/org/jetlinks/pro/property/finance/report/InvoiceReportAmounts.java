@@ -8,13 +8,13 @@ public record InvoiceReportAmounts(
         String receivableAmount,
         String receivedAmount,
         String invoicedAmount,
-        String uninvoicedAmount) {
+        String uninvoicedAmount, long rowCount) {
     public static InvoiceReportAmounts of(Map<String, Object> row) {
         return new InvoiceReportAmounts(
                 money(row, "basis"),
                 money(row, "paid"),
                 money(row, "invoiced"),
-                money(row, "unissued"));
+                money(row, "unissued"), ((Number) row.getOrDefault("rows", 0)).longValue());
     }
 
     private static String money(Map<String, Object> row, String key) {

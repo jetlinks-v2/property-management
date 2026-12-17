@@ -48,7 +48,7 @@ public class ReceivedReportService {
                 + " sum(case when \"handoverState\"='PENDING' then amount else 0 end) as pending,"
                 + " sum(case when \"handoverState\"='APPROVED' then amount else 0 end) as approved";
     private static final String SUMS =
-            "count(*) as rows, sum(case when amount>0 then amount else 0 end) as income, sum(case"
+            "count(*) as rows, count(distinct case when amount<0 then (\"projectId\",\"sourceId\") end) as \"refundCount\", sum(case when amount>0 then amount else 0 end) as income, sum(case"
                     + " when amount<0 then -amount else 0 end) as refund, sum(amount) as net, sum("
                     + CURRENT
                     + ") as \"currentAmount\", sum(amount- ("

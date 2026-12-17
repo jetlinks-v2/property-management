@@ -91,7 +91,7 @@ public class FinanceAnalysisService {
                                             "other",
                                             "movement",
                                             "closing"),
-                                    Set.of(
+                                    Set.of("ACCOUNT",
                                             "PROJECT",
                                             "SUBJECT",
                                             "SPACE",
@@ -395,6 +395,7 @@ public class FinanceAnalysisService {
         return switch (group) {
             case "PROJECT" -> "\"projectId\"";
             case "SUBJECT" -> "\"projectId\",\"subjectId\",\"subjectName\"";
+            case "ACCOUNT" -> "\"projectId\",\"spaceId\",\"fullName\",\"customerId\",\"customerName\",\"subjectId\",\"subjectName\"";
             case "SPACE" -> "\"projectId\",\"spaceId\",\"fullName\"";
             case "CUSTOMER" -> "\"projectId\",\"customerId\",\"customerName\"";
             case "MONTH" -> "month";
@@ -421,6 +422,7 @@ public class FinanceAnalysisService {
                     switch (group) {
                         case "PROJECT" -> List.of("projectName");
                         case "SUBJECT" -> List.of("projectName", "subjectName");
+                        case "ACCOUNT" -> List.of("projectName", "fullName", "customerName", "subjectName");
                         case "SPACE" -> List.of("projectName", "fullName");
                         case "CUSTOMER" -> List.of("projectName", "customerName");
                         case "ACTIVITY" -> List.of("projectName", "activityName");
