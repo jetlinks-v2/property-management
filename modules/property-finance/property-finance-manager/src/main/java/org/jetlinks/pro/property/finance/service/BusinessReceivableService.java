@@ -8,11 +8,14 @@ import java.time.LocalDate;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.business.BusinessReceivables.*;
 import org.jetlinks.pro.property.finance.entity.*;
+import org.jetlinks.pro.property.finance.standard.BusinessParameter;
+import org.jetlinks.pro.property.finance.standard.StandardView;
 import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +33,38 @@ public class BusinessReceivableService {
     private final CashierConfiguration companies;
     private final HouseArchiveSource archive;
     private final BusinessChargeRules rules;
+    private final ProjectSubjectService projectSubjects;
+
+    public record RepairPriceList(String projectId, RepairSubject subject, List<RepairPrice> standards) {}
+    public record RepairSubject(String id, String name, String builtinCode, boolean enabled) {}
+    public record RepairPrice(String standardId, String standardName, boolean builtin, String billingMethod,
+                              String billingUnit, String price, String formulaDisplay, String effectiveStatus,
+                              boolean selectable, String unavailableReason, List<BusinessParameter> inputParams) {}
+
+    public Mono<RepairPriceList> repairPriceList(String project, LocalDate date) {
+        return inProject(project, CrudAssetPermission.read, tenant -> projectSubjects.repairSubject(project)
+                .map(row -> new RepairSubject(row.getId(), row.getName(), row.getBuiltinCode(),
+                        Boolean.TRUE.equals(row.getEnabled())))
+                .flatMap(subject -> standards.createQuery()
+                        .where("projectId", project).and("subjectId", subject.id()).and("deleted", false)
+                        .orderBy(SortOrder.asc("standardCode"), SortOrder.asc("id")).fetch()
+                        .map(row -> repairPrice(subject, StandardView.of(row, date)))
+                        .collectList().map(rows -> new RepairPriceList(project, subject, rows))));
+    }
+
+    private static RepairPrice repairPrice(RepairSubject subject, StandardView row) {
+        String reason = !subject.enabled() ? "SUBJECT_DISABLED"
+                : !"EFFECTIVE".equals(row.getEffectiveStatus()) ? row.getEffectiveStatus()
+                : !row.isBusinessChargeSupported() ? "UNSUPPORTED" : null;
+        var price = row.getPrice() == null ? null : row.getPrice().stripTrailingZeros();
+        String display = row.getFormulaDisplay();
+        if (display != null) display = display.replace("[费用_金额]=", "").replace("[收费标准_单价]", "单价")
+                .replace("[数量]", "数量").replace("[工时]", "工时").replace("[材料费]", "材料费")
+                .replace("*", " × ").replace("+", " + ");
+        return new RepairPrice(row.getId(), row.getStandardName(), row.isBuiltin(), row.getBillingMethod(),
+                row.getBillingUnit(), price == null ? null : price.setScale(Math.max(2, price.scale())).toPlainString(),
+                display, row.getEffectiveStatus(), reason == null, reason, row.getInputParams());
+    }
 
     private <T> Mono<T> inProject(String project, CrudAssetPermission permission,
             java.util.function.Function<String, Mono<T>> action) {
@@ -57,7 +92,18 @@ public class BusinessReceivableService {
 
     private Mono<BusinessChargeRules.Quote> quote(
             String tenant, String project, Input input, LocalDate date, boolean lock) {
+        return projectSubjects.repairSubject(project)
+                .filter(subject -> Boolean.TRUE.equals(subject.getEnabled()))
+                .switchIfEmpty(Mono.error(error("setting_subject_unavailable", 409)))
+                .flatMap(subject -> quoteStandard(project, input, subject, lock))
+                .flatMap(row -> archive.context(project, input.spaceId(), lock)
+                        .switchIfEmpty(Mono.error(error("setting_house_unavailable", 409)))
+                        .map(context -> rules.calculate(tenant, project, input, row, context, date)));
+    }
+
+    private Mono<StandardEntity> quoteStandard(String project, Input input, SubjectEntity subject, boolean lock) {
         return standards.findById(input.standardId())
+                .filter(row -> subject.getId().equals(row.getSubjectId()))
                 .filter(row -> project.equals(row.getProjectId()) && !Boolean.TRUE.equals(row.getDeleted()))
                 .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
                 .flatMap(row -> row.getCompanyId() == null
@@ -69,14 +115,14 @@ public class BusinessReceivableService {
                     String id = company.getId();
                     Mono<Void> guard = lock ? source.lock(project, id, Set.of(input.standardId())) : Mono.empty();
                     return guard.then(Mono.defer(() -> source.current(project, input.standardId(), id)))
+                            .filter(row -> subject.getId().equals(row.getSubjectId()))
+                            .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
                             .map(row -> {
                                 row.setCompanyId(id);
+                                row.setSubjectName(subject.getName());
                                 return row;
                             });
-                })
-                .flatMap(row -> archive.context(project, input.spaceId(), lock)
-                        .switchIfEmpty(Mono.error(error("setting_house_unavailable", 409)))
-                        .map(context -> rules.calculate(tenant, project, input, row, context, date)));
+                });
     }
 
     @Transactional

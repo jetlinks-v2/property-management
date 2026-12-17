@@ -62,6 +62,8 @@ class BusinessReceivablePersistenceTest {
         fixture.subjects = issued;
         fixture.subjectRows = subjects;
         fixture.setup();
+        subjects.createUpdate().set("projectId", fixture.project).set("builtinCode", "REPAIR_SERVICE")
+                .where("id", fixture.subjectId).execute().block();
         var company = new FinanceCompanyEntity();
         company.setId("company");
         when(configuration.balanceCompany(anyString(), anyString(), anyBoolean())).thenReturn(Mono.just(company));
@@ -132,8 +134,33 @@ class BusinessReceivablePersistenceTest {
     }
 
     @Test
+    void repairPriceListFollowsBuiltInSubjectAndBlocksUnconfirmedOrUnrelatedPrices() {
+        String url = path + "/repair-price-list";
+        subjects.createUpdate().set("name", "项目维修").where("id", fixture.subjectId).execute().block();
+        client.get().uri(url).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.subject.name").isEqualTo("项目维修")
+                .jsonPath("$.standards.length()").isEqualTo(1)
+                .jsonPath("$.standards[0].standardId").isEqualTo(fixture.standardId)
+                .jsonPath("$.standards[0].builtin").isEqualTo(false)
+                .jsonPath("$.standards[0].selectable").isEqualTo(true)
+                .jsonPath("$.standards[0].inputParams[0].code").isEqualTo("WORKLOAD");
+        standards.createUpdate().set("pendingConfirmation", true).where("id", fixture.standardId).execute().block();
+        client.get().uri(url).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.standards[0].selectable").isEqualTo(false)
+                .jsonPath("$.standards[0].unavailableReason").isEqualTo("PENDING_CONFIRMATION");
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isEqualTo(409);
+        standards.createUpdate().set("pendingConfirmation", false).set("subjectId", "other")
+                .where("id", fixture.standardId).execute().block();
+        client.get().uri(url).exchange().expectStatus().isOk().expectBody().jsonPath("$.standards").isEmpty();
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isEqualTo(409);
+        subjects.createUpdate().set("builtinCode", "OTHER").where("id", fixture.subjectId).execute().block();
+        client.get().uri(url).exchange().expectStatus().isEqualTo(409);
+    }
+
+    @Test
     void missingTenantCannotPreviewCreateOrQuery() {
         doReturn(Mono.empty()).when(scope).currentTenant();
+        client.get().uri(path + "/repair-price-list").exchange().expectStatus().isForbidden();
         client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isForbidden();
         client.post().uri(path).bodyValue(request("empty", "a".repeat(64))).exchange().expectStatus().isForbidden();
         client.get().uri(path + "/status?businessType=REPAIR&businessId=work")

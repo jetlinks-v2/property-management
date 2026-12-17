@@ -19,6 +19,11 @@ public class BusinessReceivableController {
     private final BusinessReceivableService service;
     private final BillingJobProperties billing;
 
+    @GetMapping("/repair-price-list")
+    public Mono<BusinessReceivableService.RepairPriceList> repairPriceList(@PathVariable String projectId) {
+        return service.repairPriceList(projectId, LocalDate.now(ZoneId.of(billing.getZone())));
+    }
+
     @PostMapping("/_preview")
     public Mono<Preview> preview(@PathVariable String projectId, @RequestBody Input input) {
         return service.preview(projectId, input, LocalDate.now(ZoneId.of(billing.getZone())));

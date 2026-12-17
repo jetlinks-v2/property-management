@@ -36,6 +36,19 @@ public class ProjectSubjectService {
     private final ReactiveRepository<StandardEntity, String> standards;
     private final ReactiveRepository<CarryForwardSubjectEntity, String> carrySubjects;
 
+    // 调用方已校验项目权限。保留停用科目供价目表展示，不能按可编辑的科目名称匹配。
+    Mono<SubjectEntity> repairSubject(String project) {
+        return subjectRepository.createQuery()
+                .where("projectId", project).and("builtinCode", "REPAIR_SERVICE").and("deleted", false)
+                .fetch().take(2).collectList()
+                .filter(rows -> rows.size() == 1)
+                .map(rows -> rows.get(0))
+                .filterWhen(subject -> relations.createQuery()
+                        .where("projectId", project).and("subjectId", subject.getId()).and("deleted", false)
+                        .fetch().hasElements())
+                .switchIfEmpty(Mono.error(error("setting_subject_unavailable", 409)));
+    }
+
     public Mono<PagerResult<Row>> query(
             String projectId, QueryParamEntity input, String categoryId) {
         return scope.project(projectId, CrudAssetPermission.read).then(list(projectId, input, categoryId));
