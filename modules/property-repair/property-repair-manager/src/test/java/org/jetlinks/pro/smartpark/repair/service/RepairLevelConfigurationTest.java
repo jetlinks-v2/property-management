@@ -1,5 +1,7 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,12 @@ class RepairLevelConfigurationTest {
         assertThrows(BusinessException.class, () -> RepairConfigurationRules.levelCoefficient(null));
         assertEquals(1, RepairConfigurationRules.levelCoefficient(1));
         assertEquals(999, RepairConfigurationRules.levelCoefficient(999));
+    }
+
+    @Test void submittedSortIndexCannotBeSilentlyTruncated() throws Exception {
+        var mapper = new ObjectMapper();
+        assertEquals(3, mapper.readValue("{\"sortIndex\":3}", RepairConfigurationEntity.class).getSortIndex());
+        assertThrows(JsonMappingException.class, () -> mapper.readValue("{\"sortIndex\":1.5}", RepairConfigurationEntity.class));
     }
 
     @Test void switchDefaultsAndStaleRoleAreNormalized() {

@@ -26,13 +26,25 @@ public record RepairFormOptions(Map<String, Boolean> values) {
     public boolean show(String key) { return values.get(key); }
 
     public void normalize(CreateRepairRequest input) {
+        normalize(input,true);
+    }
+
+    public void normalizeStaff(CreateRepairRequest input) {
+        normalize(input,!show("showProblemDescription"));
+        if(Integer.valueOf(2).equals(input.getPositionType())) {
+            RepairFlowRules.require(input.getSpaceId()!=null&&!input.getSpaceId().isBlank(),"room_required");
+            input.setLocation(null);
+        } else input.setSpaceId(null);
+    }
+
+    private void normalize(CreateRepairRequest input,boolean labelsRequired) {
         if(!show("showReportPosition")){input.setPositionType(1);input.setSpaceId(null);}
         if(!show("showReportDetailLocation"))input.setLocation(null);
         if(!show("showReportUrgency"))input.setUrgency(null);
         if(!show("showReportLabel"))input.setLabelIds(List.of());
         if(!show("showReportDescriptionChoice"))input.setDescriptionChoiceIds(List.of());
         if(!show("showMediaUpload"))input.setAttachmentIds(List.of());
-        requireLabels(input.getLabelIds());
+        if(labelsRequired)requireLabels(input.getLabelIds());
     }
 
     /** 公开入口始终保留二维码范围内的空间，不允许显示开关扩大匿名能力。 */

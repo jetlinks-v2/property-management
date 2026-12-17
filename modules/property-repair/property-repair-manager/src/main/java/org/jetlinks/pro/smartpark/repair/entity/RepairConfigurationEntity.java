@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.entity;
 
+import com.fasterxml.jackson.annotation.JsonSetter;
 import lombok.Getter;
 import lombok.Setter;
 import javax.persistence.Column;
@@ -10,6 +11,7 @@ import org.hswebframework.web.crud.annotation.EnableEntityEvent;
 import org.hswebframework.ezorm.rdb.mapping.annotation.JsonCodec;
 import org.hswebframework.ezorm.rdb.mapping.annotation.ColumnType;
 import org.jetlinks.pro.assets.annotation.Asset;
+import java.math.BigDecimal;
 import java.sql.JDBCType;
 import java.util.List;
 import java.util.Map;
@@ -57,4 +59,9 @@ public class RepairConfigurationEntity extends ExtendableEntity<String> implemen
  private Map<String,Object> configuration;
  @Column private Long createTime;
  @Column private Long modifyTime;
+
+ @JsonSetter("sortIndex")
+ public void readSortIndex(BigDecimal value){
+  sortIndex=value==null?null:value.intValueExact();
+ }
 }

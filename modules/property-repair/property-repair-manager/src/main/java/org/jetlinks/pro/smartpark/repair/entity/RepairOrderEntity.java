@@ -73,6 +73,7 @@ public class RepairOrderEntity extends ExtendableEntity<String> implements org.h
  @Column(length=64) private String levelId;
  @Column(length=128) private String levelName;
  @Column private Integer levelCoefficient;
+ @Column private Integer levelSortIndex;
  @Column private Boolean levelAuditRequired;
  @Column(length=64) private String levelAuditRoleId;
  @Column(length=16) private String levelColor;
