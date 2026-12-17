@@ -44,7 +44,7 @@ public class MeterBillingService {
   public Mono<List<Standard>> standards(String project) {
     return authorize().then(scope.project(project, CrudAssetPermission.read)).thenMany(source.issuedSubjects(project))
       .concatMap(subject -> standards.createQuery().where("projectId", project).and("subjectId", subject.getId())
-        .and("deleted", false).fetch().filter(s -> !SharedChargeMode.CODES.contains(s.getBillingMethod()))
+        .and("deleted", false).fetch().filter(s -> !Boolean.TRUE.equals(s.getPendingConfirmation()) && !s.getBillingMethod().startsWith("REPAIR_") && !SharedChargeMode.CODES.contains(s.getBillingMethod()))
         .map(s -> new Standard(s.getId(), s.getVersion(), s.getSubjectId(), s.getSubjectName(),
           s.getStandardName(), s.getFormulaDisplay(), s.getPrice(), s.getExecuteDate(), s.getCancelDate(),
           StandardSnapshots.variables(s.getVariablesSnapshotJson()).stream().map(v -> new Variable(v.variableCode(), v.variableName(),

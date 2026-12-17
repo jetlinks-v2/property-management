@@ -58,6 +58,8 @@ class StandardPersistenceTest {
     }
 
     @Autowired StandardService service;
+    @Autowired ProjectFeeInitializer initializer;
+    @Autowired CollectionStandardSource collectionSource;
     @Autowired FormulaVariableService variables;
     @Autowired TaxItemService taxes;
     @Autowired InvoiceCompanyService companies;
@@ -76,6 +78,101 @@ class StandardPersistenceTest {
     String subjectId;
     String taxId;
     String categoryId;
+
+    @Test
+    void projectDefaultsNeedNoOrganizationAndRequirePriceConfirmation() {
+        var project = UUID.randomUUID().toString();
+        initializer.initializeProject(project).block(WAIT);
+        assertEquals(6, categories.createQuery().where("projectId", project).count().block(WAIT));
+        var own = subjects.createQuery().where("projectId", project).fetch().collectList().block(WAIT);
+        assertEquals(8, own.size());
+        assertTrue(own.stream().allMatch(row -> row.getOrganizationId() == null && row.getBuiltinCode() != null));
+        var links = issued.createQuery().where("projectId", project).fetch().collectList().block(WAIT);
+        assertEquals(8, links.size());
+        assertTrue(links.stream().allMatch(row -> Boolean.FALSE.equals(row.getInvoiceEnabled())
+                && row.getTaxItemId() == null && row.getCompanyId() == null));
+        var query = new QueryParamEntity();
+        query.setPageSize(30);
+        var pending = service.query(project, query, null, null, "PENDING_CONFIRMATION", null)
+                .contextWrite(auth()).block(WAIT);
+        assertEquals(14, pending.getTotal());
+        assertEquals(0, service.query(project, new QueryParamEntity(), null, null, "EFFECTIVE", null)
+                .contextWrite(auth()).block(WAIT).getTotal());
+        var rows = pending.getData();
+        assertTrue(rows.stream().allMatch(StandardView::isBuiltin));
+        var deposit = own.stream().filter(s -> "DECORATION_DEPOSIT".equals(s.getBuiltinCode())).findFirst().orElseThrow();
+        var depositLink = links.stream().filter(l -> deposit.getId().equals(l.getSubjectId())).findFirst().orElseThrow();
+        conflict(projectSubjects.delete(project, depositLink.getId(), depositLink.getVersion()), 409);
+        assertFalse(issued.findById(depositLink.getId()).block(WAIT).getDeleted());
+        assertEquals(6, rows.stream().filter(r -> r.getBillingMethod().startsWith("REPAIR_")).count());
+        assertEquals(2, rows.stream().filter(StandardView::isTieredPricing).count());
+        checkTiers(rows, "WATER", Map.of(0, "0.00", 15, "52.50", 25, "97.50", 26, "103.50"));
+        checkTiers(rows, "ELECTRICITY", Map.of(0, "0.00", 200, "120.00", 400, "250.00", 401, "250.90"));
+        var repair = rows.stream().filter(row -> "水龙头更换".equals(row.getStandardName())).findFirst().orElseThrow();
+        var relation = links.stream().filter(row -> repair.getSubjectId().equals(row.getSubjectId())).findFirst().orElseThrow();
+        assertEquals("有偿报事", categories.findById(relation.getCategoryId()).block(WAIT).getName());
+        assertEquals("个", repair.getBillingUnit());
+        conflict(service.delete(project, repair.getId(), repair.getVersion()), 409);
+        conflict(collectionSource.current(project, repair.getId(), null), 409);
+        conflict(projectSubjects.issue(new ProjectSubjectService.IssueInput(List.of(
+                new ProjectSubjectService.Assignment(projectId, repair.getSubjectId(), categoryId)))), 400);
+        assertEquals(0, projectSubjects.repairSubjects(project, new QueryParamEntity(), null)
+                .contextWrite(auth()).block(WAIT).getTotal());
+        var change = input(null, "更换厨房龙头");
+        change.setSubjectId(repair.getSubjectId());
+        change.setBillingMethod("REPAIR_QUANTITY");
+        change.setBillingUnit("个");
+        change.setVersion(repair.getVersion());
+        change.setPrice("55");
+        change.setExecuteDate(null);
+        change.setCancelDate(null);
+        conflict(service.update(project, repair.getId(), change), 400);
+        change.setConfirmPrice(true);
+        var saved = service.update(project, repair.getId(), change).contextWrite(auth()).block(WAIT);
+        assertEquals("ONCE", saved.getSettlementMethod());
+        assertEquals("EFFECTIVE", saved.getEffectiveStatus());
+        assertTrue(saved.isBusinessChargeSupported());
+        assertTrue(saved.isBuiltin());
+        conflict(service.delete(project, saved.getId(), saved.getVersion()), 409);
+        assertEquals(0, saved.getInputParams().get(0).scale());
+        assertEquals(1, projectSubjects.repairSubjects(project, new QueryParamEntity(), null)
+                .contextWrite(auth()).block(WAIT).getTotal());
+        assertEquals(1, service.query(project, new QueryParamEntity(), null, null, "EFFECTIVE", null)
+                .contextWrite(auth()).block(WAIT).getTotal());
+        projectSubjects.editBuiltin(project, relation.getId(),
+                new ProjectSubjectService.BuiltinEdit("上门维修", true, null, 0L)).contextWrite(auth()).block(WAIT);
+        initializer.initializeProject(project).block(WAIT);
+        var after = standardRows.findById(saved.getId()).block(WAIT);
+        assertEquals("上门维修", after.getSubjectName());
+        assertEquals("更换厨房龙头", after.getStandardName());
+        assertEquals("55.00", after.getPrice().toPlainString());
+        assertEquals(14, standardRows.createQuery().where("projectId", project).count().block(WAIT));
+        assertEquals(new ProjectFeeInitializer.Result(0, 0, 0, List.of()),
+                initializer.supplement(project).contextWrite(auth()).block(WAIT));
+        conflict(initializer.supplement("forbidden"), 403);
+        var custom = input(null, "水龙头更换");
+        custom.setSubjectId(repair.getSubjectId());
+        var added = service.create(project, custom).contextWrite(auth()).block(WAIT);
+        assertFalse(added.isBuiltin());
+        service.delete(project, added.getId(), added.getVersion()).contextWrite(auth()).block(WAIT);
+        assertTrue(standardRows.findById(added.getId()).block(WAIT).getDeleted());
+        var second = UUID.randomUUID().toString();
+        initializer.initializeProject(second).block(WAIT);
+        assertEquals(8, subjects.createQuery().where("projectId", second).count().block(WAIT));
+        assertEquals(0, issued.createQuery().where("projectId", second).and("subjectId", repair.getSubjectId())
+                .count().block(WAIT));
+    }
+
+    private void checkTiers(List<StandardView> rows, String method, Map<Integer, String> expected) {
+        var summary = rows.stream().filter(row -> method.equals(row.getBillingMethod())).findFirst().orElseThrow();
+        var standard = standardRows.findById(summary.getId()).block(WAIT);
+        var usage = method + "_USAGE";
+        var formula = new ChargeFormulaParser().parse(standard.getFormulaExpression(), Set.of("STANDARD_PRICE", usage));
+        var evaluator = new org.jetlinks.pro.property.finance.calculation.ChargeFormulaEvaluator();
+        expected.forEach((quantity, amount) -> assertEquals(new BigDecimal(amount),
+                evaluator.evaluate(formula, Map.of("STANDARD_PRICE", standard.getPrice(), usage, BigDecimal.valueOf(quantity)),
+                        2, java.math.RoundingMode.HALF_UP)));
+    }
 
     @BeforeEach
     void setup() {
@@ -209,19 +306,21 @@ class StandardPersistenceTest {
         var rows = variables.list(projectId).contextWrite(auth()).collectList().block(WAIT);
         var options = (List<VariableDefinition>) service.options(projectId).contextWrite(auth()).block(WAIT).get("variables");
         var codes = List.of("PARKING_MONTHS", "PARKING_MINUTES", "SHARED_TOTAL_AMOUNT", "SHARED_USAGE",
-                "SHARED_HOUSE_AREA", "SHARED_TOTAL_AREA", "SHARED_FIXED_PRICE", "SHARED_AMOUNT");
+                "SHARED_HOUSE_AREA", "SHARED_TOTAL_AREA", "SHARED_FIXED_PRICE", "SHARED_AMOUNT",
+                "REPAIR_QUANTITY", "REPAIR_HOURS", "REPAIR_MATERIAL_AMOUNT");
         for (var code : codes) {
             var matches = rows.stream().filter(v -> code.equals(v.variableCode())).toList();
             assertEquals(1, matches.size());
             var definition = matches.get(0);
             assertEquals("SYSTEM", definition.scopeType());
             assertTrue(definition.enabled());
-            assertEquals(code.startsWith("PARKING_") ? "PARKING" : "SHARED", definition.getApplicability().name());
+            assertEquals(code.substring(0, code.indexOf('_')), definition.getApplicability().name());
             assertTrue(options.contains(definition));
             conflict(variables.create(projectId, new VariableInput(code, "重复编码", null, 0, true, null)), 400);
             conflict(variables.create(projectId, new VariableInput("DUPLICATE", definition.variableName(), null, 0, true, null)), 400);
-            var expression = "${STANDARD_PRICE}*${" + code + "}";
-            var display = "[费用_金额]=[收费标准_单价]*[" + definition.variableName() + "]";
+            String operator = "REPAIR_MATERIAL_AMOUNT".equals(code) ? "+" : "*";
+            var expression = "${STANDARD_PRICE}" + operator + "${" + code + "}";
+            var display = "[费用_金额]=[收费标准_单价]" + operator + "[" + definition.variableName() + "]";
             var checked = service.validateFormula(projectId, expression, display).contextWrite(auth()).block(WAIT);
             assertTrue(checked.variablesSnapshot().contains(definition));
             for (String method : List.of("AREA", "CUSTOM")) {
@@ -594,7 +693,8 @@ class StandardPersistenceTest {
         var options = service.options(projectId).contextWrite(auth()).block(WAIT);
         assertEquals(206, ((List<?>) options.get("subjects")).size());
         var definitions = (List<VariableDefinition>) options.get("variables");
-        assertEquals(9, definitions.size());
+        assertEquals(VariableDefinition.SYSTEM.stream().map(VariableDefinition::variableCode).toList(),
+                definitions.stream().map(VariableDefinition::variableCode).toList());
         assertTrue(definitions.stream().anyMatch(row -> row.variableCode().equals("WATER_USAGE")));
         assertTrue(definitions.stream().anyMatch(row -> row.variableCode().equals("ELECTRICITY_USAGE")));
         var query = new QueryParamEntity();
@@ -845,6 +945,8 @@ class StandardPersistenceTest {
         ProjectSubjectService.class,
         FormulaVariableService.class,
         StandardService.class,
+        ProjectFeeInitializer.class,
+        CollectionStandardSource.class,
         FinancialPeriodGate.class,
         FinancialPeriodTestSupport.class,
         ChargeFormulaParser.class

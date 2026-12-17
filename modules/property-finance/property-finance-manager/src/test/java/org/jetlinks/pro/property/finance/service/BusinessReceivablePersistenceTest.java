@@ -75,7 +75,7 @@ class BusinessReceivablePersistenceTest {
         client = WebTestClient.bindToController(
                         new BusinessReceivableController(service, new BillingJobProperties()),
                         new StandardController(standardService, mock(FormulaVariableService.class)),
-                        new ProjectSubjectController(subjectService, mock(TaxItemService.class), mock(ProjectCompanyService.class)))
+                        new ProjectSubjectController(subjectService, mock(ProjectFeeInitializer.class), mock(TaxItemService.class), mock(ProjectCompanyService.class)))
                 .controllerAdvice(new TaxItemPersistenceTest.HttpErrors())
                 .webFilter((exchange, chain) -> chain.filter(exchange)
                         .contextWrite(TenantHolder.makeCurrent("tenant-a")).contextWrite(fixture.allowed()))
@@ -139,6 +139,76 @@ class BusinessReceivablePersistenceTest {
         client.get().uri(path + "/status?businessType=REPAIR&businessId=work")
                 .exchange().expectStatus().isForbidden();
         assertEquals(0, bills.createQuery().where("projectId", fixture.project).count().block());
+    }
+
+    @Test
+    void repairVariablesAreQuotedAndBilledWithOneMaterialCharge() {
+        for (var mode : RepairBillingMode.values()) {
+            var formula = mode.formula();
+            standards.createUpdate().set("billingMethod", mode.name()).set("billingUnit", mode.unit)
+                    .set("formulaExpression", formula.formulaExpression()).set("formulaDisplay", formula.formulaDisplay())
+                    .set("variablesSnapshotJson", StandardSnapshots.variables(formula.variablesSnapshot()))
+                    .where("id", fixture.standardId).execute().block();
+            var vars = switch (mode) {
+                case REPAIR_ONCE -> Map.<String, BigDecimal>of();
+                case REPAIR_QUANTITY -> Map.of("REPAIR_QUANTITY", BigDecimal.valueOf(2));
+                case REPAIR_HOURLY -> Map.of("REPAIR_HOURS", new BigDecimal("1.25"));
+            };
+            String expected = switch (mode) {
+                case REPAIR_ONCE -> "100.00";
+                case REPAIR_QUANTITY -> "200.00";
+                case REPAIR_HOURLY -> "125.00";
+            };
+            input = new Input("room", "customer", fixture.standardId, vars, null);
+            assertEquals(expected, preview().totalAmount());
+            input = new Input("room", "customer", fixture.standardId, vars, new BigDecimal("30.25"));
+            var quote = preview();
+            assertEquals(expected, quote.serviceAmount());
+            assertEquals("30.25", quote.materialAmount());
+            assertEquals(new BigDecimal(expected).add(input.materialAmount()).toPlainString(), quote.totalAmount());
+            var bill = create(request(mode.name(), quote.previewToken()));
+            var stored = bills.findById(bill.receivableId()).block();
+            assertEquals(quote.totalAmount(), stored.getActualReceivableAmount().toPlainString());
+            assertEquals(new BigDecimal("30.25"), com.alibaba.fastjson.JSON.parseObject(stored.getSnapshotJson())
+                    .getJSONObject("values").getBigDecimal("REPAIR_MATERIAL_AMOUNT"));
+            if (mode == RepairBillingMode.REPAIR_QUANTITY) {
+                input = new Input("room", "customer", fixture.standardId,
+                        Map.of("REPAIR_QUANTITY", new BigDecimal("1.5")), null);
+                client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isBadRequest();
+            }
+        }
+    }
+
+    @Test
+    void repairPriceListAndQuoteUseProjectModeAndAddMaterialsOnce() {
+        client.post().uri(base + "/subjects/_query?repairOnly=true").bodyValue(Map.of())
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.total").isEqualTo(0);
+        standards.createUpdate().set("billingMethod", "REPAIR_QUANTITY").set("billingUnit", "个")
+                .where("id", fixture.standardId).execute().block();
+        client.post().uri(base + "/subjects/_query?repairOnly=true").bodyValue(Map.of())
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.data[0].subject.id").isEqualTo(fixture.subjectId);
+        client.post().uri(base + "/standards/_query?repairOnly=true&subjectId=" + fixture.subjectId)
+                .bodyValue(Map.of()).exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data[0].billingUnit").isEqualTo("个")
+                .jsonPath("$.data[0].inputParams[0].scale").isEqualTo(0);
+        assertEquals("230.00", preview().totalAmount());
+        input = new Input("room", "customer", fixture.standardId, Map.of("WORKLOAD", new BigDecimal("1.5")),
+                new BigDecimal("30.00"));
+        client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isBadRequest();
+        standards.createUpdate().set("billingMethod", "REPAIR_HOURLY").set("billingUnit", "小时")
+                .where("id", fixture.standardId).execute().block();
+        assertEquals("180.00", preview().totalAmount());
+        standards.createUpdate().set("billingMethod", "REPAIR_ONCE").set("billingUnit", "次")
+                .set("formulaExpression", "${STANDARD_PRICE}")
+                .set("variablesSnapshotJson", StandardSnapshots.variables(VariableDefinition.presets("STANDARD_PRICE")))
+                .where("id", fixture.standardId).execute().block();
+        input = new Input("room", "customer", fixture.standardId, Map.of(), new BigDecimal("30.00"));
+        assertEquals("130.00", preview().totalAmount());
+        subjects.createUpdate().set("enabled", false).where("id", fixture.subjectId).execute().block();
+        for (String url : List.of("/subjects/_query?repairOnly=true",
+                "/standards/_query?repairOnly=true&subjectId=" + fixture.subjectId))
+            client.post().uri(base + url).bodyValue(Map.of()).exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.total").isEqualTo(0);
     }
 
     @Test

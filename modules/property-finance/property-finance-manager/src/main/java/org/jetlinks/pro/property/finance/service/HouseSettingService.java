@@ -126,7 +126,7 @@ public class HouseSettingService {
                                                         .where("projectId", project)
                                                         .and("deleted", false)
                                                         .fetch()
-                                                        .filter(row -> !SharedChargeMode.CODES.contains(row.getBillingMethod()) && !ParkingBillingMode.CODES.contains(row.getBillingMethod()))
+                                                        .filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation()) && !org.jetlinks.pro.property.finance.standard.RepairBillingMode.CODES.contains(row.getBillingMethod()) && !SharedChargeMode.CODES.contains(row.getBillingMethod()) && !ParkingBillingMode.CODES.contains(row.getBillingMethod()))
                                                         .map(
                                                                 row ->
                                                                         StandardView.of(
@@ -250,7 +250,7 @@ public class HouseSettingService {
                 .and("projectId", project)
                 .and("deleted", false)
                 .fetchOne()
-                .filter(row -> !SharedChargeMode.CODES.contains(row.getBillingMethod()) && !ParkingBillingMode.CODES.contains(row.getBillingMethod()))
+                .filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation()) && !org.jetlinks.pro.property.finance.standard.RepairBillingMode.CODES.contains(row.getBillingMethod()) && !SharedChargeMode.CODES.contains(row.getBillingMethod()) && !ParkingBillingMode.CODES.contains(row.getBillingMethod()))
                 .switchIfEmpty(Mono.error(error("standard_not_found", 404)));
     }
 

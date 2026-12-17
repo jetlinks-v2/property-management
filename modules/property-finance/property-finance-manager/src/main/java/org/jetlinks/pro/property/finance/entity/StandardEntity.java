@@ -61,6 +61,13 @@ public class StandardEntity extends FinanceEntity {
     @Column(length = 20, nullable = false)
     private String billingMethod;
 
+    @Column(length = 16)
+    private String billingUnit;
+
+    /** 仅内置参考价为 true。历史标准的 null 仍按原生效日期处理。 */
+    @Column
+    private Boolean pendingConfirmation;
+
     @Column(length = 4000, nullable = false)
     private String formulaExpression;
 

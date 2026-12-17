@@ -37,8 +37,10 @@ public class StandardController {
             @RequestParam(required = false) String categoryId,
             @RequestParam(required = false) String subjectId,
             @RequestParam(required = false) String effectiveStatus,
+            @RequestParam(defaultValue = "false") boolean repairOnly,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
                     LocalDate businessDate) {
+        if (repairOnly) return service.repairStandards(projectId, query, categoryId, subjectId);
         return service.query(
                 projectId, query, categoryId, subjectId, effectiveStatus, businessDate);
     }

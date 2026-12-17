@@ -39,6 +39,20 @@ class StandardFormulaRulesTest {
                 assertEquals("${SHARED_AMOUNT}", method.get("defaultExpression"));
                 continue;
             }
+            if (code.startsWith("REPAIR_")) {
+                var amounts = Map.of("STANDARD_PRICE", new BigDecimal("50"), "REPAIR_QUANTITY", BigDecimal.valueOf(2),
+                        "REPAIR_HOURS", new BigDecimal("1.5"), "REPAIR_MATERIAL_AMOUNT", BigDecimal.TEN);
+                var preset = StandardRules.formula(parser, method.get("defaultExpression").toString(),
+                        method.get("defaultDisplay").toString(), VariableDefinition.SYSTEM);
+                var parsed = parser.parse(preset.formulaExpression(), amounts.keySet());
+                assertEquals(switch (code) {
+                    case "REPAIR_ONCE" -> new BigDecimal("60.00");
+                    case "REPAIR_QUANTITY" -> new BigDecimal("110.00");
+                    case "REPAIR_HOURLY" -> new BigDecimal("85.00");
+                    default -> throw new AssertionError(code);
+                }, new ChargeFormulaEvaluator().evaluate(parsed, amounts, 2, RoundingMode.HALF_UP));
+                continue;
+            }
             if (code.startsWith("PARKING_")) {
                 var formula = org.jetlinks.pro.property.finance.parking.ParkingBillingMode.valueOf(code).formula();
                 var inputs = Map.of("STANDARD_PRICE", BigDecimal.TEN, "PARKING_MONTHS", new BigDecimal("3"),
@@ -92,6 +106,16 @@ class StandardFormulaRulesTest {
         input.setBillingMethod("WATER");
         input.setFormulaExpression("${STANDARD_PRICE}*${WATER_USAGE}");
         assertThrows(BusinessException.class, () -> StandardRules.validate(input));
+    }
+
+    @Test void repairMaterialsMustBeAddedOnceWithoutScaling() {
+        var names = Map.of("STANDARD_PRICE", "收费标准_单价", "REPAIR_MATERIAL_AMOUNT", "材料费");
+        for (String expression : List.of("${STANDARD_PRICE}*${REPAIR_MATERIAL_AMOUNT}",
+                "${STANDARD_PRICE}+${REPAIR_MATERIAL_AMOUNT}+${REPAIR_MATERIAL_AMOUNT}",
+                "(${STANDARD_PRICE}+${REPAIR_MATERIAL_AMOUNT})*2")) {
+            assertThrows(BusinessException.class, () -> StandardRules.formula(parser, expression,
+                    StandardRules.displayFormula(expression, names), VariableDefinition.SYSTEM));
+        }
     }
 
     @Test void meterBuiltinsAreAvailableAndCannotMultiplyMonthsOrUseTheWrongEnergy() {

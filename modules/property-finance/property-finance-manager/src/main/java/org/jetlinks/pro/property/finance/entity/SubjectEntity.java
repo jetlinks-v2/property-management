@@ -9,13 +9,14 @@ import javax.persistence.Column;
 import javax.persistence.Index;
 import javax.persistence.Table;
 
-/** 共享收费科目；编码只在创建时由后端生成，项目关系实时解析主档，账单另存历史快照。 */
+/** 组织共享科目或单个项目独占的内置科目，账单独立保留历史快照。 */
 @Getter
 @Setter
 @EnableEntityEvent
 @Table(
         name = "pm_fin_subject",
         indexes = {
+            @Index(name = "uk_pm_fin_builtin_name", columnList = "projectId,nameKey", unique = true),
             @Index(name = "uk_pm_fin_subject_code", columnList = "code", unique = true),
             @Index(
                     name = "uk_pm_fin_subject_name",
@@ -25,6 +26,13 @@ import javax.persistence.Table;
 public class SubjectEntity extends FinanceEntity {
     @Column(length = 64)
     private String organizationId;
+
+    /** 项目内置科目独占，不挂组织，不参与组织下发。 */
+    @Column(length = 64)
+    private String projectId;
+
+    @Column(length = 40)
+    private String builtinCode;
 
     @Column(length = 20, nullable = false)
     private String code;

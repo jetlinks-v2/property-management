@@ -35,9 +35,12 @@ public record VariableDefinition(
                     system("SHARED_HOUSE_AREA", "本户建筑面积", "参与分摊的本户建筑面积（㎡）", 140),
                     system("SHARED_TOTAL_AREA", "参与房屋总建筑面积", "本次参与分摊的房屋建筑面积合计（㎡）", 150),
                     system("SHARED_FIXED_PRICE", "每户定额", "按户定额标准的单户金额（元）", 160),
-                    system("SHARED_AMOUNT", "本户分摊金额", "分配尾差后本户的实际应收金额（元）", 170));
+                    system("SHARED_AMOUNT", "本户分摊金额", "分配尾差后本户的实际应收金额（元）", 170),
+                    system("REPAIR_QUANTITY", "数量", "报事维修的实际数量，按收费标准的计费单位填写正整数", 180),
+                    system("REPAIR_HOURS", "工时", "报事维修的实际小时数，正数，最多四位小数", 190),
+                    system("REPAIR_MATERIAL_AMOUNT", "材料费", "报事整笔材料费（元），选填，默认 0，按单加收一次", 200));
 
-    public enum Applicability { GENERAL, HOUSE, ENERGY, PARKING, SHARED }
+    public enum Applicability { GENERAL, HOUSE, ENERGY, PARKING, SHARED, REPAIR }
 
     public Applicability getApplicability() {
         if (!"SYSTEM".equals(scopeType)) return Applicability.GENERAL;
@@ -47,6 +50,7 @@ public record VariableDefinition(
             case "PARKING_MONTHS", "PARKING_MINUTES" -> Applicability.PARKING;
             case "SHARED_TOTAL_AMOUNT", "SHARED_USAGE", "SHARED_HOUSE_AREA", "SHARED_TOTAL_AREA",
                     "SHARED_FIXED_PRICE", "SHARED_AMOUNT" -> Applicability.SHARED;
+            case "REPAIR_QUANTITY", "REPAIR_HOURS", "REPAIR_MATERIAL_AMOUNT" -> Applicability.REPAIR;
             default -> Applicability.GENERAL;
         };
     }

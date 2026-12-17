@@ -84,7 +84,7 @@ class BusinessChargeRules {
                 || !"EFFECTIVE".equals(StandardRules.effectiveStatus(standard, date)))
             throw error("setting_standard_unavailable", 409);
         var supplied = input.variables() == null ? Map.<String, BigDecimal>of() : input.variables();
-        var params = BusinessParameter.inputs(definitions);
+        var params = BusinessParameter.inputs(standard, definitions);
         if (supplied.size() != params.size()) throw error("business_variables", 400);
         var values = new TreeMap<String, BigDecimal>();
         for (var param : params) {
@@ -99,6 +99,10 @@ class BusinessChargeRules {
                 throw error("business_area", 409);
             values.put("BILLING_AREA", house.billingArea());
         }
+        var material = material(input);
+        boolean includesMaterial = definitions.stream().anyMatch(BusinessParameter::isMaterial);
+        // 材料费按单精确到分。只对人工费应用标准舍入规则，快照保留实际材料费。
+        if (includesMaterial) values.put("REPAIR_MATERIAL_AMOUNT", BigDecimal.ZERO);
         BigDecimal service;
         try {
             var expression = parser.parse(standard.getFormulaExpression(), SettingRules.names(standard));
@@ -107,7 +111,7 @@ class BusinessChargeRules {
         } catch (ArithmeticException | IllegalArgumentException failure) {
             throw error("business_variables", 400);
         }
-        var material = material(input);
+        if (includesMaterial) values.put("REPAIR_MATERIAL_AMOUNT", material);
         var total = SettingRules.money(service.add(material));
         if (service.signum() < 0 || total.signum() <= 0) throw error("business_invalid", 400);
         String token = digest(tenant, project, date.toString(), house.spaceId(), house.version(),

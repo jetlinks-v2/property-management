@@ -150,7 +150,7 @@ public class SharedChargeService {
                 .flatMap(initial -> {
                     var company = initial.getCompanyId();
                     // Company, subject and standard locks serialize overlapping writes even across different standards.
-                    Mono<Void> guard = lock ? companies.company(company, true)
+                    Mono<Void> guard = lock ? (company == null ? Mono.empty() : companies.company(company, true))
                             .then(standardSource.lock(project, company, Set.of(initial.getId()))) : Mono.empty();
                     return guard.then(standardSource.current(project, initial.getId(), company));
                 })

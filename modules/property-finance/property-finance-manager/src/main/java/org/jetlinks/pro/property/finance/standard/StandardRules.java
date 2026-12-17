@@ -20,7 +20,7 @@ public final class StandardRules {
     public static final List<String> BILLING_METHODS =
             java.util.stream.Stream.concat(
                     java.util.stream.Stream.of("AREA", "PERSON", "COUNT", "WORKLOAD", "WATER", "ELECTRICITY", "GAS", "CUSTOM"),
-                    java.util.stream.Stream.concat(SharedChargeMode.CODES.stream(), ParkingBillingMode.CODES.stream())).toList();
+                    java.util.stream.Stream.concat(SharedChargeMode.CODES.stream(), java.util.stream.Stream.concat(ParkingBillingMode.CODES.stream(), RepairBillingMode.CODES.stream()))).toList();
 
     private StandardRules() {}
 
@@ -41,19 +41,26 @@ public final class StandardRules {
         next.setSubjectId(text(input.getSubjectId(), 64, true));
         next.setBillingMethod(choice(input.getBillingMethod(), BILLING_METHODS));
         boolean parking = ParkingBillingMode.CODES.contains(next.getBillingMethod());
-        next.setSettlementMethod(parking
+        boolean repair = RepairBillingMode.CODES.contains(next.getBillingMethod());
+        next.setBillingUnit(null);
+        if (repair) {
+            var mode = RepairBillingMode.valueOf(next.getBillingMethod());
+            next.setBillingUnit(mode == RepairBillingMode.REPAIR_QUANTITY
+                    ? text(input.getBillingUnit(), 16, true) : mode.unit);
+        }
+        next.setSettlementMethod(repair ? "ONCE" : parking
                 ? (ParkingBillingMode.valueOf(next.getBillingMethod()).monthly() ? "MONTHLY" : "ONCE")
                 : choice(input.getSettlementMethod(), "CUSTOM".equals(next.getBillingMethod())
                         ? List.of("MONTHLY", "QUARTERLY", "ONCE")
                         : List.of("MONTHLY", "QUARTERLY")));
-        if (!parking && "ONCE".equals(next.getSettlementMethod())
+        if (!parking && !repair && "ONCE".equals(next.getSettlementMethod())
                 && Objects.toString(input.getFormulaExpression(), "").replaceAll("\\s+", "").contains("${PERIOD_MONTHS}"))
             throw error("standard_once_months_invalid", 400);
         next.setPrice("SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
-                : decimal(input.getPrice(), parking || SharedChargeMode.CODES.contains(next.getBillingMethod())));
+                : decimal(input.getPrice(), repair || parking || SharedChargeMode.CODES.contains(next.getBillingMethod())));
         if (parking && next.getPrice().compareTo(new BigDecimal("99999999")) > 0)
             throw error("standard_invalid_amount", 400);
-        if (Objects.toString(input.getFormulaExpression(), "").contains("TIERED(")
+        if (!repair && Objects.toString(input.getFormulaExpression(), "").contains("TIERED(")
                 && !List.of("WATER", "ELECTRICITY", "GAS").contains(next.getBillingMethod()))
             throw error("standard_meter_formula_invalid", 400);
         if (List.of("WATER", "ELECTRICITY", "GAS").contains(next.getBillingMethod())) {
@@ -66,7 +73,7 @@ public final class StandardRules {
         }
         number(input.getChargeRoundType(), 2);
         number(input.getMantissa(), 2);
-        if (parking || SharedChargeMode.CODES.contains(next.getBillingMethod())) {
+        if (repair || parking || SharedChargeMode.CODES.contains(next.getBillingMethod())) {
             next.setChargeRoundType(2);
             next.setMantissa(0);
         }
@@ -128,6 +135,20 @@ public final class StandardRules {
     }
 
     /** 展示内容完全由已验证执行表达式推导，拒绝同名歧义或伪造的展示金额。 */
+    public static List<VariableDefinition> applyFormula(ChargeFormulaParser parser, StandardEntity next, StandardInput input,
+                                    List<VariableDefinition> definitions) {
+        String method = next.getBillingMethod();
+        FormulaResult result;
+        if (RepairBillingMode.CODES.contains(method)) result = RepairBillingMode.valueOf(method).formula();
+        else if (ParkingBillingMode.CODES.contains(method)) result = ParkingBillingMode.valueOf(method).formula();
+        else if (SharedChargeMode.CODES.contains(method)) result = SharedChargeMode.valueOf(method).formula();
+        else result = formula(parser, input.getFormulaExpression(), input.getFormulaDisplay(), definitions);
+        next.setFormulaExpression(result.formulaExpression());
+        next.setFormulaDisplay(result.formulaDisplay());
+        next.setVariablesSnapshotJson(StandardSnapshots.variables(result.variablesSnapshot()));
+        return result.variablesSnapshot();
+    }
+
     public static FormulaResult formula(
             ChargeFormulaParser parser,
             String expression,
@@ -154,6 +175,9 @@ public final class StandardRules {
                     definitions.stream()
                             .filter(variable -> parsed.containsVariable(variable.variableCode()))
                             .toList();
+            if (used.stream().anyMatch(BusinessParameter::isMaterial)
+                    && !parsed.isSingleAddend("REPAIR_MATERIAL_AMOUNT"))
+                throw error("standard_repair_material", 400);
             return new FormulaResult(executable, derivedDisplay, used);
         } catch (IllegalArgumentException failure) {
             throw error("standard_formula_invalid", 400);
@@ -177,6 +201,7 @@ public final class StandardRules {
     }
 
     public static String effectiveStatus(StandardEntity entity, LocalDate date) {
+        if (Boolean.TRUE.equals(entity.getPendingConfirmation())) return "PENDING_CONFIRMATION";
         if (entity.getExecuteDate() != null
                 && date.isBefore(LocalDate.parse(entity.getExecuteDate()))) return "NOT_STARTED";
         if (entity.getCancelDate() != null && date.isAfter(LocalDate.parse(entity.getCancelDate())))

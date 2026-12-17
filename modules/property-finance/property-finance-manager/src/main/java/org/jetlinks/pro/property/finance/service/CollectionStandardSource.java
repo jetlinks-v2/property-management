@@ -43,7 +43,7 @@ public class CollectionStandardSource {
         return issuedSubject(project, subjectId, false)
                 .flatMapMany(subject -> standards.createQuery().where("projectId", project)
                         .and("subjectId", subject.getId()).and("deleted", false)
-                        .in("billingMethod", methods).fetch());
+                        .in("billingMethod", methods).fetch().filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation())));
     }
 
     Mono<StandardEntity> current(String project, String id, String company) {
@@ -54,6 +54,7 @@ public class CollectionStandardSource {
                 .and("projectId", project)
                 .and("deleted", false)
                 .fetchOne()
+                .filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation()))
                 .filter(row -> row.getCompanyId() == null || row.getCompanyId().equals(company))
                 .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
                 .flatMap(
