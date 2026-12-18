@@ -39,13 +39,16 @@ public final class StandardRules {
         next.setStandardName(text(input.getStandardName(), 30, true));
         next.setNameKey(next.getStandardName().toLowerCase(Locale.ROOT));
         next.setSubjectId(text(input.getSubjectId(), 64, true));
-        next.setCompanyId(text(input.getCompanyId(), 64, true));
-        next.setTaxItemId(text(input.getTaxItemId(), 64, true));
         next.setBillingMethod(choice(input.getBillingMethod(), BILLING_METHODS));
         boolean parking = ParkingBillingMode.CODES.contains(next.getBillingMethod());
         next.setSettlementMethod(parking
                 ? (ParkingBillingMode.valueOf(next.getBillingMethod()).monthly() ? "MONTHLY" : "ONCE")
-                : choice(input.getSettlementMethod(), List.of("MONTHLY", "QUARTERLY")));
+                : choice(input.getSettlementMethod(), "CUSTOM".equals(next.getBillingMethod())
+                        ? List.of("MONTHLY", "QUARTERLY", "ONCE")
+                        : List.of("MONTHLY", "QUARTERLY")));
+        if (!parking && "ONCE".equals(next.getSettlementMethod())
+                && Objects.toString(input.getFormulaExpression(), "").replaceAll("\\s+", "").contains("${PERIOD_MONTHS}"))
+            throw error("standard_once_months_invalid", 400);
         next.setPrice("SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
                 : decimal(input.getPrice(), parking || SharedChargeMode.CODES.contains(next.getBillingMethod())));
         if (parking && next.getPrice().compareTo(new BigDecimal("99999999")) > 0)
@@ -134,7 +137,7 @@ public final class StandardRules {
         String visible = compact(text(display, 4000, true));
         var names = new LinkedHashMap<String, String>();
         definitions.stream()
-                .filter(VariableDefinition::selectable)
+                .filter(VariableDefinition::enabled)
                 .forEach(variable -> names.put(variable.variableCode(), variable.variableName()));
         try {
             var parsed = parser.parse(executable, names);

@@ -33,6 +33,7 @@ public class FundsInput {
             targetSpaceId,
             targetRelationshipId,
             targetStandardId,
+            targetSubjectId,
             targetType;
     private List<CashierInput.Item> items;
 }

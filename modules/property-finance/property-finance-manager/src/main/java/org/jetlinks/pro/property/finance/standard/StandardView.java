@@ -39,14 +39,15 @@ public class StandardView extends StandardEntity {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<TierPrice> meterTiers;
     private List<VariableDefinition> variablesSnapshot;
-    private Map<String, Object> taxSnapshot;
+    @Override @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getTaxItemId() { return super.getTaxItemId(); }
 
     public static StandardView of(StandardEntity entity, LocalDate date) {
         var view = new StandardView();
         BeanUtils.copyProperties(entity, view);
         view.setEffectiveStatus(StandardRules.effectiveStatus(entity, date));
         view.setVariablesSnapshot(StandardSnapshots.variables(entity.getVariablesSnapshotJson()));
-        view.setTaxSnapshot(JSON.parseObject(entity.getTaxSnapshotJson()));
+
         return view;
     }
 

@@ -25,6 +25,7 @@ import java.util.*;
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class FundDocumentPersistenceTest extends DocumentIssuePersistenceTest {
     @Autowired FundsService funds;
+    @Autowired AggregateCollectionService aggregate;
     @Autowired ReactiveRepository<FundAccountEntity, String> accounts;
     @Autowired ReactiveRepository<FundEntryEntity, String> fundEntries;
     @Autowired ReactiveRepository<FundCreditEntity, String> credits;
@@ -469,10 +470,10 @@ class FundDocumentPersistenceTest extends DocumentIssuePersistenceTest {
     }
 
     @Test
-    void depositCannotIssueInvoiceOrReceiptAndMixedBatchWritesNothing() {
+    void depositCannotIssueInvoiceAndMixedInvoiceWritesNothing() {
         var deposit = executeFund(topupInput("DEPOSIT", "60.00"));
         var advance = executeFund(topupInput("ADVANCE", "40.00"));
-        for (var type : List.of("INVOICE", "RECEIPT")) {
+        for (var type : List.of("INVOICE")) {
             var base = input(List.of(item("FUND_TOPUP", deposit.entry().getId(), "60.00")));
             var value =
                     new DocumentIssueInput(
@@ -508,10 +509,101 @@ class FundDocumentPersistenceTest extends DocumentIssuePersistenceTest {
                         .getInvoiceOccupiedAmount());
     }
 
+    @Test
+    void subjectDepositCanIssuePaperReceiptOnce() {
+        var in = topupInput("DEPOSIT", "60.00");
+        in.setStandardId(null);
+        in.setSubjectId(setting.subjectId);
+        var deposit = executeFund(in);
+        var base = input(List.of(item("FUND_TOPUP", deposit.entry().getId(), "60.00")));
+        fixture.rejects(preparation.preview(project, base, NOW), 400);
+        var receipt = new DocumentIssueInput("RECEIPT", "company", base.buyer(), null, null,
+                base.items(), activeBook());
+        assertEquals("60.00", preview(receipt).amount());
+        issue(submission(receipt));
+        fixture.rejects(preparation.preview(project, receipt, NOW), 409);
+    }
+
+    @Test
+    void aggregateCollectsOnceAndIssuesOneReceiptForAllSources() {
+        var company = companyRows.findById("company").block(WAIT);
+        doAnswer(call ->
+                configuration.resolve(call.getArgument(0), call.getArgument(1), call.getArgument(2))
+                        .map(value -> new CashierConfiguration.Resolved(company, value.funding())))
+                .when(configuration).resolveCollection(anyString(), any(), anyBoolean());
+        var items = List.of(
+                new AggregateCollectionService.Item("TEMPORARY", setting.subjectId, setting.standardId,
+                        "2024-02-01", "2024-02-29", new BigDecimal("346.00"), "物业费"),
+                new AggregateCollectionService.Item("DEPOSIT", setting.subjectId, null,
+                        null, null, new BigDecimal("1000.00"), "装修"),
+                new AggregateCollectionService.Item("ADVANCE", setting.subjectId, null,
+                        null, null, new BigDecimal("400.00"), null),
+                new AggregateCollectionService.Item("ADVANCE", setting.subjectId, null,
+                        null, null, new BigDecimal("100.00"), "补存"));
+        var input = new AggregateCollectionService.Input("company", "room", "link", "龚超",
+                "2024-02-15T12:00:00", "1", null, new BigDecimal("1846.00"), items);
+        var quote = aggregate.preview(project, input, DATE).contextWrite(fixture.allowed()).block(WAIT);
+        var req = new AggregateCollectionService.Submission(UUID.randomUUID().toString(), quote.token(), input);
+        var result = aggregate.collect(project, req, DATE).contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(result, aggregate.collect(project, req, DATE).contextWrite(fixture.allowed()).block(WAIT));
+        assertEquals(4, result.lines().size());
+        assertEquals(3, fundEntries.createQuery().where("projectId", project).count().block(WAIT));
+        var advance = accounts.createQuery().where("projectId", project).and("type", "ADVANCE")
+                .fetchOne().block(WAIT);
+        assertEquals(new BigDecimal("500.00"), advance.getBalance());
+        var filter = new DocumentCandidateService.Input("AGGREGATE", "company", "customer",
+                List.of("room"), "龚超", 0, 12);
+        var controller = new org.jetlinks.pro.property.finance.web.ReceiptDocumentController(
+                preparation, issue, reverse, null, candidates, null, new BillingJobProperties(), null);
+        var client = org.springframework.test.web.reactive.server.WebTestClient.bindToController(controller)
+                .controllerAdvice(new TaxItemPersistenceTest.HttpErrors())
+                .webFilter((exchange, chain) -> chain.filter(exchange).contextWrite(fixture.allowed()))
+                .build();
+        var url = "/property/finance/projects/" + project + "/receipts/sources/_query";
+        client.post().uri(url)
+                .bodyValue(Map.of("sourceType", "AGGREGATE", "keywords", "", "pageIndex", 0, "pageSize", 12))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.total").isEqualTo(1)
+                .jsonPath("$.data[0].id").isEqualTo(result.id())
+                .jsonPath("$.data[0].lines.length()").isEqualTo(4)
+                .jsonPath("$.data[0].lines[1].fundType").isEqualTo("DEPOSIT")
+                .jsonPath("$.data[0].total").isEqualTo("1846.00");
+        client.post().uri(url).bodyValue(Map.of("sourceType", "TEMP_PAYMENT"))
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.data[0].sourceType").isEqualTo("TEMP_PAYMENT");
+        client.post().uri(url).bodyValue(Map.of("sourceType", "OTHER"))
+                .exchange().expectStatus().isBadRequest();
+        var page = candidates.aggregateReceipts(project, filter, NOW).contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(1, page.getTotal());
+        var row = page.getData().get(0);
+        assertEquals(result.id(), row.id());
+        assertEquals(4, row.lines().size());
+        assertEquals("1846.00", row.total());
+        assertEquals("DEPOSIT", row.lines().get(1).fundType());
+        var foreign = new DocumentCandidateService.Input("AGGREGATE", null, "other", null, null, 0, 12);
+        assertEquals(0, candidates.aggregateReceipts(project, foreign, NOW)
+                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+        var base = input(row.lines().stream().map(line -> item(line.sourceType(), line.sourceId(), line.availableAmount())).toList());
+        var paper = new DocumentIssueInput("RECEIPT", "company", base.buyer(), null, null, base.items(), activeBook());
+        assertEquals("1846.00", preview(paper).amount());
+        issue(submission(paper));
+        assertEquals(1, documentRows.createQuery().where("projectId", project).count().block(WAIT));
+        assertEquals(4, documentLines.createQuery().where("projectId", project).count().block(WAIT));
+        var issuedPage = candidates.aggregateReceipts(project, filter, NOW)
+                .contextWrite(fixture.allowed()).block(WAIT);
+        assertEquals(0, issuedPage.getTotal(), () -> issuedPage.getData().toString());
+        var receipt = documentRows.createQuery().where("projectId", project).fetchOne().block(WAIT);
+        reverse(receipt, reversal(receipt, "重新开具"));
+        assertEquals(1, candidates.aggregateReceipts(project, filter, NOW)
+                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+    }
+
     @Configuration
     @Import({
         DocumentIssuePersistenceTest.Config.class,
         FundsPersistenceTest.Config.class,
+        TemporaryPersistenceTest.Config.class,
+        AggregateCollectionService.class,
         DocumentCandidateService.class,
         DocumentQueryScope.class
     })

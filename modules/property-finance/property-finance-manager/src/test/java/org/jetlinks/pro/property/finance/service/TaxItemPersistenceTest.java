@@ -92,7 +92,7 @@ class TaxItemPersistenceTest {
                 .block(WAIT);
         assertEquals(
                 saved.getId(),
-                service.detail("project-b", saved.getId())
+                service.requireUsable("project-b", companyId, saved.getId())
                         .contextWrite(InvoiceCompanyPersistenceTest.auth())
                         .block(WAIT)
                         .getId());
@@ -301,7 +301,7 @@ class TaxItemPersistenceTest {
                 service.create("project-a", input)
                         .contextWrite(InvoiceCompanyPersistenceTest.auth())
                         .block(WAIT);
-        var uri = "/property/finance/projects/project-a/tax-items/" + tax.getId();
+        var uri = "/property/finance/organizations/project-a/tax-items/" + tax.getId();
         client.get()
                 .uri(uri)
                 .exchange()
@@ -509,6 +509,16 @@ class TaxItemPersistenceTest {
         @org.springframework.context.annotation.Bean
         FinanceScope scope() {
             return new FinanceScope() {
+                @Override
+                public reactor.core.publisher.Mono<Void> organization(String id,
+                        org.jetlinks.pro.assets.crud.CrudAssetPermission permission) {
+                    return project(id, permission).then();
+                }
+                @Override
+                public reactor.core.publisher.Mono<Void> distribution(String owner, java.util.Collection<String> ids) {
+                    return organization(owner, org.jetlinks.pro.assets.crud.CrudAssetPermission.save);
+                }
+
                 @Override
                 public reactor.core.publisher.Mono<
                                 org.jetlinks.pro.property.base.organization.PropertyProjectInfo>

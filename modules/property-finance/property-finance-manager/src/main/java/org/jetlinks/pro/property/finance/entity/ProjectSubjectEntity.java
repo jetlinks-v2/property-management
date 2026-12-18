@@ -26,4 +26,12 @@ public class ProjectSubjectEntity extends FinanceEntity {
 
     @Column(length = 64, nullable = false)
     private String subjectId;
+
+    @Column(length = 64)
+    private String categoryId;
+
+    @Column private Boolean invoiceEnabled;
+    @Column(length = 64) private String companyId;
+    @Column(length = 64) private String taxItemId;
+    @Column(length = 12000) private String taxSnapshotJson;
 }

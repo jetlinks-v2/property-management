@@ -93,6 +93,7 @@ class StandardPersistenceTest {
         var category = new SubjectCategoryEntity();
         category.setId(UUID.randomUUID().toString());
         category.setName("目录");
+        category.setProjectId(projectId);
         category.setNameKey(category.getId());
         category.setParentId("");
         category.setSortIndex(0);
@@ -101,19 +102,18 @@ class StandardPersistenceTest {
         categoryId = category.getId();
         var subject = new SubjectEntity();
         subject.setId(UUID.randomUUID().toString());
-        subject.setCategoryId(categoryId);
         subject.setCode("KM" + UUID.randomUUID().toString().replace("-", "").substring(0, 16));
         subject.setName("科目");
         subject.setNameKey(subject.getId());
         subject.setFeeType("1");
         subject.setArrearsConfigId("fixture-arrears");
         subject.setEnabled(true);
-        subject.setAutoInvoice(false);
+        subject.setOrganizationId("a");
         initialize(subject);
         subjects.insert(subject).block(WAIT);
         subjectId = subject.getId();
         projectSubjects
-                .issue(new ProjectSubjectService.IssueInput(List.of(subjectId), List.of(projectId)))
+                .issue(new ProjectSubjectService.IssueInput(List.of(new ProjectSubjectService.Assignment(projectId, subjectId, categoryId))))
                 .contextWrite(auth())
                 .block(WAIT);
         var tax = new TaxItemInput();
@@ -122,7 +122,15 @@ class StandardPersistenceTest {
         tax.setGoodsCode("301");
         tax.setClassificationName("服务");
         tax.setTaxRate(new BigDecimal("0.06"));
-        taxId = taxes.create(projectId, tax).contextWrite(auth()).block(WAIT).getId();
+        taxId = taxes.create("project-a", tax).contextWrite(auth()).block(WAIT).getId();
+        var relation = projectSubjects.query(projectId, new QueryParamEntity(), null).contextWrite(auth()).block(WAIT)
+                .getData().get(0).relation();
+        projectSubjects.configure(projectId, new ProjectSubjectService.TaxBinding(
+                List.of(new SubjectService.VersionedId(relation.getId(), relation.getVersion())),
+                true, companyId, taxId)).contextWrite(auth()).block(WAIT);
+        var configured = projectSubjects.detail(projectId, relation.getId()).contextWrite(auth()).block(WAIT);
+        assertEquals(taxId, configured.relation().getTaxItemId());
+        assertEquals(companyId, configured.relation().getCompanyId());
     }
 
     @Test
@@ -145,7 +153,9 @@ class StandardPersistenceTest {
                         assertOptionText(options, "chargeRoundTypes", 2, chinese ? "分" : "Two decimal places");
                         assertOptionText(options, "mantissas", 0, chinese ? "四舍五入" : "Half up");
                         assertOptionText(options, "settlementMethods", "MONTHLY", chinese ? "按月" : "Monthly");
-                        assertEquals(subjectId, ((List<SubjectEntity>) options.get("subjects")).get(0).getId());
+                        var option = (Map<?, ?>) ((List<?>) options.get("subjects")).get(0);
+                        assertEquals(subjectId, option.get("id"));
+                        assertEquals(categoryId, option.get("categoryId"));
                     }).verifyComplete();
         }
     }
@@ -171,8 +181,6 @@ class StandardPersistenceTest {
         input.setFormulaDisplay("[费用_金额]=[收费标准_单价]*[楼层系数]");
         var saved = service.create(projectId, input).contextWrite(auth()).block(WAIT);
         assertEquals("999999999999999999.99", saved.getPrice().toPlainString());
-        assertEquals("物业服务", saved.getTaxSnapshot().get("goodsName"));
-        assertEquals(companyId, saved.getTaxSnapshot().get("companyId"));
         variables
                 .update(
                         projectId,
@@ -189,7 +197,6 @@ class StandardPersistenceTest {
                         .findFirst()
                         .orElseThrow()
                         .variableName());
-        assertEquals("物业服务", detail.getTaxSnapshot().get("goodsName"));
         input.setVersion(0L);
         conflict(service.update(projectId, saved.getId(), input), 400);
         conflict(variables.delete(projectId, variable.id(), 1L), 409);
@@ -198,7 +205,7 @@ class StandardPersistenceTest {
     }
 
     @Test
-    void dedicatedBillingVariablesAreReadOnlyAndExcludedFromManualFormulas() {
+    void dedicatedVariablesAreReservedAndSelectableAcrossBillingMethods() {
         var rows = variables.list(projectId).contextWrite(auth()).collectList().block(WAIT);
         var options = (List<VariableDefinition>) service.options(projectId).contextWrite(auth()).block(WAIT).get("variables");
         var codes = List.of("PARKING_MONTHS", "PARKING_MINUTES", "SHARED_TOTAL_AMOUNT", "SHARED_USAGE",
@@ -210,16 +217,23 @@ class StandardPersistenceTest {
             assertEquals("SYSTEM", definition.scopeType());
             assertTrue(definition.enabled());
             assertEquals(code.startsWith("PARKING_") ? "PARKING" : "SHARED", definition.getApplicability().name());
-            assertFalse(options.contains(definition));
+            assertTrue(options.contains(definition));
             conflict(variables.create(projectId, new VariableInput(code, "重复编码", null, 0, true, null)), 400);
             conflict(variables.create(projectId, new VariableInput("DUPLICATE", definition.variableName(), null, 0, true, null)), 400);
             var expression = "${STANDARD_PRICE}*${" + code + "}";
             var display = "[费用_金额]=[收费标准_单价]*[" + definition.variableName() + "]";
-            conflict(service.validateFormula(projectId, expression, display), 400);
-            var fake = input("OTHER", "普通计费");
-            fake.setFormulaExpression(expression);
-            fake.setFormulaDisplay(display);
-            conflict(service.create(projectId, fake), 400);
+            var checked = service.validateFormula(projectId, expression, display).contextWrite(auth()).block(WAIT);
+            assertTrue(checked.variablesSnapshot().contains(definition));
+            for (String method : List.of("AREA", "CUSTOM")) {
+                var standard = input(method + codes.indexOf(code), method + definition.variableName());
+                standard.setBillingMethod(method);
+                standard.setFormulaExpression(expression);
+                standard.setFormulaDisplay(display);
+                var saved = service.create(projectId, standard).contextWrite(auth()).block(WAIT);
+                var detail = service.editDetail(projectId, saved.getId()).contextWrite(auth()).block(WAIT);
+                assertEquals(expression, detail.getFormulaExpression());
+                assertTrue(detail.getVariablesSnapshot().stream().anyMatch(v -> code.equals(v.variableCode())));
+            }
         }
     }
 
@@ -430,7 +444,7 @@ class StandardPersistenceTest {
                         .getTotal());
         conflict(service.detail("other", saved.getId()), 404);
         conflict(service.create("forbidden", input), 403);
-        conflict(service.create("other", input), 403);
+        conflict(service.create("other", input), 409);
         for (var pair :
                 Map.of(
                                 "2025-12-31",
@@ -473,17 +487,34 @@ class StandardPersistenceTest {
     }
 
     @Test
+    void disablingInvoiceDoesNotPreventPricingAndReissueKeepsTheChoice() {
+        var row = issued.createQuery().where("projectId", projectId).and("subjectId", subjectId).fetchOne().block(WAIT);
+        var refs = List.of(new SubjectService.VersionedId(row.getId(), row.getVersion()));
+        conflict(projectSubjects.configure(projectId, new ProjectSubjectService.TaxBinding(refs, true, companyId, null)), 400);
+        projectSubjects.configure(projectId, new ProjectSubjectService.TaxBinding(refs, false, null, null))
+                .contextWrite(auth()).block(WAIT);
+        projectSubjects.issue(new ProjectSubjectService.IssueInput(List.of(new ProjectSubjectService.Assignment(projectId, subjectId, categoryId))))
+                .contextWrite(auth()).block(WAIT);
+        var after = issued.findById(row.getId()).block(WAIT);
+        assertEquals(false, after.getInvoiceEnabled());
+        org.junit.jupiter.api.Assertions.assertNull(after.getTaxItemId());
+        var saved = service.create(projectId, input("NO-TAX", "不开票标准")).contextWrite(auth()).block(WAIT);
+        org.junit.jupiter.api.Assertions.assertNull(standardRows.findById(saved.getId()).block(WAIT).getTaxSnapshotJson());
+        conflict(projectSubjects.configure(projectId, new ProjectSubjectService.TaxBinding(refs, true, companyId, taxId)), 409);
+    }
+
+    @Test
     void actualReferencesGuardTaxCompanyUnbindAndIssuedSubjectDeletion() {
         var saved = service.create(projectId, input("S1", "引用标准")).contextWrite(auth()).block(WAIT);
-        conflict(taxes.state(projectId, taxId, 0L, false), 409);
-        conflict(taxes.delete(projectId, taxId, 0L), 409);
+        conflict(taxes.state("project-a", taxId, 0L, false), 409);
+        conflict(taxes.delete("project-a", taxId, 0L), 409);
         var relation =
                 issued.createQuery()
                         .where("projectId", projectId)
                         .and("subjectId", subjectId)
                         .fetchOne()
                         .block(WAIT);
-        conflict(projectSubjects.delete(projectId, relation.getId(), 0), 409);
+        conflict(projectSubjects.delete(projectId, relation.getId(), relation.getVersion()), 409);
         var other =
                 companies
                         .create(
@@ -498,6 +529,9 @@ class StandardPersistenceTest {
                         .contextWrite(auth())
                         .block(WAIT)
                         .relation();
+        conflict(projectSubjects.configure(projectId, new ProjectSubjectService.TaxBinding(
+                List.of(new SubjectService.VersionedId(relation.getId(), relation.getVersion())),
+                true, other.getId(), taxId)), 409);
         projectCompanies.setDefault(projectId, second.getId(), 0).contextWrite(auth()).block(WAIT);
         var companyLink =
                 companyLinks
@@ -585,7 +619,7 @@ class StandardPersistenceTest {
             assertEquals("面积", workbook.getSheetAt(0).getRow(1).getCell(3).getStringCellValue());
             assertEquals("分", workbook.getSheetAt(0).getRow(1).getCell(6).getStringCellValue());
             assertEquals("按月", workbook.getSheetAt(0).getRow(1).getCell(8).getStringCellValue());
-            assertEquals("否", workbook.getSheetAt(0).getRow(1).getCell(15).getStringCellValue());
+            assertEquals("否", workbook.getSheetAt(0).getRow(1).getCell(13).getStringCellValue());
             assertEquals(
                     saved.getPrice().toPlainString(),
                     workbook.getSheetAt(0).getRow(1).getCell(5).getStringCellValue());
@@ -675,7 +709,7 @@ class StandardPersistenceTest {
                                 service.create(projectId, input("RACE", "并发保护"))
                                         .materialize()
                                         .map(signal -> signal),
-                                taxes.state(projectId, taxId, 0L, false)
+                                taxes.state("project-a", taxId, 0L, false)
                                         .materialize()
                                         .map(signal -> signal))
                         .contextWrite(auth())
@@ -769,8 +803,6 @@ class StandardPersistenceTest {
         input.setStandardCode(code);
         input.setStandardName(name);
         input.setSubjectId(subjectId);
-        input.setCompanyId(companyId);
-        input.setTaxItemId(taxId);
         input.setBillingMethod("AREA");
         input.setFormulaExpression("${STANDARD_PRICE}*${BILLING_AREA}*${PERIOD_MONTHS}");
         input.setFormulaDisplay("[费用_金额]=[收费标准_单价]*[计费面积]*[起止时间（月）]");

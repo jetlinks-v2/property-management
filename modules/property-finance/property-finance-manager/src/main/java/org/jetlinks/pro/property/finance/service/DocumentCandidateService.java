@@ -15,6 +15,8 @@ import org.jetlinks.pro.property.finance.entity.*;
 import org.springframework.stereotype.Service;
 
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Flux;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -33,13 +35,125 @@ public class DocumentCandidateService {
     private final ReactiveRepository<PaymentAllocationEntity, String> lines;
     private final ReactiveRepository<FundEntryEntity, String> fundEntries;
 
+    private final ReactiveRepository<AggregateCollectionEntity, String> batches;
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    // 批次只做导航，开具仍提交原始流水。候选过滤与普通收款共用同一额度条件。
+    private static final String TEMP_PAID = """
+            id in (select payment_id from pm_fin_payment_line
+              where project_id=? and deleted=false
+              group by payment_id having
+              sum(case when method in ('1','2','3','4') then
+                greatest(amount-refunded_amount-coalesce(refund_reserved_amount,0),0)
+                else 0 end) > sum(coalesce(invoice_occupied_amount,0)))
+            """;
+    private static final String FUND_PAID = """
+            amount=cash_amount and method in ('1','2','3','4') and id in (
+                select entry_id from pm_fin_fund_credit where project_id=? and deleted=false
+                and remaining_amount=original_amount
+                and original_amount>coalesce(invoice_occupied_amount,0))
+            """;
+
+    public record Batch(String id, String paidAt, String total, int originalCount, List<View> lines) {}
+
+    public Mono<PagerResult<Batch>> aggregateReceipts(String project, Input input, LocalDateTime now) {
+        return scope.project(project, CrudAssetPermission.save).then(Mono.defer(() -> {
+            validate("RECEIPT", input, now, Set.of("AGGREGATE"));
+            var q = page(input);
+            q.toQuery().and("projectId", project).and("deleted", false);
+            if (input.companyId() != null)
+                q.toQuery().accept(SqlTerm.of("cast(result_json as jsonb)->>'companyId' = ?", input.companyId()));
+            if (input.customerId() != null)
+                q.toQuery().accept(SqlTerm.of("cast(result_json as jsonb)->'lines'->0->>'customerId' = ?", input.customerId()));
+            if (input.spaceIds() != null && !input.spaceIds().isEmpty())
+                q.toQuery().in("spaceId", input.spaceIds());
+            if (input.keywords() != null && !input.keywords().isBlank()) {
+                var word = "%" + input.keywords().trim() + "%";
+                q.toQuery().accept(SqlTerm.of("""
+                        exists (select 1 from jsonb_array_elements(cast(result_json as jsonb)->'lines') line
+                          where line->>'fullName' ilike ? or line->>'customerName' ilike ?
+                            or line->>'subjectName' ilike ?)
+                        """, word, word, word));
+            }
+            q.toQuery().accept(SqlTerm.of("""
+                    exists (select 1 from jsonb_array_elements(cast(result_json as jsonb)->'lines') x(item)
+                      where (x.item->>'sourceType'='TEMP_PAYMENT' and x.item->>'sourceId' in
+                        (select id from pm_fin_payment where project_id=? and deleted=false
+                         and source_type='TEMPORARY' and status='SUCCEEDED' and %s))
+                      or (x.item->>'sourceType'='FUND_TOPUP' and x.item->>'sourceId' in
+                        (select id from pm_fin_fund_entry where project_id=? and deleted=false
+                         and action='TOPUP' and %s)))
+                    """.formatted(TEMP_PAID, FUND_PAID), project, project, project, project));
+            return visibility.inject(q, batches, CrudAssetPermission.save)
+                    .flatMap(secured -> settings.effective(project, false)
+                            .flatMap(rule -> QueryHelper.queryPager(secured, batches::createQuery)
+                                    .flatMap(page -> Flux.fromIterable(page.getData())
+                                            .concatMap(row -> batch(project, row, rule, now))
+                                            .collectList()
+                                            .flatMap(rows -> {
+                                                if (rows.stream().allMatch(row -> !row.lines().isEmpty()))
+                                                    return Mono.just(PagerResult.of(page.getTotal(), rows, secured));
+                                                // 分页查询与明细复核之间可能发生开具或退款。重新按可开批次计数，补齐当前页。
+                                                return availablePage(project, secured, rule, now);
+                                            }))));
+        }));
+    }
+
+    private Mono<PagerResult<Batch>> availablePage(String project, QueryParamEntity query,
+            DocumentRuleService.View rule, LocalDateTime now) {
+        var all = query.clone();
+        all.setPaging(false);
+        long start = (long) query.getPageIndex() * query.getPageSize();
+        var items = new ArrayList<Batch>();
+        return batches.createQuery().setParam(all).fetch()
+                .concatMap(row -> batch(project, row, rule, now), 1)
+                .filter(row -> !row.lines().isEmpty())
+                .index()
+                .doOnNext(entry -> {
+                    if (entry.getT1() >= start && items.size() < query.getPageSize()) items.add(entry.getT2());
+                })
+                .count()
+                .map(total -> PagerResult.of(Math.toIntExact(total), items, query));
+    }
+
+    private Mono<Batch> batch(String project, AggregateCollectionEntity row,
+                              DocumentRuleService.View rule, LocalDateTime now) {
+        return Mono.fromCallable(() -> JSON.readValue(row.getResultJson(), AggregateCollectionService.Result.class))
+                .flatMap(result -> {
+                    var temporary = new HashSet<String>();
+                    var funds = new HashSet<String>();
+                    for (var line : result.lines()) {
+                        if ("TEMP_PAYMENT".equals(line.sourceType())) temporary.add(line.sourceId());
+                        else if ("FUND_TOPUP".equals(line.sourceType())) funds.add(line.sourceId());
+                        else return Mono.error(error("document_source_snapshot_invalid", 409));
+                    }
+                    Flux<String> paid = temporary.isEmpty() ? Flux.empty() : payments.createQuery()
+                            .where("projectId", project).and("deleted", false).in("id", temporary)
+                            .and("sourceType", "TEMPORARY").and("status", "SUCCEEDED")
+                            .accept(SqlTerm.of(TEMP_PAID, project)).fetch().map(p -> "TEMP_PAYMENT:" + p.getId());
+                    Flux<String> credits = funds.isEmpty() ? Flux.empty() : fundEntries.createQuery()
+                            .where("projectId", project).and("deleted", false).in("id", funds)
+                            .and("action", "TOPUP").accept(SqlTerm.of(FUND_PAID, project))
+                            .fetch().map(f -> "FUND_TOPUP:" + f.getId());
+                    return paid.concatWith(credits).collectList().flatMap(ids -> {
+                        var refs = result.lines().stream()
+                                .filter(line -> ids.contains(line.sourceType() + ":" + line.sourceId()))
+                                .map(line -> new DocumentSourceService.Reference(line.sourceType(), line.sourceId()))
+                                .toList();
+                        return views(project, "RECEIPT", refs, rule, now)
+                                .map(lines -> new Batch(row.getId(), result.paidAt(), row.getAmount().toPlainString(),
+                                        result.lines().size(), lines.stream().filter(View::selectable).toList()));
+                    });
+                });
+    }
+
     public Mono<PagerResult<View>> query(
             String project, String type, Input input, LocalDateTime now) {
         return scope.project(project, CrudAssetPermission.save)
                 .then(
                         Mono.defer(
                                 () -> {
-                                    validate(type, input, now);
+                                    validate(type, input, now, Set.of("RECEIVABLE", "TEMP_PAYMENT", "FUND_TOPUP"));
                                     return settings.effective(project, false)
                                             .flatMap(
                                                     rule ->
@@ -78,19 +192,17 @@ public class DocumentCandidateService {
                 .or()
                 .is("split", false)
                 .end();
-        if ("RECEIPT".equals(type)) {
-            q.toQuery().accept(SqlTerm.of("""
-                    id in (select b.id from pm_fin_receivable b
-                      join pm_fin_payment_line l on l.receivable_id=b.id and l.project_id=b.project_id
-                      join pm_fin_payment p on p.id=l.payment_id and p.project_id=l.project_id
-                      where b.project_id=? and l.deleted=false and p.deleted=false
-                        and p.status='SUCCEEDED' and l.method in ('1','2','3','4')
-                      group by b.id, b.actual_receivable_amount, b.invoice_occupied_amount
-                      having least(b.actual_receivable_amount,
-                        sum(greatest(l.amount-l.refunded_amount-coalesce(l.refund_reserved_amount,0),0)))
-                        > coalesce(b.invoice_occupied_amount,0))
-                    """, project));
-        }
+        q.toQuery().accept(SqlTerm.of("""
+                id in (select b.id from pm_fin_receivable b
+                  join pm_fin_payment_line l on l.receivable_id=b.id and l.project_id=b.project_id
+                  join pm_fin_payment p on p.id=l.payment_id and p.project_id=l.project_id
+                  where b.project_id=? and l.deleted=false and p.deleted=false
+                    and p.status='SUCCEEDED' and l.method in ('1','2','3','4')
+                  group by b.id, b.actual_receivable_amount, b.invoice_occupied_amount
+                  having least(b.actual_receivable_amount,
+                    sum(greatest(l.amount-l.refunded_amount-coalesce(l.refund_reserved_amount,0),0)))
+                    > coalesce(b.invoice_occupied_amount,0))
+                """, project));
         filters(q, input);
         // 标准/公司只取历史JSON快照，不用当前标准关联替换。当前服务的业务数据库为PostgreSQL。
         if (input.companyId() != null)
@@ -149,16 +261,7 @@ public class DocumentCandidateService {
                                             SqlTerm.of(
                                                     "id in (" + matching.getSql() + ")",
                                                     matching.getParameters()));
-                            if ("RECEIPT".equals(type)) {
-                                q.toQuery().accept(SqlTerm.of("""
-                                        id in (select payment_id from pm_fin_payment_line
-                                          where project_id=? and deleted=false
-                                          group by payment_id having
-                                          sum(case when method in ('1','2','3','4') then
-                                            greatest(amount-refunded_amount-coalesce(refund_reserved_amount,0),0)
-                                            else 0 end) > sum(coalesce(invoice_occupied_amount,0)))
-                                        """, project));
-                            }
+                            q.toQuery().accept(SqlTerm.of(TEMP_PAID, project));
                             if (input.companyId() != null)
                                 q.toQuery().and("companyId", input.companyId());
                             return QueryHelper.transformPageResult(
@@ -203,18 +306,11 @@ public class DocumentCandidateService {
                 .and("projectId", project)
                 .and("deleted", false)
                 .and("action", "TOPUP")
-                .accept(
-                        SqlTerm.of(
-                                "cast(document_snapshot_json as jsonb) ->> 'fundType' = ?",
-                                "ADVANCE"))
+                .accept(SqlTerm.of("RECEIPT".equals(type)
+                        ? "cast(document_snapshot_json as jsonb) ->> 'fundType' in ('ADVANCE','DEPOSIT')"
+                        : "cast(document_snapshot_json as jsonb) ->> 'fundType' = 'ADVANCE' and cast(document_snapshot_json as jsonb) -> 'subject' is null"))
                 .gt("amount", 0);
-        if ("RECEIPT".equals(type)) {
-            q.toQuery().accept(SqlTerm.of("""
-                    amount=cash_amount and method in ('1','2','3','4') and id in (
-                        select entry_id from pm_fin_fund_credit where project_id=? and deleted=false
-                        and original_amount>coalesce(invoice_occupied_amount,0))
-                    """, project));
-        }
+        q.toQuery().accept(SqlTerm.of(FUND_PAID, project));
         // 客户ID来自每笔存入的不可变快照，不能关联到可变账户的当前客户或标准。
         if (input.customerId() != null)
             q.toQuery()
@@ -273,7 +369,7 @@ public class DocumentCandidateService {
             DocumentRuleService.View rule,
             LocalDateTime now) {
         String unavailable = null;
-        if (row.availableFor(type).signum() == 0)
+        if (row.issuableAmount().signum() == 0)
             unavailable = "error.property_finance_document_quota_insufficient";
         else if ("INVOICE".equals(type)
                 && !rules.withinTime(row.paidAt(), now, rule.timeLimitType(), rule.limitDays()))
@@ -292,8 +388,8 @@ public class DocumentCandidateService {
                 row.tax().companyId(),
                 row.tax().companyName(),
                 row.allowedAmount().toPlainString(),
-                row.paidFor(type).toPlainString(),
-                row.availableFor(type).toPlainString(),
+                row.collectedAmount().toPlainString(),
+                row.issuableAmount().toPlainString(),
                 row.paidAt() == null ? null : row.paidAt().toString(),
                 row.tax().taxRate(),
                 row.tax().goodsCode(),
@@ -329,12 +425,11 @@ public class DocumentCandidateService {
         return q;
     }
 
-    private static void validate(String type, Input input, LocalDateTime now) {
+    private static void validate(String type, Input input, LocalDateTime now, Set<String> allowed) {
         DocumentStore.validateType(type);
         if (input == null
                 || now == null
-                || !Set.of("RECEIVABLE", "TEMP_PAYMENT", "FUND_TOPUP")
-                        .contains(Objects.toString(input.sourceType(), ""))
+                || !allowed.contains(Objects.toString(input.sourceType(), ""))
                 || input.companyId() != null && !id(input.companyId())
                 || input.customerId() != null && !id(input.customerId())
                 || input.keywords() != null && input.keywords().length() > 255

@@ -184,7 +184,7 @@ class ReceiptVerificationPersistenceTest extends DocumentIssuePersistenceTest {
         fixture.rejects(verification.verify(project, verification(a, b), NOW.plusHours(2)), 409);
         assertFalse(
                 Boolean.TRUE.equals(documentRows.findById(a.getId()).block(WAIT).getVerified()));
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var invoice =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))))
                         .document();

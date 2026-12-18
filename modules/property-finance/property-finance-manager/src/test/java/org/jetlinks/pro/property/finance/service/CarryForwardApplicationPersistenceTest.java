@@ -85,7 +85,6 @@ class CarryForwardApplicationPersistenceTest {
         input = new CarryForwardPlanInput();
         input.setName("物业费自动结转");
         input.setSubjectIds(List.of(bill.getSubjectId()));
-        input.setStandardIds(List.of(bill.getStandardId()));
         input.setPeriodStart("2024-01-01");
         input.setPeriodEnd("2024-12-31");
         input.setFrequency("DAILY");
@@ -132,10 +131,9 @@ class CarryForwardApplicationPersistenceTest {
     @Autowired FinancialPeriodTestSupport periods;
 
     @Test
-    void anotherStandardCannotConsumeBalanceOrApplyRemission() {
+    void anotherSubjectCannotConsumeBalanceOrApplyRemission() {
         var account = topup("150.00");
-        String otherStandard = UUID.randomUUID().toString();
-        accounts.createUpdate().set("standardId", otherStandard)
+        accounts.createUpdate().set("subjectId", "other-subject")
                 .where("id", account.getId()).execute().block(WAIT);
         fixture.rejects(service.apply(project, request(account.getId()), DATE), 409);
         money("150.00", accounts.findById(account.getId()).block(WAIT).getBalance());

@@ -65,20 +65,8 @@ public class FundOffsetService {
                                                             .thenReturn(row))
                                     .doOnNext(
                                             row -> {
-                                                if (!Objects.equals(
-                                                                row.getSpaceId(), a.getSpaceId())
-                                                        || !Objects.equals(
-                                                                row.getSubjectId(),
-                                                                a.getSubjectId())
-                                                        || !SettingRules.selectedCustomer(
-                                                                row, a.getCustomerId()))
-                                                    throw error("fund_offset_invalid", 409);
-                                                var company =
-                                                        SettingRules.standard(row.getSnapshotJson())
-                                                                .getCompanyId();
-                                                if (company != null
-                                                        && !a.getCompanyId().equals(company))
-                                                    throw error("fund_offset_invalid", 409);
+                                        if (!org.jetlinks.pro.property.finance.carry.CarryForwardRules.offsetMatches(row, a))
+                                            throw error("fund_offset_invalid", 409);
                                             });
                         })
                 .collectList()

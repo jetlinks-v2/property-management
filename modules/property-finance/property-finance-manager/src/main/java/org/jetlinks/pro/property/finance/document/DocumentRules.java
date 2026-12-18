@@ -68,7 +68,7 @@ public class DocumentRules {
         return value.setScale(2);
     }
 
-    /** 未收款应收沿原先票后款路径不提前过期；已有收款从真实收款时间计算开票期限。 */
+    /** 从真实收款时间计算开票期限，实收额度由来源校验。 */
     public boolean withinTime(LocalDateTime paidAt, LocalDateTime now, String mode, Integer days) {
         if (now == null
                 || !Set.of("NATURAL_YEAR", "CUSTOM_DAYS").contains(Objects.toString(mode, ""))

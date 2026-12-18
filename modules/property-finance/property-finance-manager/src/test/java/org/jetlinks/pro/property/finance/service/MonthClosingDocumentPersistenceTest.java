@@ -17,7 +17,7 @@ import java.util.*;
 @SpringBootTest(
         classes = MonthClosingDocumentPersistenceTest.Config.class,
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
-class MonthClosingDocumentPersistenceTest extends DocumentIssuePersistenceTest {
+class MonthClosingDocumentPersistenceTest extends HandoverReceiptPersistenceTest {
     @Autowired MonthClosingService closing;
     @Autowired AccountingCalendarService calendar;
     @Autowired ReactiveRepository<MonthClosingMemberEntity, String> members;
@@ -25,6 +25,12 @@ class MonthClosingDocumentPersistenceTest extends DocumentIssuePersistenceTest {
     @Test
     void closedDocumentKeepsMembershipWhileNewPeriodRedInvoiceRemainsLegal() {
         var bill = documentBill();
+        var batch = handed(historicalPayment(bill, "100.00").payment()).batch();
+        handover.action(project, batch.getId(), "APPROVE",
+                        new HandoverService.Action(UUID.randomUUID().toString(), batch.getVersion(), "票据月结"),
+                        NOW)
+                .contextWrite(fixture.allowed())
+                .block(WAIT);
         var invoice =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "50")))))
                         .document();
@@ -107,13 +113,12 @@ class MonthClosingDocumentPersistenceTest extends DocumentIssuePersistenceTest {
 
     @Configuration
     @Import({
-        DocumentIssuePersistenceTest.Config.class,
+        HandoverReceiptPersistenceTest.Config.class,
         MonthClosingPreparation.class,
         MonthClosingService.class,
         MonthClosingSources.class,
         AccountingCalendarService.class,
-        AccountingCalendarRules.class,
-        HandoverSources.class
+        AccountingCalendarRules.class
     })
     static class Config {}
 }

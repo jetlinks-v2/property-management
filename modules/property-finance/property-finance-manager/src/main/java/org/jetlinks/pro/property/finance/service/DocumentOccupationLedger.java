@@ -82,7 +82,7 @@ public class DocumentOccupationLedger {
         // 先校验全批额度；后续CAS与journal仍在调用方同一事务，不能部分成功。
         for (var claim : claims) {
             var source = indexed.get(claim.source());
-            if (money(claim.amount()).compareTo(source.availableFor(type)) > 0)
+            if (money(claim.amount()).compareTo(source.issuableAmount()) > 0)
                 throw error("document_quota_insufficient", 409);
         }
         return Flux.fromIterable(claims)
@@ -162,9 +162,13 @@ public class DocumentOccupationLedger {
         } else {
             var remaining = amount;
             for (var line : source.paymentLines()) {
+                if (!org.jetlinks.pro.property.finance.payment.PaymentRules.MANUAL_METHODS
+                        .contains(line.getMethod())) continue;
                 var available =
                         money(line.getAmount())
                                 .subtract(money(line.getRefundedAmount()))
+                                .subtract(money(line.getRefundReservedAmount() == null
+                                        ? BigDecimal.ZERO : line.getRefundReservedAmount()))
                                 .subtract(money(line.getInvoiceOccupiedAmount()));
                 if (available.signum() < 0) throw error("document_occupation_conflict", 409);
                 var share = available.min(remaining);

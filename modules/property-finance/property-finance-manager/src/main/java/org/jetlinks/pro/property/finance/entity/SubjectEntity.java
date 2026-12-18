@@ -19,12 +19,12 @@ import javax.persistence.Table;
             @Index(name = "uk_pm_fin_subject_code", columnList = "code", unique = true),
             @Index(
                     name = "uk_pm_fin_subject_name",
-                    columnList = "categoryId,nameKey",
+                    columnList = "organizationId,nameKey",
                     unique = true)
         })
 public class SubjectEntity extends FinanceEntity {
-    @Column(length = 64, nullable = false)
-    private String categoryId;
+    @Column(length = 64)
+    private String organizationId;
 
     @Column(length = 20, nullable = false)
     private String code;
@@ -40,9 +40,6 @@ public class SubjectEntity extends FinanceEntity {
 
     @Column(nullable = false)
     private Boolean enabled;
-
-    @Column(nullable = false)
-    private Boolean autoInvoice;
 
     @Column(length = 64, nullable = false)
     private String arrearsConfigId;

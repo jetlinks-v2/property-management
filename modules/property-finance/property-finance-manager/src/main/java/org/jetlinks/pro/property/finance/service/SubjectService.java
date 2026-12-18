@@ -4,6 +4,7 @@ import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
 import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.PagerResult;
@@ -25,39 +26,33 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SubjectService {
     private final FinanceScope scope;
-    private final SubjectCategoryService categories;
     private final ArrearsService arrears;
     private final SubjectDictionaryService dictionaries;
     private final ReactiveRepository<SubjectEntity, String> subjects;
     private final ReactiveRepository<ProjectSubjectEntity, String> projects;
 
-    public Mono<PagerResult<SubjectEntity>> query(QueryParamEntity input, String categoryId) {
-        return scope.authenticated()
-                .then(categories.descendants(categoryId))
-                .flatMap(
-                        ids -> {
-                            var query = page(input);
-                            query.toNestQuery(
-                                    nested -> {
-                                        nested.and("deleted", false);
-                                        if (!ids.isEmpty()) nested.and("categoryId", "in", ids);
-                                    });
-                            return QueryHelper.queryPager(query, subjects::createQuery);
-                        });
+    public Mono<PagerResult<SubjectEntity>> query(String organizationId, QueryParamEntity input) {
+        return scope.organization(organizationId, CrudAssetPermission.read)
+                .then(Mono.defer(() -> {
+                    var query = page(input);
+                    query.toNestQuery(nested -> nested.and("deleted", false).and("organizationId", organizationId));
+                    return QueryHelper.queryPager(query, subjects::createQuery);
+                }));
     }
 
     public Mono<SubjectEntity> detail(String id) {
-        return scope.authenticated().then(subject(id, false));
+        return scope.authenticated().then(subject(id, false)).flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.read).thenReturn(row));
     }
 
     @Transactional
     public Mono<SubjectEntity> create(SubjectInput input) {
-        return scope.authenticated()
+        return scope.organization(input == null ? null : input.getOrganizationId(), CrudAssetPermission.save).then(scope.authenticated())
                 .flatMap(
                         auth ->
                                 Mono.defer(
                                         () -> {
                                             var entity = validate(input);
+                                            entity.setOrganizationId(input.getOrganizationId());
                                             entity.setId(UUID.randomUUID().toString());
                                             // 18 位字母数字编码满足旧表单 20 位约束，唯一性由数据库兜底，无用户输入码。
                                             entity.setCode(
@@ -84,9 +79,10 @@ public class SubjectService {
                                 Mono.defer(
                                         () -> {
                                             var next = validate(input);
-                                            // 引用锁先于科目锁，遵循目录/欠费配置 -> 科目 -> 项目关系的统一顺序。
+                                            // 引用锁先于科目锁，遵循欠费配置 -> 科目 -> 项目关系的统一顺序。
                                             return validateReferences(next)
-                                                    .then(subject(id, true))
+                                                    .then(subject(id, true)
+                                .flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.save).thenReturn(row)))
                                                     .flatMap(
                                                             old -> {
                                                                 if (input.getVersion() == null
@@ -105,10 +101,7 @@ public class SubjectService {
                                                                                         auth,
                                                                                         old
                                                                                                 .getVersion())
-                                                                                .set(
-                                                                                        "categoryId",
-                                                                                        next
-                                                                                                .getCategoryId())
+                                                                                
                                                                                 .set(
                                                                                         "name",
                                                                                         next
@@ -125,10 +118,7 @@ public class SubjectService {
                                                                                         "enabled",
                                                                                         next
                                                                                                 .getEnabled())
-                                                                                .set(
-                                                                                        "autoInvoice",
-                                                                                        next
-                                                                                                .getAutoInvoice())
+
                                                                                 .set(
                                                                                         "arrearsConfigId",
                                                                                         next
@@ -148,7 +138,7 @@ public class SubjectService {
                                                                         .flatMap(
                                                                                 SubjectService
                                                                                         ::changed)
-                                                                        .then(subject(id, false));
+                                                                        .then(subject(id, false)).flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.read).thenReturn(row));
                                                             });
                                         }))
                 .onErrorMap(SubjectService::duplicate)
@@ -161,6 +151,7 @@ public class SubjectService {
                 .flatMap(
                         auth ->
                                 subject(id, true)
+                                .flatMap(row -> scope.organization(row.getOrganizationId(), CrudAssetPermission.delete).thenReturn(row))
                                         .flatMap(
                                                 old -> {
                                                     if (old.getVersion() != version)
@@ -232,9 +223,7 @@ public class SubjectService {
     }
 
     private Mono<Void> validateReferences(SubjectEntity entity) {
-        return categories
-                .category(entity.getCategoryId(), true)
-                .then(arrears.config(entity.getArrearsConfigId(), true))
+        return arrears.config(entity.getArrearsConfigId(), true)
                 .then(dictionaries.assertValue("charge-item-in-type", entity.getFeeType()));
     }
 
@@ -243,9 +232,6 @@ public class SubjectService {
                 || input.getName() == null
                 || input.getName().isBlank()
                 || input.getName().trim().length() > 100
-                || input.getCategoryId() == null
-                || input.getCategoryId().isBlank()
-                || input.getCategoryId().length() > 64
                 || input.getFeeType() == null
                 || input.getFeeType().isBlank()
                 || input.getFeeType().length() > 64
@@ -253,16 +239,13 @@ public class SubjectService {
                 || input.getArrearsConfigId().isBlank()
                 || input.getArrearsConfigId().length() > 64
                 || input.getEnabled() == null
-                || input.getAutoInvoice() == null
                 || (input.getRemark() != null && input.getRemark().length() > 250))
             throw error("subject_invalid", 400);
         var entity = new SubjectEntity();
         entity.setName(input.getName().trim());
         entity.setNameKey(entity.getName());
-        entity.setCategoryId(input.getCategoryId());
         entity.setFeeType(input.getFeeType());
         entity.setEnabled(input.getEnabled());
-        entity.setAutoInvoice(input.getAutoInvoice());
         entity.setArrearsConfigId(input.getArrearsConfigId());
         entity.setRemark(
                 input.getRemark() == null || input.getRemark().isBlank()

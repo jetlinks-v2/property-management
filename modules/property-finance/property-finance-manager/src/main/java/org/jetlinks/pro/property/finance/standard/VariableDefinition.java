@@ -51,12 +51,6 @@ public record VariableDefinition(
         };
     }
 
-    /** 车位和公摊由办理流程提供数值，不允许在普通自定义公式中引用。 */
-    public boolean selectable() {
-        var scope = getApplicability();
-        return enabled && scope != Applicability.PARKING && scope != Applicability.SHARED;
-    }
-
     public static List<VariableDefinition> presets(String... codes) {
         return Arrays.stream(codes).map(code -> SYSTEM.stream()
                 .filter(variable -> variable.variableCode().equals(code)).findFirst().orElseThrow()).toList();

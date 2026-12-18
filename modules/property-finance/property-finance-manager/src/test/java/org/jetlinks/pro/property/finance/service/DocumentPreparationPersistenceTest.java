@@ -59,8 +59,26 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
     }
 
     @Test
+    void neitherDocumentCanExceedNetCollections() {
+        var bill = documentBill();
+        var invoice = input(List.of(item("RECEIVABLE", bill.getId(), "10")));
+        var receipt = new DocumentIssueInput("RECEIPT", "company", invoice.buyer(),
+                null, null, invoice.items(), "book");
+        for (var request : List.of(invoice, receipt))
+            fixture.rejects(preparation.preview(project, request, NOW), 409);
+        historicalPayment(bill, "10.00");
+        for (var request : List.of(invoice, receipt)) {
+            assertEquals("10.00", preview(request).amount());
+            var excess = new DocumentIssueInput(request.documentType(), "company", request.buyer(),
+                    request.invoiceType(), null, List.of(item("RECEIVABLE", bill.getId(), "10.01")),
+                    request.receiptBookId());
+            fixture.rejects(preparation.preview(project, excess, NOW), 409);
+        }
+    }
+
+    @Test
     void defaultRuleAndPreviewFreezeTaxAmountsWithoutOccupationOrArchiveLookup() {
-        var row = documentBill();
+        var row = paidDocumentBill();
         var defaultRule = ruleService.get(project).contextWrite(fixture.allowed()).block(WAIT);
         assertEquals("NATURAL_YEAR", defaultRule.timeLimitType());
         assertEquals(0, defaultRule.maxReopenTimes());
@@ -70,7 +88,7 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
         assertEquals("2.83", view.taxAmount());
         assertEquals("47.17", view.netAmount());
         assertEquals("原开票公司", view.companyName());
-        assertEquals("BEFORE_PAYMENT", view.issueScene());
+        assertEquals("AFTER_PAYMENT", view.issueScene());
         assertEquals("0.06", view.lines().get(0).taxRate());
         assertEquals("2.830189", view.lines().get(0).outputTax());
         assertEquals(
@@ -81,8 +99,8 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
 
     @Test
     void inputOrderAndAliasAmountsArePreservedWhileLocksStayCanonical() {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         var sorted = new ArrayList<>(List.of(a, b));
         sorted.sort(Comparator.comparing(ReceivableEntity::getId).reversed());
         var input =
@@ -105,7 +123,8 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
     @Test
     void differentCustomerCompanyAndDuplicateAliasesAreRejected() {
         var a = documentBill();
-        var b = documentBill();
+        var b = paidDocumentBill();
+        var collected = historicalPayment(a, "10.00");
         bills.createUpdate()
                 .set("customerId", "other-customer")
                 .where("id", b.getId())
@@ -130,7 +149,6 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                         i.remark(),
                         i.items());
         fixture.rejects(preparation.preview(project, i, NOW), 409);
-        var collected = historicalPayment(a, "10.00");
         fixture.rejects(
                 preparation.preview(
                         project,
@@ -156,7 +174,7 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                         .contextWrite(fixture.allowed())
                         .block(WAIT);
         assertNotEquals(initial.token(), preview(input).token());
-        assertEquals("MIXED", preview(input).issueScene());
+        assertEquals("AFTER_PAYMENT", preview(input).issueScene());
         fixture.rejects(preparation.preview(project, input, NOW.plusDays(4)), 409);
         var before = preview(input).token();
         bills.createUpdate().set("version", 99L).where("id", row.getId()).execute().block(WAIT);
@@ -284,9 +302,18 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
     @ImportAutoConfiguration(JacksonAutoConfiguration.class)
     static class Config {}
 
+    // HTTP 控制器使用系统时间，测试流水固定在 2024 年。
+    void allowHistoricalPaymentForHttp() {
+        ruleService.save(project, new DocumentRuleService.Input(
+                        null, "CUSTOM_DAYS", 36500, 0, "测试历史实收"))
+                .contextWrite(fixture.allowed())
+                .block(WAIT);
+    }
+
     @Test
     void previewHttpSeparatesInvoiceReceiptActionsAndNeverAcceptsSourceTaxOverrides() {
-        var bill = documentBill();
+        allowHistoricalPaymentForHttp();
+        var bill = paidDocumentBill();
         var invoiceController =
                 new org.jetlinks.pro.property.finance.web.InvoiceDocumentController(
                         preparation,
@@ -367,7 +394,6 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                 .exchange()
                 .expectStatus()
                 .isBadRequest();
-        historicalPayment(bill, "50.00");
         var receipt =
                 new DocumentIssueInput(
                         "RECEIPT", "company", input.buyer(), null, "只读预览", input.items(), "book");
@@ -388,7 +414,7 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
 
     @Test
     void differentialVoucherAndReadonlyReceiptRetainCompleteFrozenTax() {
-        var row = documentBill();
+        var row = paidDocumentBill();
         var voucher =
                 new DocumentIssueInput.DifferenceVoucher(
                         "10",
@@ -441,7 +467,6 @@ class DocumentPreparationPersistenceTest extends DocumentSourcePersistenceTest {
                         null,
                         "收据",
                         List.of(item("RECEIVABLE", row.getId(), "20")), "book");
-        historicalPayment(row, "20.00");
         assertEquals("RECEIPT", preview(receipt).documentType());
         assertEquals(
                 new BigDecimal("0.00"),

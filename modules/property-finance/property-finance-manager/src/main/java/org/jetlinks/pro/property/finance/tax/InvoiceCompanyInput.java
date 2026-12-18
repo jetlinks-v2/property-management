@@ -10,6 +10,8 @@ import java.util.List;
 @Getter
 @Setter
 public class InvoiceCompanyInput {
+    private String organizationId;
+
     private Long version;
     private String companyName;
     private String taxNumber;

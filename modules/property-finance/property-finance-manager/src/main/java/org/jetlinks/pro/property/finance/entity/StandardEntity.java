@@ -83,10 +83,10 @@ public class StandardEntity extends FinanceEntity {
     @Column(length = 20, nullable = false)
     private String settlementMethod;
 
-    @Column(length = 64, nullable = false)
+    @Column(length = 64)
     private String taxItemId;
 
-    @Column(length = 64, nullable = false)
+    @Column(length = 64)
     private String companyId;
 
     @Column(nullable = false)
@@ -116,6 +116,6 @@ public class StandardEntity extends FinanceEntity {
     private String variablesSnapshotJson;
 
     @JsonIgnore
-    @Column(length = 12000, nullable = false)
+    @Column(length = 12000)
     private String taxSnapshotJson;
 }

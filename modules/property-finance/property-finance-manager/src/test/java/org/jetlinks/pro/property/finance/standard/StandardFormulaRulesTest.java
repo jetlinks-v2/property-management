@@ -72,6 +72,28 @@ class StandardFormulaRulesTest {
         }
     }
 
+    @Test
+    void oneTimeSettlementRequiresCustomFormulaWithoutBillingMonths() {
+        var input = valid();
+        input.setSettlementMethod("ONCE");
+        input.setBillingMethod("CUSTOM");
+        input.setFormulaExpression("${STANDARD_PRICE}*${BILLING_AREA}");
+        assertEquals("ONCE", StandardRules.validate(input).getSettlementMethod());
+        input.setBillingMethod("AREA");
+        assertThrows(BusinessException.class, () -> StandardRules.validate(input));
+        input.setBillingMethod("CUSTOM");
+        input.setFormulaExpression(input.getFormulaExpression() + "*${PERIOD_MONTHS}");
+        assertThrows(BusinessException.class, () -> StandardRules.validate(input));
+        input.setFormulaExpression("${STANDARD_PRICE}+${ PERIOD_MONTHS }");
+        assertThrows(BusinessException.class, () -> StandardRules.validate(input));
+        input.setSettlementMethod("QUARTERLY");
+        assertEquals("QUARTERLY", StandardRules.validate(input).getSettlementMethod());
+        input.setSettlementMethod("ONCE");
+        input.setBillingMethod("WATER");
+        input.setFormulaExpression("${STANDARD_PRICE}*${WATER_USAGE}");
+        assertThrows(BusinessException.class, () -> StandardRules.validate(input));
+    }
+
     @Test void meterBuiltinsAreAvailableAndCannotMultiplyMonthsOrUseTheWrongEnergy() {
         assertTrue(VariableDefinition.SYSTEM.stream().anyMatch(v -> v.variableCode().equals("WATER_USAGE") && v.scopeType().equals("SYSTEM")));
         assertTrue(VariableDefinition.SYSTEM.stream().anyMatch(v -> v.variableCode().equals("ELECTRICITY_USAGE") && v.scopeType().equals("SYSTEM")));
@@ -189,8 +211,6 @@ class StandardFormulaRulesTest {
         input.setStandardCode("STD-01");
         input.setStandardName("物业费");
         input.setSubjectId("subject");
-        input.setCompanyId("company");
-        input.setTaxItemId("tax");
         input.setBillingMethod("AREA");
         input.setFormulaExpression("${STANDARD_PRICE}*${BILLING_AREA}*${PERIOD_MONTHS}");
         input.setFormulaDisplay("[费用_金额]=[收费标准_单价]*[计费面积]*[起止时间（月）]");

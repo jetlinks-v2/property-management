@@ -136,7 +136,7 @@ class FundsPersistenceTest {
     @Autowired FinancialPeriodTestSupport periods;
 
     @Test
-    void newAdvanceRequiresBothBillingDatesBeforePreviewOrDirectSubmission() {
+    void standardAdvanceRequiresBothBillingDatesBeforePreviewOrDirectSubmission() {
         var input = input("TOPUP", "20.01");
         input.setStartDate(null);
         input.setEndDate(null);
@@ -153,6 +153,44 @@ class FundsPersistenceTest {
         rejects(service.preview(project, input, DATE), 400);
         assertEquals(0, entries.createQuery().where("projectId", project).count().block(WAIT));
         assertEquals(0, accounts.createQuery().where("projectId", project).count().block(WAIT));
+    }
+
+    @Test
+    void subjectAdvanceWithoutPeriodCreditsTheSameBalance() {
+        var input = input("TOPUP", "35.50");
+        input.setStandardId(null);
+        input.setSubjectId(setting.subjectId);
+        input.setStartDate(null);
+        input.setEndDate(null);
+        var first = run(input);
+        assertNull(first.entry().getCalcStartDate());
+        assertNull(first.entry().getCalcEndDate());
+        var second = run(input);
+        assertEquals(first.account().getId(), second.account().getId());
+        money("71.00", second.account().getBalance());
+    }
+
+    @Test
+    void subjectCollectionsAccumulateAcrossPeriodsAndKeepDepositsSeparate() {
+        var input = input("TOPUP", "100.01");
+        input.setStandardId(null);
+        input.setSubjectId(setting.subjectId);
+        var first = run(input);
+        input.setAmount(new BigDecimal("29.99"));
+        input.setStartDate("2024-03-01");
+        input.setEndDate("2024-03-31");
+        var second = run(input);
+        assertEquals(first.account().getId(), second.account().getId());
+        money("130.00", second.account().getBalance());
+        assertEquals("2024-03-01", second.entry().getCalcStartDate());
+        input.setType("DEPOSIT");
+        input.setStartDate(null);
+        input.setEndDate(null);
+        var deposit = run(input);
+        assertNotEquals(first.account().getId(), deposit.account().getId());
+        money("29.99", deposit.account().getBalance());
+        money("59.98", run(input).account().getBalance());
+        money("130.00", accounts.findById(first.account().getId()).block(WAIT).getBalance());
     }
 
     @Test
@@ -242,7 +280,7 @@ class FundsPersistenceTest {
         var transfer = debit(paid.account(), "TRANSFER", "10.00");
         transfer.setTargetSpaceId("other-room");
         transfer.setTargetRelationshipId("link");
-        transfer.setTargetStandardId(setting.standardId);
+        transfer.setTargetSubjectId(setting.subjectId);
         transfer.setTargetType("ADVANCE");
         requests.add(request(transfer));
         var bill = fixture.bill("period-offset");
@@ -284,7 +322,7 @@ class FundsPersistenceTest {
         var transfer = debit(a, "TRANSFER", "30.00");
         transfer.setTargetSpaceId("other-room");
         transfer.setTargetRelationshipId("link");
-        transfer.setTargetStandardId(setting.standardId);
+        transfer.setTargetSubjectId(setting.subjectId);
         transfer.setTargetType("ADVANCE");
         var preview =
                 service.preview(project, transfer, DATE)
@@ -294,7 +332,9 @@ class FundsPersistenceTest {
         assertNotNull(preview.targetFullName());
         assertEquals(result.target().getFullName(), preview.targetFullName());
         assertEquals(result.target().getCustomerName(), preview.targetCustomerName());
-        assertEquals(result.target().getStandardName(), preview.targetStandardName());
+        assertEquals(result.target().getSubjectName(), preview.targetSubjectName());
+        assertEquals(setting.subjectId, result.target().getSubjectId());
+        assertTrue(result.target().getStandardId().isBlank());
         assertEquals("30.00", preview.targetBalance());
         money("80.00", result.account().getBalance());
         money("30.00", result.target().getBalance());
@@ -343,9 +383,49 @@ class FundsPersistenceTest {
         assertEquals(2, entries.createQuery().where("projectId", project).count().block(WAIT));
     }
 
+    @Autowired ReceivableService receivables;
+
+    @Test
+    void offsetFiltersCustomersAndCompaniesBeforeCountingAndPaging() {
+        var deposit = input("TOPUP", "200.00");
+        deposit.setStandardId(null);
+        deposit.setSubjectId(setting.subjectId);
+        var account = run(deposit).account();
+        var allowed = new ArrayList<String>();
+        for (int n = 0; n < 4; n++) {
+            var row = fixture.bill("offset-scope-" + n);
+            var snapshot = com.alibaba.fastjson.JSON.parseObject(row.getSnapshotJson());
+            snapshot.getJSONObject("standard").put("companyId", n == 0 ? "foreign" : "company");
+            var customers = n == 1 ? List.of(Map.of("customerId", "other"))
+                    : List.of(Map.of("customerId", "other"), Map.of("customerId", account.getCustomerId()));
+            snapshot.put("customers", customers);
+            bills.createUpdate().set("subjectId", setting.subjectId)
+                    .set("standardId", "different-" + n)
+                    .set("customerId", "other")
+                    .set("snapshotJson", snapshot.toJSONString())
+                    .set("calcStartDate", "2024-02-0" + (n + 1))
+                    .where("id", row.getId()).execute().block(WAIT);
+            if (n > 1) allowed.add(row.getId());
+        }
+        for (int page = 0; page < 2; page++) {
+            var query = new org.hswebframework.web.api.crud.entity.QueryParamEntity();
+            query.setPageSize(1);
+            query.setPageIndex(page);
+            query.toQuery().orderByAsc("calcStartDate");
+            var result = receivables.offsetBills(project, account, query)
+                    .contextWrite(fixture.allowed()).block(WAIT);
+            assertEquals(2, result.getTotal());
+            assertEquals(1, result.getData().size());
+            assertEquals(allowed.get(page), result.getData().get(0).getId());
+        }
+    }
+
     @Test
     void offsetUsesOneLedgerAndDoesNotCreateAnotherCashReceipt() {
-        var a = run(input("TOPUP", "80.00")).account();
+        var deposit = input("TOPUP", "80.00");
+        deposit.setStandardId(null);
+        deposit.setSubjectId(setting.subjectId);
+        var a = run(deposit).account();
         var bill = fixture.bill("offset");
         bill.setSubjectId(setting.subjectId);
         bills.createUpdate()
@@ -420,7 +500,7 @@ class FundsPersistenceTest {
         var i = debit(a, "TRANSFER", "4.00");
         i.setTargetSpaceId("other-room");
         i.setTargetRelationshipId("link");
-        i.setTargetStandardId(setting.standardId);
+        i.setTargetSubjectId(setting.subjectId);
         i.setTargetType("ADVANCE");
         var req = request(i);
         var constraint = "fund_test_" + UUID.randomUUID().toString().replace("-", "");

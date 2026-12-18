@@ -14,10 +14,11 @@ public final class FundRules {
 
     public static final Set<String> TYPES = Set.of("ADVANCE", "DEPOSIT");
 
-    /** 新预收款必须明确计费期间；已入账的旧请求仍按原指纹恢复。 */
+    /** 按科目预存不限定计费期间，按标准导入的预收款仍需提供起止日期。 */
     public static void validateNewCollection(FundsInput input) {
         if ("TOPUP".equals(input.getAction())
                 && "ADVANCE".equals(input.getType())
+                && !blank(input.getStandardId())
                 && (blank(input.getStartDate()) || blank(input.getEndDate())))
             throw error("fund_period_required", 400);
     }
@@ -49,6 +50,7 @@ public final class FundRules {
                         n(i.getTargetSpaceId()),
                         n(i.getTargetRelationshipId()),
                         n(i.getTargetStandardId()),
+                        n(i.getTargetSubjectId()),
                         n(i.getAttachmentFileId())))
             if (id.length() > 64) throw error("fund_invalid", 400);
         if (n(i.getAttachmentName()).length() > 255
@@ -68,8 +70,7 @@ public final class FundRules {
         if ("TOPUP".equals(i.getAction())) {
             if (blank(i.getSpaceId())
                     || blank(i.getRelationshipId())
-                    || (blank(i.getStandardId())
-                            && (!"DEPOSIT".equals(i.getType()) || blank(i.getSubjectId()))))
+                    || (blank(i.getStandardId()) && blank(i.getSubjectId())))
                 throw error("fund_invalid", 400);
         } else if (blank(i.getAccountId()) || i.getVersion() == null || i.getVersion() < 0)
             throw error("fund_invalid", 400);
@@ -81,7 +82,7 @@ public final class FundRules {
         if ("TRANSFER".equals(i.getAction())
                 && (blank(i.getTargetSpaceId())
                         || blank(i.getTargetRelationshipId())
-                        || blank(i.getTargetStandardId())
+                        || blank(i.getTargetSubjectId())
                         || !"ADVANCE".equals(i.getTargetType()))) throw error("fund_invalid", 400);
         if ("DEDUCT".equals(i.getAction())
                 && (!"DEPOSIT".equals(i.getType()) || blank(i.getTargetStandardId())))
@@ -146,8 +147,9 @@ public final class FundRules {
                                                         v.version(),
                                                         money(v.amount()).toPlainString()))
                                 .toList());
-        // 已持久化的旧请求指纹保持不变；科目押金的新字段必须参与幂等校验。
+        // 已持久化的旧请求指纹保持不变；收款科目必须参与幂等校验。
         if (!blank(i.getSubjectId())) fields.add(i.getSubjectId());
+        if (!blank(i.getTargetSubjectId())) fields.add("targetSubject:" + i.getTargetSubjectId());
         return JSON.toJSONString(fields);
     }
 

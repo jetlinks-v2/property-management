@@ -20,8 +20,10 @@ public class NaturalBillingPeriodService {
         String method = settlementMethod == null
                 ? ""
                 : settlementMethod.trim().toUpperCase(Locale.ROOT);
+        // 一次性应收以生效日为唯一账期，后续任务只刷新原账。
+        if ("ONCE".equals(method)) return List.of(new BillingPeriod(start, start));
         if (!"MONTHLY".equals(method) && !"QUARTERLY".equals(method)) {
-            throw new IllegalArgumentException("结算方式仅支持MONTHLY或QUARTERLY");
+            throw new IllegalArgumentException("结算方式仅支持MONTHLY、QUARTERLY或ONCE");
         }
 
         int monthsPerPeriod = "MONTHLY".equals(method) ? 1 : 3;

@@ -18,9 +18,6 @@ public class CarryForwardPlanInput {
     /** 保留既有数组契约，仅允许一个收费科目。 */
     private List<String> subjectIds;
 
-    /** 必填且仅允许一个收费标准，必须属于所选科目。 */
-    private List<String> standardIds;
-
     private String periodStart, periodEnd;
     private String frequency, executeDay, executeAt, zone;
     private Boolean enabled = true, includeLateFee = false;

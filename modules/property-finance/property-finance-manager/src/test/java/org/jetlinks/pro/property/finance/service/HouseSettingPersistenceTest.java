@@ -99,19 +99,19 @@ class HouseSettingPersistenceTest {
         relationId = UUID.randomUUID().toString();
         var subject = new SubjectEntity();
         subject.setId(subjectId);
-        subject.setCategoryId("category");
         subject.setCode("K" + subjectId.replace("-", "").substring(0, 16));
         subject.setName("物业费");
         subject.setNameKey(subjectId);
         subject.setFeeType("1");
         subject.setArrearsConfigId("arrears");
         subject.setEnabled(true);
-        subject.setAutoInvoice(false);
+        subject.setOrganizationId("a");
         StandardPersistenceTest.initialize(subject);
         subjectRows.insert(subject).block(WAIT);
         var issued = new ProjectSubjectEntity();
         issued.setId(relationId);
         issued.setProjectId(project);
+        issued.setCategoryId("category");
         issued.setSubjectId(subjectId);
         StandardPersistenceTest.initialize(issued);
         subjects.insert(issued).block(WAIT);
@@ -347,6 +347,49 @@ class HouseSettingPersistenceTest {
         var refreshedBill = bills.findById(bill.getId()).block(WAIT);
         assertEquals(new BigDecimal("85.04"), refreshedBill.getPeriodPrincipalAmount());
         assertEquals(new BigDecimal("85.04"), refreshedBill.getActualReceivableAmount());
+    }
+
+    @Test
+    void customFormulaChargesWithEnteredParkingAndSharedValues() {
+        standards.createUpdate()
+                .set("billingMethod", "CUSTOM")
+                .set("settlementMethod", "ONCE")
+                .set("formulaExpression", "${STANDARD_PRICE}*${PARKING_MINUTES}/60+${SHARED_AMOUNT}")
+                .set("formulaDisplay", "[费用_金额]=[收费标准_单价]*[停车时长（分钟）]/60+[本户分摊金额]")
+                .set("variablesSnapshotJson", """
+                        [{"variableCode":"STANDARD_PRICE","variableName":"收费标准_单价","enabled":true},
+                         {"variableCode":"PARKING_MINUTES","variableName":"停车时长（分钟）","enabled":true},
+                         {"variableCode":"SHARED_AMOUNT","variableName":"本户分摊金额","enabled":true}]
+                        """)
+                .where("id", standardId).execute().block(WAIT);
+        var request = input("custom", "2024-02-10", null);
+        request.setVariableValues(Map.of("PARKING_MINUTES", "120", "SHARED_AMOUNT", "5.60"));
+        var saved = createApproved(project, request, DATE).contextWrite(allowed()).block(WAIT);
+        var bill = bills.createQuery().where("settingId", saved.setting().getId()).fetchOne().block(WAIT);
+        assertEquals(new BigDecimal("8.06"), bill.getActualReceivableAmount());
+    }
+
+    @Test
+    void onceBillsFullAmountOnStartDateAndNeverRepeats() {
+        standards.createUpdate()
+                .set("billingMethod", "CUSTOM")
+                .set("settlementMethod", "ONCE")
+                .set("formulaExpression", "${STANDARD_PRICE}*${BILLING_AREA}")
+                .set("formulaDisplay", "[费用_金额]=[收费标准_单价]*[计费面积]")
+                .where("id", standardId).execute().block(WAIT);
+        var saved = createApproved(project, input("once", "2024-02-10", null), DATE)
+                .contextWrite(allowed()).block(WAIT);
+        assertEquals(1, saved.generated());
+        var id = saved.setting().getId();
+        generation.generate(project, id, DATE.plusMonths(4)).contextWrite(allowed()).block(WAIT);
+        var all = bills.createQuery().where("settingId", id).fetch().collectList().block(WAIT);
+        assertEquals(1, all.size());
+        var bill = all.get(0);
+        assertEquals("2024-02-10", bill.getCalcStartDate());
+        assertEquals("2024-02-10", bill.getCalcEndDate());
+        assertEquals("2024-02-10", bill.getReceivableDate());
+        assertEquals("2024-02-10", bill.getDueDate());
+        assertEquals(new BigDecimal("123.31"), bill.getActualReceivableAmount());
     }
 
     @Test
@@ -2533,13 +2576,12 @@ class HouseSettingPersistenceTest {
                             var other = new SubjectEntity();
                             other.setId(UUID.randomUUID().toString());
                             StandardPersistenceTest.initialize(other);
-                            other.setCategoryId(other.getId());
                             other.setCode("K" + other.getId().replace("-", "").substring(0, 16));
                             other.setName("物业费");
                             other.setNameKey(other.getId());
                             other.setFeeType("1");
                             other.setEnabled(true);
-                            other.setAutoInvoice(false);
+                            other.setOrganizationId("a");
                             other.setArrearsConfigId("arrears");
                             return subjectRows.insert(other);
                         })

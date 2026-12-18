@@ -69,7 +69,7 @@ class MonthClosingFundPreparationPersistenceTest extends HandoverFundPersistence
         var transfer = fixture.debit(a, "TRANSFER", "30");
         transfer.setTargetSpaceId("other-room");
         transfer.setTargetRelationshipId("link");
-        transfer.setTargetStandardId(fixture.setting.standardId);
+        transfer.setTargetSubjectId(fixture.setting.subjectId);
         transfer.setTargetType("ADVANCE");
         fixture.run(transfer);
         var result = prepare();

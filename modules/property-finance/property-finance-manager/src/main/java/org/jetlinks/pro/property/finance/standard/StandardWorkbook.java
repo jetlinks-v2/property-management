@@ -16,7 +16,7 @@ public final class StandardWorkbook {
             var sheet = workbook.createSheet("收费标准");
             String[] titles = {
                 "标准编码", "标准名称", "收费科目", "计费方式", "计费公式", "单价", "计算精度", "尾数处理", "结算方式", "生效开始",
-                "生效结束", "有效状态", "税目", "开票公司", "备注", "启用逾期收费", "逾期计算方式", "逾期金额或比例", "逾期周期", "逾期基数"
+                "生效结束", "有效状态", "备注", "启用逾期收费", "逾期计算方式", "逾期金额或比例", "逾期周期", "逾期基数"
             };
             var header = sheet.createRow(0);
             for (int i = 0; i < titles.length; i++) {
@@ -39,8 +39,6 @@ public final class StandardWorkbook {
                     standard.getExecuteDate(),
                     standard.getCancelDate(),
                     label("effectiveStatuses", standard.getEffectiveStatus()),
-                    standard.getTaxSnapshot().get("goodsName"),
-                    standard.getTaxSnapshot().get("companyName"),
                     standard.getRemark(),
                     Integer.valueOf(1).equals(standard.getIsDelay()) ? "是" : "否",
                     label("delayCalcForms", standard.getDelayCalcForm()),

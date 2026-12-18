@@ -116,20 +116,26 @@ public class CarryForwardRunStore {
                             var input =
                                     JSON.parseObject(
                                             run.getConfigJson(), CarryForwardPlanInput.class);
-                            // 恢复旧批次也必须校验范围，未选或多选标准不能退化为科目内全部账单。
-                            CarryForwardRules.validate(input);
-                            var q =
-                                    bills.createQuery()
-                                            .setParam(page(size))
+                    // 旧批次的范围不能在恢复时扩大。
+                    if (JSON.parseObject(run.getConfigJson()).containsKey("standardIds"))
+                        return Mono.error(error("carry_plan_invalid", 400));
+                    CarryForwardRules.validate(input);
+                    var query = page(size, "calcStartDate", "id");
+                    var q = bills.createQuery()
+                            .setParam(query)
                                             .where("projectId", run.getProjectId())
                                             .and("deleted", false)
                                             .in("subjectId", input.getSubjectIds())
-                                            .in("standardId", input.getStandardIds())
                                             .gte("calcStartDate", input.getPeriodStart())
                                             .lte("calcEndDate", input.getPeriodEnd())
                                             .lte("createTime", run.getCreateTime())
                                             .gt("arrears", java.math.BigDecimal.ZERO);
-                            if (run.getCursorId() != null) q.gt("id", run.getCursorId());
+                    if (run.getCursorId() != null) {
+                        var start = run.getCursorStartDate();
+                        if (start == null) return Mono.error(error("carry_plan_invalid", 400));
+                        q.nest().nest().is("calcStartDate", start).gt("id", run.getCursorId())
+                                .end().or().gt("calcStartDate", start).end();
+                    }
                             return q.fetch()
                                     .collectList()
                                     .flatMap(
@@ -142,13 +148,8 @@ public class CarryForwardRunStore {
                                                 return works.insertBatch(Mono.just(candidates))
                                                         .then(
                                                                 runs.createUpdate()
-                                                                        .set(
-                                                                                "cursorId",
-                                                                                rows.get(
-                                                                                                rows
-                                                                                                                .size()
-                                                                                                        - 1)
-                                                                                        .getId())
+                                                        .set("cursorStartDate", rows.get(rows.size() - 1).getCalcStartDate())
+                                                        .set("cursorId", rows.get(rows.size() - 1).getId())
                                                                         .where("id", id)
                                                                         .and("leaseOwner", owner)
                                                                         .execute())
@@ -160,7 +161,7 @@ public class CarryForwardRunStore {
 
     Mono<List<CarryForwardWorkEntity>> pending(String run, int size) {
         return works.createQuery()
-                .setParam(page(size))
+                .setParam(page(size, "calcStartDate", "receivableId"))
                 .where("runId", run)
                 .and("status", "PENDING")
                 .fetch()
@@ -413,6 +414,7 @@ public class CarryForwardRunStore {
         w.setProjectId(run.getProjectId());
         w.setRunId(run.getId());
         w.setReceivableId(row.getId());
+        w.setCalcStartDate(row.getCalcStartDate());
         w.setSpaceId(row.getSpaceId());
         w.setFullName(row.getFullName());
         w.setStatus("PENDING");
@@ -425,12 +427,13 @@ public class CarryForwardRunStore {
                 .toString();
     }
 
-    private static QueryParamEntity page(int size) {
+    private static QueryParamEntity page(int size, String... order) {
         var q = new QueryParamEntity();
         q.setPaging(true);
         q.setPageIndex(0);
         q.setPageSize(size);
-        q.toQuery().orderByAsc("id");
+        if (order.length == 0) q.toQuery().orderByAsc("id");
+        for (String column : order) q.toQuery().orderByAsc(column);
         return q;
     }
 }

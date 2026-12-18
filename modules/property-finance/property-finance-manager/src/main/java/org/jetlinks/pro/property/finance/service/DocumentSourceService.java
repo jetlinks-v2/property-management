@@ -35,6 +35,7 @@ public class DocumentSourceService {
     private final ReactiveRepository<FundEntryEntity, String> fundEntries;
     private final ReactiveRepository<FundAccountEntity, String> fundAccounts;
     private final ReactiveRepository<FundCreditEntity, String> fundCredits;
+    private final ReactiveRepository<FinanceCompanyEntity, String> companies;
 
     Mono<List<Source>> load(String project, List<Reference> references, boolean lock) {
         return scope.project(project, CrudAssetPermission.save)
@@ -379,12 +380,7 @@ public class DocumentSourceService {
                                                                             error(
                                                                                     "document_source_snapshot_invalid",
                                                                                     409)))
-                                                            .map(
-                                                                    credit ->
-                                                                            fundSource(
-                                                                                    key, entry,
-                                                                                    account,
-                                                                                    credit)));
+                                                            .flatMap(credit -> fundSource(key, entry, account, credit)));
                         });
     }
 
@@ -431,15 +427,33 @@ public class DocumentSourceService {
                 .then();
     }
 
-    private Source fundSource(
+    private Mono<Source> fundSource(
             CanonicalSource key,
             FundEntryEntity entry,
             FundAccountEntity account,
             FundCreditEntity credit) {
+        var snapshot = JSON.parseObject(entry.getDocumentSnapshotJson());
+        if (snapshot != null && snapshot.getJSONObject("subject") != null
+                && !snapshot.containsKey("standard")) {
+            String subjectId = text(snapshot.getJSONObject("subject").getString("id"));
+            // 按科目存入没有收费标准和税目，仅用于实收收据。旧存入从原公司补取税号。
+            return Mono.justOrEmpty(snapshot.getString("sellerTaxNum"))
+                    .filter(value -> !value.isBlank())
+                    .switchIfEmpty(Mono.defer(() -> companies.findById(entry.getCompanyId())
+                            .mapNotNull(FinanceCompanyEntity::getTaxNumber)))
+                    .switchIfEmpty(Mono.error(error("document_source_snapshot_invalid", 409)))
+                    .map(number -> new Tax(entry.getCompanyId(), text(entry.getCompanyName()),
+                            text(number), null, entry.getSubjectName(), null, "0", 1,
+                            entry.getDocumentSnapshotJson()))
+                    .map(tax -> fundRow(key, entry, account, credit, subjectId, null, tax));
+        }
         var standard = frozenStandard(entry.getDocumentSnapshotJson());
-        var tax = tax(standard);
-        text(standard.getId());
-        text(standard.getSubjectId());
+        return Mono.just(fundRow(key, entry, account, credit, text(standard.getSubjectId()),
+                text(standard.getId()), tax(standard)));
+    }
+
+    private Source fundRow(CanonicalSource key, FundEntryEntity entry, FundAccountEntity account,
+            FundCreditEntity credit, String subjectId, String standardId, Tax tax) {
         String type, customer;
         try {
             var snapshot = JSON.parseObject(entry.getDocumentSnapshotJson());
@@ -456,7 +470,7 @@ public class DocumentSourceService {
                 || !entry.getSpaceId().equals(account.getSpaceId())
                 || !entry.getCompanyId().equals(account.getCompanyId())
                 || !entry.getCompanyId().equals(tax.companyId())
-                || !standard.getSubjectId().equals(account.getSubjectId())
+                || !subjectId.equals(account.getSubjectId())
                 || amount.compareTo(nonnegative(credit.getOriginalAmount())) != 0
                 || occupied.compareTo(amount) > 0
                 || occupied.compareTo(nonnegative(account.getInvoiceOccupiedAmount())) > 0)
@@ -477,9 +491,9 @@ public class DocumentSourceService {
                 entry.getFullName(),
                 customer,
                 entry.getCustomerName(),
-                standard.getSubjectId(),
+                subjectId,
                 entry.getSubjectName(),
-                standard.getId(),
+                standardId,
                 entry.getStandardName(),
                 null,
                 null,
@@ -689,19 +703,21 @@ public class DocumentSourceService {
             List<PaymentAllocationEntity> paymentLines,
             String snapshotJson,
             FundSource fund) {
-        BigDecimal paidFor(String type) {
-            if (!"RECEIPT".equals(type) || fund != null) return paidAmount;
-            return receiptPaid(paymentLines).min(paidAmount);
+        BigDecimal collectedAmount() {
+            return fund != null ? paidAmount : receiptPaid(paymentLines).min(paidAmount);
         }
 
-        BigDecimal availableFor(String type) {
-            if (!"RECEIPT".equals(type)) return availableAmount;
-            return paidFor(type).min(allowedAmount).subtract(occupiedAmount)
+        BigDecimal issuableAmount() {
+            return issuableAmount(BigDecimal.ZERO);
+        }
+
+        BigDecimal issuableAmount(BigDecimal released) {
+            return collectedAmount().min(allowedAmount).subtract(occupiedAmount).add(released)
                     .max(BigDecimal.ZERO).setScale(2);
         }
     }
 
-    // 预收款和押金冲抵不产生新到账。退款中的金额也不能再次出具收据。
+    // 预收款和押金冲抵不产生新到账，已退款和退款中的金额均不可开票。
     static BigDecimal receiptPaid(List<PaymentAllocationEntity> lines) {
         return lines.stream()
                 .filter(line -> org.jetlinks.pro.property.finance.payment.PaymentRules

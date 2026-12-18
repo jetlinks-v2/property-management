@@ -29,6 +29,9 @@ public class CarryForwardWorkEntity extends FinanceEntity {
     @Column(length = 64, nullable = false)
     private String receivableId;
 
+
+    @Column(length = 10)
+    private String calcStartDate;
     @Column(length = 64, nullable = false)
     private String spaceId;
 

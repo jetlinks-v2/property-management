@@ -108,13 +108,6 @@ public class StandardController {
         return service.options(projectId);
     }
 
-    @PostMapping("/tax-options/_query")
-    @ResourceAction(id = "query", name = "查询")
-    public Mono<PagerResult<TaxItemEntity>> taxOptions(
-            @PathVariable String projectId, @RequestBody QueryParamEntity query) {
-        return service.taxOptions(projectId, query);
-    }
-
     @PostMapping("/formula/_validate")
     @ResourceAction(id = "query", name = "查询")
     public Mono<StandardRules.FormulaResult> formula(

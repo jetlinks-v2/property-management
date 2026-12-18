@@ -51,6 +51,10 @@ public class CarryForwardRunEntity extends FinanceEntity {
     private String cursorId;
 
     @JsonIgnore
+    @Column(length = 10)
+    private String cursorStartDate;
+
+    @JsonIgnore
     @Column(length = 64)
     private String leaseOwner;
 

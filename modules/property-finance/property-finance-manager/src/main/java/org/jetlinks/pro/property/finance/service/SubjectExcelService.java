@@ -17,10 +17,10 @@ import org.hswebframework.web.crud.query.QueryHelper;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.property.base.dictionary.PropertyDictionaryOption;
 import org.jetlinks.pro.property.finance.entity.ArrearsConfigEntity;
-import org.jetlinks.pro.property.finance.entity.SubjectCategoryEntity;
 import org.jetlinks.pro.property.finance.entity.SubjectEntity;
 import org.jetlinks.pro.property.finance.entity.SubjectImportEntity;
 import org.jetlinks.pro.property.finance.subject.SubjectInput;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.codec.multipart.FilePart;
@@ -40,12 +40,12 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SubjectExcelService {
     private static final List<String> HEADERS =
-            List.of("收费目录完整路径", "收费科目名称", "费用类型", "是否生效", "是否自动开票", "欠费通知等级", "备注");
+            List.of("收费科目名称", "费用类型", "是否生效", "欠费通知等级", "备注");
     private static final int MAX_ROWS = 500;
     private static final int MAX_BYTES = 10 * 1024 * 1024;
     private final FinanceScope scope;
-    private final SubjectCategoryService categories;
     private final SubjectService subjects;
+    private final SubjectCategoryService categories;
     private final ArrearsService arrears;
     private final SubjectDictionaryService dictionaries;
     private final ReactiveRepository<SubjectEntity, String> subjectRows;
@@ -60,64 +60,66 @@ public class SubjectExcelService {
                                         .subscribeOn(Schedulers.boundedElastic()));
     }
 
-    public Mono<ImportResult> importFile(FilePart file) {
-        return scope.authenticated()
-                .flatMap(
-                        auth ->
-                                Mono.defer(
-                                        () -> {
-                                            var record = new SubjectImportEntity();
-                                            record.setId(UUID.randomUUID().toString());
-                                            init(record, auth);
-                                            var filename = file == null ? "" : file.filename();
-                                            record.setFileName(
-                                                    filename.substring(
-                                                            0, Math.min(255, filename.length())));
-                                            record.setStatus("PROCESSING");
-                                            record.setSuccessCount(0);
-                                            record.setErrorCount(0);
-                                            // 批次先独立提交；失败记录不能随科目事务回滚。
-                                            return records.insert(record)
-                                                    .then(read(file))
-                                                    .flatMap(
-                                                            bytes ->
-                                                                    references()
-                                                                            .flatMap(
-                                                                                    references ->
-                                                                                            Mono
-                                                                                                    .fromCallable(
-                                                                                                            () ->
-                                                                                                                    parse(
-                                                                                                                            bytes,
-                                                                                                                            references))
-                                                                                                    .subscribeOn(
-                                                                                                            Schedulers
-                                                                                                                    .boundedElastic())))
-                                                    .flatMap(
-                                                            rows ->
-                                                                    records.createUpdate()
-                                                                            .set(
-                                                                                    "totalCount",
-                                                                                    rows.size())
-                                                                            .where(
-                                                                                    "id",
-                                                                                    record.getId())
-                                                                            .execute()
-                                                                            .then(
-                                                                                    apply(
-                                                                                            record,
-                                                                                            rows,
-                                                                                            auth)))
-                                                    .onErrorResume(
-                                                            failure ->
-                                                                    failed(record, failure, auth)
-                                                                            .then(
-                                                                                    Mono.error(
-                                                                                            failure)));
-                                        }));
+    public Mono<ImportResult> importFile(String organizationId, FilePart file) {
+        return scope.organization(organizationId, CrudAssetPermission.save)
+                .then(importBatch(organizationId, null, file));
     }
 
-    private Mono<byte[]> read(FilePart file) {
+    public Mono<byte[]> categoryTemplate(String projectId) {
+        return scope.project(projectId, CrudAssetPermission.save)
+                .thenMany(categories.list(projectId)).collectList()
+                .flatMap(rows -> Mono.fromCallable(() -> CategoryWorkbook.template(rows))
+                        .subscribeOn(Schedulers.boundedElastic()));
+    }
+
+    public Mono<ImportResult> importCategories(String projectId, FilePart file) {
+        return scope.project(projectId, CrudAssetPermission.save)
+                .then(importBatch(null, projectId, file));
+    }
+
+    private Mono<ImportResult> importBatch(String organizationId, String projectId, FilePart file) {
+        return scope.authenticated().flatMap(auth -> {
+            var record = new SubjectImportEntity();
+            record.setOrganizationId(organizationId);
+            record.setProjectId(projectId);
+            record.setId(UUID.randomUUID().toString());
+            init(record, auth);
+            var filename = file == null ? "" : file.filename();
+            record.setFileName(filename.substring(0, Math.min(255, filename.length())));
+            record.setStatus("PROCESSING");
+            record.setSuccessCount(0);
+            record.setErrorCount(0);
+            // 失败记录独立于业务写入事务。
+            return records.insert(record).then(read(file, projectId != null)).flatMap(bytes -> {
+                if (projectId != null) {
+                    return Mono.fromCallable(() -> CategoryWorkbook.parse(bytes))
+                            .subscribeOn(Schedulers.boundedElastic())
+                            .flatMap(rows -> countRows(record, rows.size())
+                                    .then(categories.importPaths(projectId, rows))
+                                    .flatMap(count -> complete(record, auth, rows.size(), count))
+                                    .as(TransactionalOperator.create(transactionManager)::transactional));
+                }
+                return references().flatMap(refs -> Mono.fromCallable(() -> parse(bytes, refs))
+                                .subscribeOn(Schedulers.boundedElastic()))
+                        .doOnNext(rows -> rows.forEach(row -> row.input().setOrganizationId(organizationId)))
+                        .flatMap(rows -> countRows(record, rows.size()).then(apply(record, rows, auth)));
+            }).onErrorResume(failure -> failed(record, failure, auth).then(Mono.error(failure)));
+        });
+    }
+
+    private Mono<Void> countRows(SubjectImportEntity record, int total) {
+        return records.createUpdate().set("totalCount", total).where("id", record.getId()).execute().then();
+    }
+
+    private Mono<ImportResult> complete(SubjectImportEntity record, Authentication auth, int total, int created) {
+        return audit(records.createUpdate(), auth, 0)
+                .set("status", "SUCCESS").set("totalCount", total).set("successCount", total)
+                .set("errorCount", 0).set("finishTime", System.currentTimeMillis())
+                .where("id", record.getId()).execute().thenReturn(new ImportResult(record.getId(), created));
+    }
+
+    private Mono<byte[]> read(FilePart file, boolean directory) {
+        String invalid = directory ? "category_excel_invalid" : "subject_excel_invalid";
         return Mono.defer(
                 () -> {
                     if (file == null
@@ -125,9 +127,9 @@ public class SubjectExcelService {
                             || !file.filename()
                                     .toLowerCase(Locale.ROOT)
                                     .matches(".*\\.(xlsx|xls)$"))
-                        return Mono.error(error("subject_excel_invalid", 400));
+                        return Mono.error(error(invalid, 400));
                     return DataBufferUtils.join(file.content(), MAX_BYTES)
-                            .switchIfEmpty(Mono.error(error("subject_excel_invalid", 400)))
+                            .switchIfEmpty(Mono.error(error(invalid, 400)))
                             .map(
                                     buffer -> {
                                         try {
@@ -140,7 +142,7 @@ public class SubjectExcelService {
                                     })
                             .onErrorMap(
                                     DataBufferLimitException.class,
-                                    failure -> error("subject_excel_invalid", 400));
+                                    failure -> error(invalid, 400));
                 });
     }
 
@@ -177,16 +179,7 @@ public class SubjectExcelService {
                                                                                 .resolveMessage(
                                                                                         "error.property_finance_subject_import_failed",
                                                                                         "error.property_finance_subject_import_failed"))))
-                .then(
-                        audit(records.createUpdate(), auth, 0)
-                                .set("status", "SUCCESS")
-                                .set("totalCount", rows.size())
-                                .set("successCount", rows.size())
-                                .set("errorCount", 0)
-                                .set("finishTime", System.currentTimeMillis())
-                                .where("id", record.getId())
-                                .execute())
-                .thenReturn(new ImportResult(record.getId(), rows.size()))
+                .then(complete(record, auth, rows.size(), rows.size()))
                 .as(TransactionalOperator.create(transactionManager)::transactional);
     }
 
@@ -222,15 +215,20 @@ public class SubjectExcelService {
         return update.where("id", record.getId()).execute().then();
     }
 
-    public Mono<PagerResult<SubjectImportEntity>> records(QueryParamEntity input) {
-        return scope.authenticated()
-                .flatMap(
-                        auth -> {
-                            var query = SubjectService.page(input);
-                            query.toNestQuery(nested -> nested.and("deleted", false));
-                            query.toQuery().orderByDesc("createTime");
-                            return QueryHelper.queryPager(query, records::createQuery);
-                        });
+    public Mono<PagerResult<SubjectImportEntity>> records(String organizationId, QueryParamEntity input) {
+        return scope.organization(organizationId, CrudAssetPermission.read)
+                .then(history("organizationId", organizationId, input));
+    }
+
+    public Mono<PagerResult<SubjectImportEntity>> categoryRecords(String projectId, QueryParamEntity input) {
+        return scope.project(projectId, CrudAssetPermission.read).then(history("projectId", projectId, input));
+    }
+
+    private Mono<PagerResult<SubjectImportEntity>> history(String field, String target, QueryParamEntity input) {
+        var query = SubjectService.page(input);
+        query.toNestQuery(nested -> nested.and("deleted", false).and(field, target));
+        query.toQuery().orderByDesc("createTime");
+        return QueryHelper.queryPager(query, records::createQuery);
     }
 
     private Mono<Void> validateExisting(List<ImportRow> rows) {
@@ -239,7 +237,7 @@ public class SubjectExcelService {
                         row ->
                                 subjectRows
                                         .createQuery()
-                                        .where("categoryId", row.input().getCategoryId())
+                                        .where("organizationId", row.input().getOrganizationId())
                                         .and("nameKey", row.input().getName())
                                         .and("deleted", false)
                                         .count()
@@ -250,7 +248,7 @@ public class SubjectExcelService {
                                                                 : Mono.error(
                                                                         rowError(
                                                                                 row.number(),
-                                                                                HEADERS.get(1)))))
+                                                                                HEADERS.get(0)))))
                 .then();
     }
 
@@ -258,10 +256,9 @@ public class SubjectExcelService {
         return scope.authenticated()
                 .then(
                         Mono.zip(
-                                categories.list().collectList(),
                                 arrears.options().collectList(),
                                 dictionaries.options("charge-item-in-type")))
-                .map(tuple -> new References(tuple.getT1(), tuple.getT2(), tuple.getT3()));
+                .map(tuple -> new References(tuple.getT1(), tuple.getT2()));
     }
 
     private static byte[] template(References references) throws IOException {
@@ -285,16 +282,14 @@ public class SubjectExcelService {
             var reference = workbook.createSheet("选项参考");
             var values =
                     List.of(
-                            paths(references.categories()).keySet().stream().sorted().toList(),
                             references.types().stream()
                                     .map(PropertyDictionaryOption::text)
                                     .toList(),
                             List.of("是", "否"),
-                            List.of("是", "否"),
                             references.configs().stream()
                                     .map(ArrearsConfigEntity::getName)
                                     .toList());
-            var columns = List.of(0, 2, 3, 4, 5);
+            var columns = List.of(1, 2, 3);
             for (int index = 0; index < values.size(); index++) {
                 var list = values.get(index);
                 if (list.isEmpty()) continue;
@@ -320,7 +315,7 @@ public class SubjectExcelService {
             var guide = workbook.createSheet("填写说明");
             guide.createRow(0)
                     .createCell(0)
-                    .setCellValue("最多500行。选择已有收费目录完整路径、费用类型与欠费通知等级；是/否必填。编码由系统生成。任何一行错误整批不保存。");
+                    .setCellValue("最多500行。请选择费用类型、是否生效和欠费通知等级。下发时再选择项目目录。编码由系统生成。任何一行错误整批不保存。");
             guide.setColumnWidth(0, 110 * 256);
             workbook.write(output);
             return output.toByteArray();
@@ -336,21 +331,17 @@ public class SubjectExcelService {
             for (int column = 0; column < HEADERS.size(); column++)
                 if (!HEADERS.get(column).equals(text(sheet.getRow(0), column, 1)))
                     throw error("subject_excel_invalid", 400);
-            var paths = paths(references.categories());
             var result = new ArrayList<ImportRow>();
             var names = new HashSet<String>();
             for (int index = 1; index <= sheet.getLastRowNum(); index++) {
                 var row = sheet.getRow(index);
                 int number = index + 1;
                 var input = new SubjectInput();
-                var category = paths.get(text(row, 0, number));
-                if (category == null) throw rowError(number, HEADERS.get(0));
-                input.setCategoryId(category);
-                var name = text(row, 1, number);
-                if (name.isBlank() || name.length() > 100 || !names.add(category + "/" + name))
-                    throw rowError(number, HEADERS.get(1));
+                var name = text(row, 0, number);
+                if (name.isBlank() || name.length() > 100 || !names.add(name))
+                    throw rowError(number, HEADERS.get(0));
                 input.setName(name);
-                String fee = text(row, 2, number);
+                String fee = text(row, 1, number);
                 var matchingTypes =
                         references.types().stream()
                                 .filter(
@@ -358,19 +349,18 @@ public class SubjectExcelService {
                                                 option.text().equals(fee)
                                                         || option.value().equals(fee))
                                 .toList();
-                if (matchingTypes.size() != 1) throw rowError(number, HEADERS.get(2));
+                if (matchingTypes.size() != 1) throw rowError(number, HEADERS.get(1));
                 input.setFeeType(matchingTypes.get(0).value());
-                input.setEnabled(flag(text(row, 3, number), number, 3));
-                input.setAutoInvoice(flag(text(row, 4, number), number, 4));
-                String config = text(row, 5, number);
+                input.setEnabled(flag(text(row, 2, number), number, 2));
+                String config = text(row, 3, number);
                 input.setArrearsConfigId(
                         references.configs().stream()
                                 .filter(option -> option.getName().equals(config))
                                 .map(ArrearsConfigEntity::getId)
                                 .findFirst()
-                                .orElseThrow(() -> rowError(number, HEADERS.get(5))));
-                var remark = text(row, 6, number);
-                if (remark.length() > 250) throw rowError(number, HEADERS.get(6));
+                                .orElseThrow(() -> rowError(number, HEADERS.get(3))));
+                var remark = text(row, 4, number);
+                if (remark.length() > 250) throw rowError(number, HEADERS.get(4));
                 input.setRemark(remark);
                 if (row.getLastCellNum() > HEADERS.size())
                     for (int column = HEADERS.size(); column < row.getLastCellNum(); column++)
@@ -399,7 +389,7 @@ public class SubjectExcelService {
         }
     }
 
-    private static String text(Row row, int column, int number) {
+    static String text(Row row, int column, int number) {
         if (row == null) throw rowError(number, HEADERS.get(Math.min(column, HEADERS.size() - 1)));
         var cell = row.getCell(column);
         if (cell == null) return "";
@@ -414,27 +404,7 @@ public class SubjectExcelService {
         throw rowError(row, HEADERS.get(column));
     }
 
-    private static Map<String, String> paths(List<SubjectCategoryEntity> categories) {
-        var rows = new HashMap<String, SubjectCategoryEntity>();
-        for (var category : categories) rows.put(category.getId(), category);
-        var result = new LinkedHashMap<String, String>();
-        for (var category : categories) {
-            var parts = new ArrayDeque<String>();
-            var current = category;
-            var seen = new HashSet<String>();
-            while (current != null) {
-                if (!seen.add(current.getId())) throw error("subject_excel_invalid", 400);
-                parts.addFirst(current.getName());
-                current = rows.get(current.getParentId());
-            }
-            var path = String.join("/", parts);
-            if (result.put(path, category.getId()) != null)
-                throw error("subject_excel_invalid", 400);
-        }
-        return result;
-    }
-
-    private static BusinessException rowError(int number, String field) {
+    static BusinessException rowError(int number, String field) {
         return new BusinessException.NoStackTrace(
                 "error.property_finance_subject_excel_row",
                 "error.property_finance_subject_excel_row",
@@ -447,7 +417,6 @@ public class SubjectExcelService {
     }
 
     private record References(
-            List<SubjectCategoryEntity> categories,
             List<ArrearsConfigEntity> configs,
             List<PropertyDictionaryOption> types) {}
 

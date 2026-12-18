@@ -11,6 +11,12 @@ import javax.persistence.Table;
 @Setter
 @Table(name = "pm_fin_subject_import")
 public class SubjectImportEntity extends FinanceEntity {
+    @Column(length = 64)
+    private String organizationId;
+
+    @Column(length = 64)
+    private String projectId;
+
     @Column(length = 255, nullable = false)
     private String fileName;
 

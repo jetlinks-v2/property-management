@@ -4,6 +4,9 @@ import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
 import lombok.RequiredArgsConstructor;
+import com.alibaba.fastjson.JSON;
+import org.springframework.beans.BeanWrapperImpl;
+import org.jetlinks.pro.property.finance.tax.TaxItemRules;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.PagerResult;
@@ -36,58 +39,28 @@ public class ProjectSubjectService {
     public Mono<PagerResult<Row>> query(
             String projectId, QueryParamEntity input, String categoryId) {
         return scope.project(projectId, CrudAssetPermission.read)
-                .thenMany(
-                        relations
-                                .createQuery()
-                                .where("projectId", projectId)
-                                .and("deleted", false)
-                                .fetch())
+                .then(categories.descendants(projectId, categoryId))
+                .flatMapMany(ids -> {
+                    var query = relations.createQuery().where("projectId", projectId).and("deleted", false);
+                    if (!ids.isEmpty()) query.in("categoryId", ids);
+                    return query.fetch();
+                })
                 .collectMap(ProjectSubjectEntity::getSubjectId)
-                .flatMap(
-                        map ->
-                                categories
-                                        .descendants(categoryId)
-                                        .flatMap(
-                                                ids -> {
-                                                    var query = SubjectService.page(input);
-                                                    query.toNestQuery(
-                                                            nested -> {
-                                                                nested.and("deleted", false)
-                                                                        .and(
-                                                                                "id",
-                                                                                "in",
-                                                                                map.isEmpty()
-                                                                                        ? List.of(
-                                                                                                "__none__")
-                                                                                        : map
-                                                                                                .keySet());
-                                                                if (!ids.isEmpty())
-                                                                    nested.and(
-                                                                            "categoryId",
-                                                                            "in",
-                                                                            ids);
-                                                            });
-                                                    return QueryHelper.queryPager(
-                                                                    query,
-                                                                    subjectRepository::createQuery)
-                                                            .map(
-                                                                    page ->
-                                                                            PagerResult.of(
-                                                                                    page.getTotal(),
-                                                                                    page
-                                                                                            .getData()
-                                                                                            .stream()
-                                                                                            .map(
-                                                                                                    subject ->
-                                                                                                            new Row(
-                                                                                                                    map
-                                                                                                                            .get(
-                                                                                                                                    subject
-                                                                                                                                            .getId()),
-                                                                                                                    subject))
-                                                                                            .toList(),
-                                                                                    query));
-                                                }));
+                .flatMap(map -> {
+                    var query = SubjectService.page(input);
+                    if (map.isEmpty()) return Mono.just(PagerResult.of(0, List.<Row>of(), query));
+                    query.toNestQuery(nested -> nested.and("deleted", false).and("id", "in", map.keySet()));
+                    return QueryHelper.queryPager(query, subjectRepository::createQuery)
+                            .map(page -> PagerResult.of(page.getTotal(), page.getData().stream()
+                                    .map(subject -> new Row(map.get(subject.getId()), subject)).toList(), query));
+                });
+    }
+
+    public Mono<Options> options(String projectId) {
+        return categories.list(projectId).collectList()
+                .flatMap(rows -> relations.createQuery().where("projectId", projectId).and("deleted", false)
+                        .fetch().map(ProjectSubjectEntity::getSubjectId).collectList()
+                        .map(issued -> new Options(rows, issued)));
     }
 
     public Mono<Row> detail(String projectId, String id) {
@@ -101,81 +74,47 @@ public class ProjectSubjectService {
 
     @Transactional
     public Mono<IssueResult> issue(IssueInput input) {
-        return scope.authenticated()
-                .flatMap(
-                        auth ->
-                                Mono.defer(
-                                        () -> {
-                                            if (input == null
-                                                    || input.subjectIds() == null
-                                                    || input.projectIds() == null
-                                                    || input.subjectIds().isEmpty()
-                                                    || input.projectIds().isEmpty()
-                                                    || input.subjectIds().size() > 200
-                                                    || input.projectIds().size() > 100
-                                                    || input.subjectIds().stream()
-                                                            .anyMatch(
-                                                                    id ->
-                                                                            id == null
-                                                                                    || id.isBlank())
-                                                    || input.projectIds().stream()
-                                                            .anyMatch(
-                                                                    id ->
-                                                                            id == null
-                                                                                    || id
-                                                                                            .isBlank()))
-                                                return Mono.error(
-                                                        error("subject_issue_invalid", 400));
-                                            var projectIds = new TreeSet<>(input.projectIds());
-                                            var subjectIds = new TreeSet<>(input.subjectIds());
-                                            // 先核验全部项目，再按稳定科目顺序加行锁，防止越权部分落库和并发重复下发。
-                                            return Flux.fromIterable(projectIds)
-                                                    .concatMap(
-                                                            id ->
-                                                                    scope.project(
-                                                                            id,
-                                                                            CrudAssetPermission
-                                                                                    .save))
-                                                    .thenMany(Flux.fromIterable(subjectIds))
-                                                    .concatMap(id -> subjects.subject(id, true))
-                                                    .collectList()
-                                                    .flatMap(
-                                                            locked ->
-                                                                    Flux.fromIterable(locked)
-                                                                            .concatMap(
-                                                                                    subject ->
-                                                                                            Flux
-                                                                                                    .fromIterable(
-                                                                                                            projectIds)
-                                                                                                    .concatMap(
-                                                                                                            project ->
-                                                                                                                    bind(
-                                                                                                                            project,
-                                                                                                                            subject
-                                                                                                                                    .getId(),
-                                                                                                                            auth)))
-                                                                            .collectList()
-                                                                            .map(
-                                                                                    created ->
-                                                                                            new IssueResult(
-                                                                                                    created
-                                                                                                            .stream()
-                                                                                                            .filter(
-                                                                                                                    Boolean
-                                                                                                                            ::booleanValue)
-                                                                                                            .count(),
-                                                                                                    created
-                                                                                                            .stream()
-                                                                                                            .filter(
-                                                                                                                    value ->
-                                                                                                                            !value)
-                                                                                                            .count())));
-                                        }))
+        if (input == null || input.rows() == null || input.rows().isEmpty() || input.rows().size() > 20000)
+            return Mono.error(error("subject_issue_invalid", 400));
+        var targets = new TreeMap<String, Map<String, String>>();
+        var locks = new TreeMap<String, Set<String>>();
+        for (var row : input.rows()) {
+            if (row == null || invalid(row.subjectId()) || invalid(row.projectId()) || invalid(row.categoryId()))
+                return Mono.error(error("subject_issue_invalid", 400));
+            var previous = targets.computeIfAbsent(row.subjectId(), key -> new TreeMap<>())
+                    .put(row.projectId(), row.categoryId());
+            if (previous != null && !previous.equals(row.categoryId()))
+                return Mono.error(error("subject_issue_invalid", 400));
+            locks.computeIfAbsent(row.projectId(), key -> new TreeSet<>()).add(row.categoryId());
+        }
+        if (targets.size() > 200 || locks.size() > 100)
+            return Mono.error(error("subject_issue_invalid", 400));
+        return scope.authenticated().flatMap(auth -> Flux.fromIterable(locks.keySet())
+                .concatMap(project -> scope.project(project, CrudAssetPermission.save))
+                .thenMany(Flux.fromIterable(locks.entrySet()))
+                .concatMap(entry -> Flux.fromIterable(entry.getValue())
+                        .concatMap(id -> categories.category(entry.getKey(), id, true)))
+                .thenMany(Flux.fromIterable(targets.keySet()))
+                .concatMap(id -> subjects.subject(id, true)
+                        .flatMap(subject -> scope.distribution(subject.getOrganizationId(), targets.get(id).keySet())
+                                .thenReturn(subject)))
+                .collectList()
+                .flatMapMany(locked -> Flux.fromIterable(locked)
+                        .concatMap(subject -> Flux.fromIterable(targets.get(subject.getId()).entrySet())
+                                .concatMap(entry -> bind(entry.getKey(), subject.getId(), entry.getValue(), auth))))
+                .collectList().map(values -> {
+                    long created = values.stream().filter(Boolean::booleanValue).count();
+                    return new IssueResult(created, values.size() - created);
+                }))
                 .onErrorMap(SubjectService::duplicate)
                 .as(MonoTracer.create("/property/finance/subject/issue"));
     }
 
-    private Mono<Boolean> bind(String projectId, String subjectId, Authentication auth) {
+    private static boolean invalid(String value) {
+        return value == null || value.isBlank() || value.length() > 64;
+    }
+
+    private Mono<Boolean> bind(String projectId, String subjectId, String categoryId, Authentication auth) {
         return relations
                 .createQuery()
                 .where("projectId", projectId)
@@ -185,7 +124,9 @@ public class ProjectSubjectService {
                         old -> {
                             if (!old.getDeleted()) return Mono.just(false);
                             return audit(relations.createUpdate(), auth, old.getVersion())
-                                    .set("deleted", false)
+                                    .set("deleted", false).set("invoiceEnabled", false)
+                                    .set("categoryId", categoryId)
+                                        .setNull("companyId").setNull("taxItemId").setNull("taxSnapshotJson")
                                     .setNull("deletedTime")
                                     .where("id", old.getId())
                                     .and("version", old.getVersion())
@@ -199,7 +140,9 @@ public class ProjectSubjectService {
                                     var relation = new ProjectSubjectEntity();
                                     relation.setId(UUID.randomUUID().toString());
                                     init(relation, auth);
+                                    relation.setInvoiceEnabled(false);
                                     relation.setProjectId(projectId);
+                                    relation.setCategoryId(categoryId);
                                     relation.setSubjectId(subjectId);
                                     return relations.insert(relation).thenReturn(true);
                                 }));
@@ -304,7 +247,96 @@ public class ProjectSubjectService {
                 .switchIfEmpty(Mono.error(error("project_subject_not_found", 404)));
     }
 
-    public record IssueInput(List<String> subjectIds, List<String> projectIds) {}
+    private final TaxItemService taxes;
+    private final ReactiveRepository<HouseSettingEntity, String> settings;
+
+    public record TaxBinding(List<SubjectService.VersionedId> rows, Boolean invoiceEnabled,
+                             String companyId, String taxItemId) {}
+
+    @Transactional
+    public Mono<Void> configure(String project, TaxBinding input) {
+        if (input == null || input.rows() == null || input.rows().isEmpty() || input.rows().size() > 200
+                || input.invoiceEnabled() == null || input.rows().stream().anyMatch(r -> r == null
+                || r.id() == null || r.id().isBlank() || r.version() == null || r.version() < 0)
+                || input.rows().stream().map(SubjectService.VersionedId::id).distinct().count() != input.rows().size())
+            return Mono.error(error("subject_batch_invalid", 400));
+        if (input.invoiceEnabled() && (input.companyId() == null || input.companyId().isBlank()
+                || input.taxItemId() == null || input.taxItemId().isBlank()))
+            return Mono.error(error("tax_unavailable", 400));
+        Mono<Optional<TaxSource>> selected = !input.invoiceEnabled() ? Mono.just(Optional.empty())
+                : taxes.related(project, input.companyId(), true)
+                    .flatMap(company -> taxes.item(input.taxItemId(), true)
+                        .filter(item -> company.getId().equals(item.getCompanyId()) && Boolean.TRUE.equals(item.getEnabled()))
+                        .switchIfEmpty(Mono.error(error("tax_unavailable", 409)))
+                        .map(item -> Optional.of(new TaxSource(company, item))));
+        return scope.project(project, CrudAssetPermission.save).then(scope.authenticated())
+                .flatMap(auth -> selected.flatMap(source -> Flux.fromIterable(input.rows())
+                        .sort(Comparator.comparing(SubjectService.VersionedId::id))
+                        .concatMap(row -> relation(project, row.id(), true)
+                                .flatMap(current -> saveBinding(current, row.version(), auth, source.orElse(null))))
+                        .then()));
+    }
+
+    private Mono<Void> saveBinding(ProjectSubjectEntity row, long version, Authentication auth, TaxSource source) {
+        if (row.getVersion() != version) return Mono.error(error("version_conflict", 409));
+        var update = audit(relations.createUpdate(), auth, version).set("invoiceEnabled", source != null);
+        var projection = standards.createUpdate();
+        String snapshot = source == null ? null : taxSnapshot(source);
+        for (var target : List.of(update, projection)) {
+            if (source == null) target.setNull("companyId").setNull("taxItemId").setNull("taxSnapshotJson");
+            else target.set("companyId", source.company().getId()).set("taxItemId", source.tax().getId())
+                    .set("taxSnapshotJson", snapshot);
+        }
+        // 同步在用的计费来源，既有应收、收款、票据快照不参与更新。
+        return update.where("id", row.getId()).and("version", version).and("deleted", false)
+                .execute().flatMap(SubjectService::changed)
+                .then(projection.where("projectId", row.getProjectId()).and("subjectId", row.getSubjectId())
+                        .and("deleted", false).execute())
+                .thenMany(settings.createQuery().where("projectId", row.getProjectId())
+                        .and("subjectId", row.getSubjectId()).and("deleted", false).fetch())
+                .concatMap(setting -> {
+                    var frozen = JSON.parseObject(setting.getSnapshotJson());
+                    var standard = frozen.getJSONObject("standard");
+                    if (standard == null) return Mono.error(error("standard_subject_unavailable", 409));
+                    standard.put("companyId", source == null ? null : source.company().getId());
+                    standard.put("taxItemId", source == null ? null : source.tax().getId());
+                    standard.put("taxSnapshotJson", snapshot);
+                    return settings.createUpdate().set("snapshotJson", frozen.toJSONString())
+                            .where("id", setting.getId()).and("version", setting.getVersion())
+                            .and("snapshotJson", setting.getSnapshotJson()).execute().flatMap(SubjectService::changed);
+                }).then();
+    }
+
+    private record TaxSource(FinanceCompanyEntity company, TaxItemEntity tax) {}
+
+    static String snapshot(FinanceCompanyEntity company, TaxItemEntity item) {
+        return taxSnapshot(new TaxSource(company, item));
+    }
+
+    private static String taxSnapshot(TaxSource source) {
+        var tax = source.tax();
+        var snapshot = new LinkedHashMap<String, Object>();
+        var wrapper = new BeanWrapperImpl(tax);
+        for (String field : TaxItemRules.FIELDS.keySet())
+            snapshot.put(field, wrapper.getPropertyValue(field));
+        snapshot.put("taxItemId", tax.getId());
+        snapshot.put("companyId", source.company().getId());
+        snapshot.put("companyName", source.company().getCompanyName());
+        snapshot.put("sellerTaxNum", source.company().getTaxNumber());
+        snapshot.put("taxItemVersion", tax.getVersion());
+        snapshot.put("companyVersion", source.company().getVersion());
+        snapshot.put("taxRate", tax.getTaxRate().toPlainString());
+        snapshot.put("price", tax.getPrice() == null ? null : tax.getPrice().toPlainString());
+        snapshot.put("includingTaxFlag", tax.getIncludingTaxFlag());
+        snapshot.put("favouredPolicyFlag", tax.getFavouredPolicyFlag());
+        return JSON.toJSONString(snapshot);
+    }
+
+    public record Assignment(String projectId, String subjectId, String categoryId) {}
+
+    public record IssueInput(List<Assignment> rows) {}
+
+    public record Options(List<SubjectCategoryEntity> categories, List<String> issued) {}
 
     public record IssueResult(long created, long retained) {}
 

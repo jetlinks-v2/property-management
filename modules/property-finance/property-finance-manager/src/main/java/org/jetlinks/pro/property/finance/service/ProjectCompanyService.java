@@ -5,6 +5,8 @@ import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.au
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.init;
 
 import lombok.RequiredArgsConstructor;
+import java.util.List;
+import org.jetlinks.pro.property.finance.entity.ProjectSubjectEntity;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
@@ -26,7 +28,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ProjectCompanyService {
-    private final ReactiveRepository<StandardEntity, String> standards;
+    private final ReactiveRepository<ProjectSubjectEntity, String> projectSubjects;
     private final FinanceScope scope;
     private final InvoiceCompanyService companies;
     private final ReactiveRepository<FinanceProjectCompanyEntity, String> relations;
@@ -57,22 +59,22 @@ public class ProjectCompanyService {
                                 .and("deleted", false)
                                 .fetchOne())
                 .switchIfEmpty(Mono.error(error("company_link_not_found", 404)))
-                .flatMap(relation -> companies.detail(relation.getCompanyId()));
+                .flatMap(relation -> companies.company(relation.getCompanyId(), false).flatMap(companies::withBanks));
     }
 
     /** 绑定选择器只需项目动作权限，不向项目用户授予全局税号维护权限。 */
-    public Mono<org.hswebframework.web.api.crud.entity.PagerResult<FinanceCompanyEntity>>
-            candidates(String projectId, QueryParamEntity query) {
-        return scope.project(projectId, CrudAssetPermission.read).then(companies.query(query));
-    }
-
-    /** 新建共享公司并关联项目必须同事务；绑定失败不能留下半成品主档。 */
     @Transactional
-    public Mono<Row> createAndBind(
-            String projectId, org.jetlinks.pro.property.finance.tax.InvoiceCompanyInput input) {
-        return scope.project(projectId, CrudAssetPermission.save)
-                .then(companies.create(input))
-                .flatMap(detail -> bind(projectId, detail.company().getId()));
+    public Mono<Void> distribute(String companyId, List<String> projectIds) {
+        if (projectIds == null || projectIds.isEmpty() || projectIds.size() > 100
+                || projectIds.stream().anyMatch(id -> id == null || id.isBlank()))
+            return Mono.error(error("subject_issue_invalid", 400));
+        return companies.company(companyId, true)
+                .flatMap(company -> scope.distribution(company.getOrganizationId(), projectIds))
+                .thenMany(Flux.fromIterable(new java.util.TreeSet<>(projectIds)))
+                .concatMap(project -> scope.project(project, CrudAssetPermission.save)
+                        .then(relations.createQuery().where("projectId", project).and("companyId", companyId)
+                                .and("deleted", false).count())
+                        .flatMap(count -> count > 0 ? Mono.empty() : bind(project, companyId))).then();
     }
 
     @Transactional
@@ -315,7 +317,7 @@ public class ProjectCompanyService {
                                                                 error(
                                                                         "company_default_required",
                                                                         409));
-                                                    return standards
+                                                    return projectSubjects
                                                             .createQuery()
                                                             .where("projectId", projectId)
                                                             .and(

@@ -62,7 +62,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void relatedInvoicesIncludeBlueRedAndContentWithoutMultiplyingBasis() {
-        var bill = documentBill();
+        var bill = paidDocumentBill();
         var first =
                 issue(submission(input(List.of(item("RECEIVABLE", bill.getId(), "20")))))
                         .document();
@@ -82,7 +82,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void reportIncludesUnissuedAndIgnoresReceiptOccupation() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var invoice = input(List.of(item("RECEIVABLE", a.getId(), "20")));
         issue(
                 submission(
@@ -92,7 +92,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
                                 invoice.buyer(),
                                 null,
                                 null,
-                                invoice.items())));
+                                invoice.items(), activeBook())));
         var result = report(reportInput());
         assertEquals(1, result.page().getTotal());
         assertEquals("100.00", result.summary().receivableAmount());
@@ -107,7 +107,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void reportSumsPartialInvoicesOnceAndRedReleasesOnlyItsOwnAmount() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", a.getId(), "20"))))).document();
         issue(submission(input(List.of(item("RECEIVABLE", a.getId(), "30")))));
@@ -125,7 +125,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void reportLatestBlueUsesCreationOrderWhenBusinessIssueTimesTie() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var first =
                 issue(submission(input(List.of(item("RECEIVABLE", a.getId(), "20"))))).document();
         var second =
@@ -158,7 +158,7 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void reportFullyReversedSourceKeepsBlueNumberAndDateFiltersExcludeNeverIssued() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         documentBill();
         var blue =
                 issue(submission(input(List.of(item("RECEIVABLE", a.getId(), "100"))))).document();
@@ -254,13 +254,14 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void reportRealReadScopeFiltersBeforeSummaryAndHidesMixedInvoiceMetadata() {
-        var a = documentBill();
+        var a = paidDocumentBill();
         var b = documentBill();
         bills.createUpdate()
                 .set("spaceId", "secret-room")
                 .where("id", b.getId())
                 .execute()
                 .block(WAIT);
+        historicalPayment(bills.findById(b.getId()).block(WAIT), "100.00");
         var blue =
                 issue(
                                 submission(
@@ -551,8 +552,8 @@ class InvoiceReportPersistenceTest extends DocumentQueryPersistenceTest {
 
     @Test
     void ledgerCountsWholeMultiLineInvoiceOnceAndKeepsNegativeRedTax() throws Exception {
-        var a = documentBill();
-        var b = documentBill();
+        var a = paidDocumentBill();
+        var b = paidDocumentBill();
         var blue =
                 issue(
                                 submission(

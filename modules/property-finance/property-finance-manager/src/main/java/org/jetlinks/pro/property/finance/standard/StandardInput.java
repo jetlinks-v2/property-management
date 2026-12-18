@@ -19,8 +19,6 @@ public class StandardInput {
     private Integer chargeRoundType;
     private Integer mantissa;
     private String settlementMethod;
-    private String taxItemId;
-    private String companyId;
     private Integer isDelay;
     private Integer delayCalcForm;
     private Integer delayRoundType;

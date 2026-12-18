@@ -46,10 +46,21 @@ public class ReceiptDocumentController {
         return records.logs(projectId, "RECEIPT", id, input);
     }
 
+    @PostMapping("/sources/aggregate/_query")
+    @ResourceAction(id = "create", name = "开具")
+    public Mono<PagerResult<DocumentCandidateService.Batch>> aggregateSources(
+            @PathVariable String projectId, @RequestBody DocumentCandidateService.Input input) {
+        return candidates.aggregateReceipts(
+                projectId, input, LocalDateTime.now(ZoneId.of(properties.getZone())));
+    }
+
     @PostMapping("/sources/_query")
     @ResourceAction(id = "create", name = "开具")
-    public Mono<PagerResult<DocumentCandidateService.View>> sources(
+    public Mono<? extends PagerResult<?>> sources(
             @PathVariable String projectId, @RequestBody DocumentCandidateService.Input input) {
+        if (input != null && "AGGREGATE".equals(input.sourceType())) {
+            return aggregateSources(projectId, input);
+        }
         return candidates.query(
                 projectId, "RECEIPT", input, LocalDateTime.now(ZoneId.of(properties.getZone())));
     }

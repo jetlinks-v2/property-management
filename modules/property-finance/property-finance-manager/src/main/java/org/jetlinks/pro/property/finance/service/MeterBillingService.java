@@ -95,7 +95,7 @@ public class MeterBillingService {
     return standards.findById(evidence.standardId()).filter(s -> evidence.projectId().equals(s.getProjectId()) && !Boolean.TRUE.equals(s.getDeleted()))
       .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
       .flatMap(initial -> (input.isConfirm()
-        ? companies.company(initial.getCompanyId(), true)
+        ? (initial.getCompanyId() == null ? Mono.empty() : companies.company(initial.getCompanyId(), true))
           .then(source.lock(evidence.projectId(), initial.getCompanyId(), Set.of(initial.getId())))
         : Mono.<Void>empty()).then(source.current(evidence.projectId(), initial.getId(), initial.getCompanyId())))
       .flatMap(s -> {

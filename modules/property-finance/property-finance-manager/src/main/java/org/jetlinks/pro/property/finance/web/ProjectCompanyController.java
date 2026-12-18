@@ -26,29 +26,11 @@ public class ProjectCompanyController {
         return service.list(projectId);
     }
 
-    @PostMapping("/_candidates")
-    @ResourceAction(id = "query", name = "查询")
-    public Mono<
-                    org.hswebframework.web.api.crud.entity.PagerResult<
-                            org.jetlinks.pro.property.finance.entity.FinanceCompanyEntity>>
-            candidates(
-                    @PathVariable String projectId,
-                    @RequestBody org.hswebframework.web.api.crud.entity.QueryParamEntity query) {
-        return service.candidates(projectId, query);
-    }
-
     @GetMapping("/{id}")
     @ResourceAction(id = "query", name = "查询")
     public Mono<org.jetlinks.pro.property.finance.service.InvoiceCompanyService.Detail> detail(
             @PathVariable String projectId, @PathVariable String id) {
         return service.detail(projectId, id);
-    }
-
-    @PostMapping
-    @ResourceAction(id = "save", name = "关联")
-    public Mono<ProjectCompanyService.Row> bind(
-            @PathVariable String projectId, @RequestBody Binding input) {
-        return service.bind(projectId, input.companyId());
     }
 
     @PutMapping("/{id}/default")
@@ -69,7 +51,7 @@ public class ProjectCompanyController {
         return service.unbind(projectId, id, version);
     }
 
-    public record Binding(String companyId) {}
+
 
     public record Version(Long version) {}
 }
