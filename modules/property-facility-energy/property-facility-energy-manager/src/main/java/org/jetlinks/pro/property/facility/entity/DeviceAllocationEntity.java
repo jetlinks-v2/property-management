@@ -23,10 +23,14 @@ public class DeviceAllocationEntity extends FacilityEntity {
   private String name;
   @Column(length = 256)
   private String productName;
+  @Column(length = 24)
+  private String meterType;
   @Column
   private Boolean projectConfirmed = false;
   @Column
   private Long allocationSince;
   @Transient
   private String assetProjectId;
+  @Transient
+  private String assetMeterType;
 }

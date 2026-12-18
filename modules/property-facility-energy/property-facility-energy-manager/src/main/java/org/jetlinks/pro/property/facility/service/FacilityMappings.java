@@ -22,6 +22,7 @@ public class FacilityMappings {
   private final FacilityScope scope;
   private final FacilityRecords records;
   private final FacilityQueries queries;
+  private final DeviceAllocationStore allocations;
 
   public Mono<org.hswebframework.web.api.crud.entity.PagerResult<MappingEntity>> query(
     org.hswebframework.web.api.crud.entity.QueryParamEntity query
@@ -66,8 +67,14 @@ public class FacilityMappings {
       .writable(input.getDeviceId())
       .flatMap(devices::requireBound)
       .doOnNext(FacilityDevices::requireActive)
-      .flatMap(device ->
-        cloud
+      .flatMap(device -> allocations.findById(device.getId())
+        .map(row -> Optional.ofNullable(row.getMeterType()))
+        .defaultIfEmpty(Optional.empty())
+        .flatMap(configured -> {
+          require(configured.isEmpty() || Boolean.FALSE.equals(input.getEnabled()) ||
+            configured.get().equals(input.getEnergyType()) &&
+              configured.get().equals(device.getMeterType()), "mapping_use_allocation_type");
+          return cloud
           .metadata(device.getCloudDeviceId())
           .doOnNext(metadata -> {
             var properties = metadata
@@ -159,8 +166,9 @@ public class FacilityMappings {
                     ).then(mappings.findById(id));
               });
           })
-          .flatMap(saved -> devices.classify(device, saved.getEnergyType()).thenReturn(saved))
-      );
+          .flatMap(saved -> configured.isPresent() ? Mono.just(saved) :
+            devices.classify(device, saved.getEnergyType()).thenReturn(saved));
+        }));
   }
 
   private Mono<Void> validateParent(
