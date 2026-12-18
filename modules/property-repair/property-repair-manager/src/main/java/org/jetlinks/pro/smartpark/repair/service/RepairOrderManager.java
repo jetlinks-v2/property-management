@@ -51,6 +51,11 @@ public class RepairOrderManager {
  private final RepairCompletionService completion;
  private final RepairCreationService creation;
  private final RepairFormOptionsService formOptions;
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffIntakeOptions(String projectId) {
+  return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
+   .then(extensions.project(projectId))
+   .flatMap(project -> formOptions.staffChoices(ctx, project)));
+ }
  @Transactional
  public Mono<RepairOrderEntity> create(CreateRepairRequest request){
   return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
@@ -75,11 +80,22 @@ public class RepairOrderManager {
     .thenComparing(RepairProcessEntity::getCreateTime)
     .thenComparing(RepairProcessEntity::getId));
  }
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffActionOptions(String id,String action){
+  return contexts.current().flatMap(ctx->editableOrder(id,ctx).flatMap(order->{
+   RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");
+   RepairFlowRules.require(order.getStatus()==1||"follow".equals(action)&&order.getStatus()==7,"invalid_state");
+   return workflow.guard(order,action).then(extensions.project(order.getBusinessProjectId()))
+    .then(Mono.defer(()->formOptions.actionChoices(ctx,order,action)));
+  }));
+ }
  @Transactional
  public Mono<RepairOrderEntity> action(String id,String action,RepairActionRequest request){
-  return contexts.current().flatMap(ctx->people.employee(ctx.userId()).then(ownedOrder(id,ctx))
-   .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order))
+  return contexts.current().flatMap(ctx->editableOrder(id,ctx)
    .flatMap(order->applyAuthorized(order,ctx,action,request)));
+ }
+ private Mono<RepairOrderEntity> editableOrder(String id,RepairContext ctx){
+  return people.employee(ctx.userId()).then(ownedOrder(id,ctx))
+   .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order));
  }
  Mono<RepairOrderEntity> applyAuthorized(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
   return processes.findById(processId(order.getId(),request.getRequestId())).flatMap(process->{
@@ -102,7 +118,7 @@ public class RepairOrderManager {
     case "grab" -> people.employee(order.getBusinessProjectId(), ctx.userId()).flatMap(person->assignees.assertCanHandle(person,order,ctx))
      .doOnNext(person->{order.setAssignedUserId(ctx.userId());order.setAssignedUserName(ctx.userName());}).then();
     case "changeCategory" -> changeCategory(order,ctx,request);
-    case "follow" -> prepareFollow(order,ctx,request,flow);
+    case "follow" -> before==7?Mono.fromRunnable(()->order.setFinishDeadline(System.currentTimeMillis()+days(flow)*86400000L)):Mono.empty();
     case "callback" -> {
      String role=RepairFlowConfiguration.enabled(flow)?Objects.toString(flow.get("callbackRoleId"),""):"";
      yield callbackActor(order,ctx,role);
@@ -187,13 +203,6 @@ public class RepairOrderManager {
    .flatMap(person->assignees.assertCanHandle(person,order,ctx))
    .doOnNext(person->{order.setAssignedUserId(person.getId());order.setAssignedUserName(display(person.getName(),person.getName()));
     order.setCandidateRoleId(null);order.setCandidateSource(null);}).then();
- }
- private Mono<Void> prepareFollow(RepairOrderEntity order,RepairContext ctx,RepairActionRequest request,Map<String,Object> flow){
-  if(order.getStatus()!=7)return Mono.empty();
-  return configurations.enabled(request.getLevelId(),"level",order.getBusinessProjectId(),ctx).doOnNext(level->{
-   RepairWorkflowService.applyLevel(order,level);
-   order.setFinishDeadline(System.currentTimeMillis()+days(flow)*86400000L);
-  }).then();
  }
  private long days(Map<String,Object> flow){RepairFlowConfiguration.requireEnabled(flow);return ((Number)flow.getOrDefault("finishTimeLimitDays",1)).longValue();}
  private Mono<Void> callbackActor(RepairOrderEntity order,RepairContext ctx,String role){

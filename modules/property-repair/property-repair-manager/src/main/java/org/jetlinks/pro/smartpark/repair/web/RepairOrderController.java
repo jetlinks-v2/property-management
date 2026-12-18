@@ -11,6 +11,7 @@ import org.jetlinks.pro.smartpark.repair.api.*;
 import org.jetlinks.pro.smartpark.repair.service.*;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import java.util.List;
 import java.util.function.Function;
 /** 工单/配置查询保留框架 QueryParam、分页与资产注入，并限定可信应用范围。 */
 @RestController @AllArgsConstructor @RequestMapping("/repair/orders")
@@ -73,6 +74,10 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<org.hswebframework.web.api.crud.entity.PagerResult<RepairDeviceOption>> queryDevices(@PathVariable String businessProjectId,@RequestBody QueryParamEntity query){
   return devices.query(businessProjectId,query);
  }
+ @PostMapping("/_intake-options/{businessProjectId}") @ResourceAction(id="create",name="发起报事")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffIntakeOptions(@PathVariable String businessProjectId) {
+  return manager.staffIntakeOptions(businessProjectId);
+ }
  @PostMapping("/_dashboard") @QueryAction
  public Mono<RepairDashboard> dashboard(@RequestBody QueryParamEntity query,@RequestParam(defaultValue="day") String interval){
   return injectQueryParam(query).flatMap(scoped->reports.dashboard(scoped,interval));
@@ -83,6 +88,16 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<RepairOrderEntity> getById(@PathVariable String id){return manager.read(id);}
  @GetMapping("/{id}/history") @QueryAction
  public Flux<RepairProcessEntity> history(@PathVariable String id){return manager.history(id);}
+ @GetMapping("/{id}/actions/follow/options") @ResourceAction(id="follow",name="跟进")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> followOptions(@PathVariable String id){return manager.staffActionOptions(id,"follow");}
+ @GetMapping("/{id}/actions/changeLevel/options") @ResourceAction(id="changeLevel",name="等级变更")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> changeLevelOptions(@PathVariable String id){return manager.staffActionOptions(id,"changeLevel");}
+ @GetMapping("/{id}/actions/finish/options") @ResourceAction(id="finish",name="完结")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> finishOptions(@PathVariable String id){return manager.staffActionOptions(id,"finish");}
+ @GetMapping("/{id}/actions/close/options") @ResourceAction(id="close",name="非正常关单申请")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> closeOptions(@PathVariable String id){return manager.staffActionOptions(id,"close");}
+ @GetMapping("/{id}/actions/quote/options") @ResourceAction(id="quote",name="提交费用待签字")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> quoteOptions(@PathVariable String id){return manager.staffActionOptions(id,"quote");}
  @GetMapping("/{id}/assignees") @ResourceAction(id="dispatch",name="分派")
  public Flux<RepairAssignee> assignees(@PathVariable String id,@RequestParam(defaultValue="") String search,@RequestParam(defaultValue="0") int limit){return manager.assignees(id,search,limit);}
  @PostMapping("/{id}/actions/dispatch") @ResourceAction(id="dispatch",name="分派")

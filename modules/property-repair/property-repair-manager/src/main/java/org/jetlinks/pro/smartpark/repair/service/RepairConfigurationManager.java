@@ -328,7 +328,8 @@ public class RepairConfigurationManager {
     if(target==null)throw new NotFoundException();
     RepairFlowRules.require(Boolean.TRUE.equals(target.getEnabled()),"configuration_invalid");
     var current=order.getLevelId()==null?null:levels.get(order.getLevelId());
-    int rank=current==null?Objects.requireNonNullElse(order.getLevelSortIndex(),Objects.requireNonNullElse(order.getLevelCoefficient(),0))
+    int rank=current==null?Objects.requireNonNullElse(order.getLevelSortIndex(),
+     Objects.requireNonNullElse(order.getLevelCoefficient(),Objects.requireNonNullElse(order.getUrgency(),0)))
      :RepairDefaultLevelService.rank(current);
     return new LevelChange(target,rank);
    });

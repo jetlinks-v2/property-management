@@ -1,12 +1,16 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.hswebframework.ezorm.rdb.mapping.ReactiveQuery;
 import org.hswebframework.web.i18n.LocaleUtils;
 import org.hswebframework.web.i18n.MessageSourceInitializer;
+import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 import org.jetlinks.pro.smartpark.repair.entity.RepairNotificationEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairOrderEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairProcessEntity;
+import org.jetlinks.pro.smartpark.repair.entity.RepairReviewEntity;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.support.ResourceBundleMessageSource;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.test.StepVerifier;
@@ -48,6 +52,7 @@ class RepairNotificationLanguageTest {
         MessageSourceInitializer.init(source);
         requestLanguageSurvivesAsyncWork(Locale.SIMPLIFIED_CHINESE);
         requestLanguageSurvivesAsyncWork(Locale.US);
+        firstFollowDowngradeNotifiesTheReviewer();
         everyActionUsesTheCapturedLanguage();
         legacyMessagesRetainTheirOriginalContent();
     }
@@ -83,6 +88,41 @@ class RepairNotificationLanguageTest {
             assertEquals(entry.getMessage(), command.getMessage());
             assertEquals("dispatch", command.getCode());
         });
+    }
+
+    private static void firstFollowDowngradeNotifiesTheReviewer() {
+        var order = order();
+        order.setStatus(1);
+        var orders = mock(RepairOrderService.class);
+        when(orders.findById("order")).thenReturn(Mono.just(order));
+        var pending = new RepairReviewEntity();
+        pending.setRoleId("level-review-role");
+        var reviews = mock(RepairReviewService.class);
+        var query = mock(ReactiveQuery.class, RETURNS_SELF);
+        doReturn(query).when(reviews).createQuery();
+        when(query.fetch()).thenReturn(Flux.just(pending));
+        var reviewer = new PropertyUserInfo();
+        reviewer.setId("reviewer");
+        var directory = mock(RepairDirectory.class);
+        when(directory.employeesFor(order)).thenReturn(Flux.just(reviewer));
+        var roles = mock(RepairRoleService.class);
+        when(roles.eligible(eq("reviewer"), eq("level-review-role"), eq("review"), same(order), any(RepairContext.class)))
+            .thenReturn(Mono.just(true));
+        var store = mock(RepairNotificationStore.class);
+        when(store.insert(any(RepairNotificationEntity.class))).thenReturn(Mono.just(1));
+        var service = new RepairNotificationService(store, orders, mock(RepairConfigurationService.class), reviews, directory, roles);
+        var process = process("follow");
+        process.setBeforeStatus(7);
+        process.setActorId("worker");
+
+        StepVerifier.create(service.record(process).contextWrite(LocaleUtils.useLocale(Locale.SIMPLIFIED_CHINESE)))
+            .verifyComplete();
+
+        var notification = org.mockito.ArgumentCaptor.forClass(RepairNotificationEntity.class);
+        verify(store).insert(notification.capture());
+        assertEquals("reviewer", notification.getValue().getUserId());
+        assertEquals("review", notification.getValue().getRequiredAction());
+        assertEquals("[业务项目]工单BS-EXAMPLE：等级变更待审核", notification.getValue().getMessage());
     }
 
     private static void everyActionUsesTheCapturedLanguage() {
