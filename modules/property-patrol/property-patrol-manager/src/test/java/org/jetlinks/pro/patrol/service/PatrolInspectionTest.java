@@ -31,6 +31,66 @@ class PatrolInspectionTest {
     }
 
     @Test
+    void configuredAbnormalOptionsControlSingleMultipleAndDropdown() {
+        var single = optionItem("single", ItemType.choice, List.of("repair"));
+        var multiple = optionItem("multi", ItemType.multipleChoice, List.of("repair"));
+        var dropdown = optionItem("drop", ItemType.dropdown, List.of());
+        var standard = List.of(single, multiple, dropdown);
+        PatrolInspection.validateStandard(standard);
+        var evaluation = PatrolInspection.evaluate(standard, List.of(new Answer("single", "repair"),
+                new Answer("multi", null, null, List.of("repair", "ok"), null), new Answer("drop", "repair")));
+        assertEquals(List.of(CheckResult.fail, CheckResult.fail, CheckResult.pass),
+                evaluation.items().stream().map(result -> result.result()).toList());
+        assertEquals(CheckResult.fail, evaluation.result());
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(multiple),
+                List.of(new Answer("multi", null, null, List.of("ok", "ok"), null))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(multiple),
+                List.of(new Answer("multi", null, null, List.of("unknown"), null))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(multiple),
+                List.of(new Answer("multi", "ok"))));
+    }
+
+    @Test
+    void photoLimitsTextLengthAndRealCalendarDatesFollowTheSnapshot() {
+        var photo = new CheckItem("pic", "Photo", true, List.of(), ItemType.image,
+                null, null, null, List.of(), false, null, null, null, 2, 3, true, null, null, null);
+        var text = new CheckItem("note", "Explanation", true, List.of(), ItemType.text,
+                null, null, null, List.of(), false, null, null, null, null, null, null, 10, "Notes", null);
+        var date = dateItem("date", "YYYY-MM-DD");
+        var minute = dateItem("minute", "YYYY-MM-DD HH:mm");
+        var standard = List.of(photo, text, date, minute);
+        PatrolInspection.validateStandard(standard);
+        assertEquals(CheckResult.not_evaluated, PatrolInspection.evaluate(standard, List.of(
+                new Answer("pic", null, null, null, List.of("photo1", "photo2")),
+                new Answer("note", "1234567890"), new Answer("date", "2028-02-29"),
+                new Answer("minute", "2028-02-29 23:59"))).result());
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(photo),
+                List.of(new Answer("pic", null, null, null, List.of("photo1", "photo1")))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(photo),
+                List.of(new Answer("pic", null, "photo1"))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(photo),
+                List.of(new Answer("pic", null, null, null, List.of("p1", "p2", "p3", "p4")))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(text),
+                List.of(new Answer("note", "12345678901"))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(date),
+                List.of(new Answer("date", "2026-02-29"))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(minute),
+                List.of(new Answer("minute", "2028-02-29 24:00"))));
+        assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(List.of(minute),
+                List.of(new Answer("minute", "2028-02-29T23:59"))));
+    }
+
+    private static CheckItem optionItem(String id, ItemType type, List<String> abnormal) {
+        return new CheckItem(id, id, true, List.of("repair", "ok"), type,
+                null, null, null, List.of(), false, null, abnormal, null, null, null, null, null, null, null);
+    }
+
+    private static CheckItem dateItem(String id, String format) {
+        return new CheckItem(id, id, true, List.of(), ItemType.date, null, null, null, List.of(), false, null,
+                null, null, null, null, null, null, null, format);
+    }
+
+    @Test
     void requiredEvidenceAndTypedAnswerCannotBeBypassed() {
         var standard = List.of(number(true));
         assertThrows(BusinessException.class, () -> PatrolInspection.evaluate(standard, List.of(new Answer("pressure", "0.3"))));

@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import org.hswebframework.web.authorization.annotation.QueryAction;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.SaveAction;
+import org.jetlinks.pro.patrol.integration.PatrolProjectContext;
 import org.jetlinks.pro.patrol.service.PatrolRosterImportService;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.*;
@@ -24,10 +25,14 @@ public class PatrolRosterImportController {
     @GetMapping("/template")
     @QueryAction
     public Mono<ResponseEntity<byte[]>> template(@RequestParam String month) {
-        return service.template(YearMonth.parse(month)).map(bytes -> ResponseEntity.ok()
+        var selectedMonth = YearMonth.parse(month);
+        return PatrolProjectContext.current().map(context -> {
+            String project = context.projectName(context.projectForWrite(null));
+            return project.replaceAll("[\\p{Cntrl}<>:\"/\\\\|?*]", "_") + "_" + selectedMonth + "_排班导入模板.xlsx";
+        }).flatMap(filename -> service.template(selectedMonth).map(bytes -> ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                        .filename(month + "-roster.xlsx", StandardCharsets.UTF_8).build().toString()).body(bytes));
+                        .filename(filename, StandardCharsets.UTF_8).build().toString()).body(bytes)));
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

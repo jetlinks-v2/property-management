@@ -19,7 +19,7 @@ import java.util.Set;
 public class PatrolExecutionService extends GenericReactiveCrudService<PatrolExecutionEntity, String> {
     private static final Set<String> COUNT_COLUMNS = Set.of("id", "planId", "taskId", "taskGroupId", "pointId",
             "projectId", "userId", "receiveTime", "belongDate", "result",
-            "networkStatus", "requestId", "tenantId");
+            "networkStatus", "requestId", "repairOrderId", "pointName", "tenantId");
     private final QueryHelper helper;
     public PatrolExecutionService(ReactiveRepository<PatrolExecutionEntity, String> repository, QueryHelper helper) {
         super(repository);
@@ -33,6 +33,9 @@ public class PatrolExecutionService extends GenericReactiveCrudService<PatrolExe
                 .as(PatrolTaskEntity::getCategoryName, PatrolExecutionEntity::setCategoryName)
                 .as(PatrolTaskEntity::getLevelId, PatrolExecutionEntity::setLevelId)
                 .as(PatrolTaskEntity::getLevelName, PatrolExecutionEntity::setLevelName)
+                .as(PatrolTaskEntity::getSchemeId, PatrolExecutionEntity::setSchemeId)
+                .as(PatrolTaskEntity::getSchemeName, PatrolExecutionEntity::setSchemeName)
+                .as(PatrolTaskEntity::getRoleName, PatrolExecutionEntity::setRoleName)
                 .from(PatrolExecutionEntity.class)
                 .leftJoin(PatrolTaskEntity.class, join -> join.is(PatrolTaskEntity::getId, PatrolExecutionEntity::getTaskId))
                 .where(query);
@@ -47,7 +50,7 @@ public class PatrolExecutionService extends GenericReactiveCrudService<PatrolExe
     @Override public Flux<PatrolExecutionEntity> query(QueryParamEntity query) { return snapshotQuery(query).fetch(); }
     /** 已授权任务集合的统计事实投影，无需再次关联时段或读取答案、照片和检查标准快照。 */
     public Flux<PatrolExecutionEntity> queryStatisticsFacts(QueryParamEntity query) {
-        query.setIncludes(Set.of("taskId", "pointId", "projectId", "userId", "userName", "receiveTime", "result"));
+        query.setIncludes(Set.of("taskId", "pointId", "projectId", "userId", "userName", "receiveTime", "result", "repairOrderId"));
         return super.query(query);
     }
     @Override public Mono<Integer> count(QueryParamEntity query) {

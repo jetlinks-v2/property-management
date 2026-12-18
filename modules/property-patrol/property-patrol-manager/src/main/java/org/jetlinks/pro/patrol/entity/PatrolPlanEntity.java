@@ -27,7 +27,10 @@ import javax.persistence.Table;
 @Getter
 @Setter
 @EnableEntityEvent
-@Table(name = "pt_plan", indexes = @javax.persistence.Index(name = "pt_plan_project", columnList = "scopeKey,projectId,ownerOrganizationId"))
+@Table(name = "pt_plan", indexes = {
+        @javax.persistence.Index(name = "pt_plan_project", columnList = "scopeKey,projectId,ownerOrganizationId"),
+        @javax.persistence.Index(name = "pt_plan_scheme", columnList = "schemeId")
+})
 @Asset(type = "patrolPlan")
 public class PatrolPlanEntity extends PatrolConfigEntity {
     @Column(length = 64, nullable = false)
@@ -43,7 +46,7 @@ public class PatrolPlanEntity extends PatrolConfigEntity {
     @NotNull
     private String roleId = "";
 
-    /** 空串表示原系统的全员任务，不创建虚拟应用角色；仍使用原计划资产授权。 */
+    /** 空串表示未指定巡更角色，执行时仍校验计划资产与排班。 */
     public void setRoleId(String roleId) {
         this.roleId = roleId == null ? "" : roleId.trim();
     }
@@ -55,6 +58,15 @@ public class PatrolPlanEntity extends PatrolConfigEntity {
 
     @Column(length = 64)
     private String standardId;
+
+    /** 新规则源只由点位指派入口设置，旧计划编辑接口不改变绑定。 */
+    @Column(length = 64)
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String schemeId;
+
+    @javax.persistence.Transient
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String schemeName;
 
     /** 可复用等级；为空时沿用计划自定义规则，兼容已生成的计划。 */
     @Column(length = 64)

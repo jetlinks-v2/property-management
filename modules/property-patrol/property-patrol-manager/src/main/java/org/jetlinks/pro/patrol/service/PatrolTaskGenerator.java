@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.TreeMap;
 
@@ -44,13 +45,21 @@ public class PatrolTaskGenerator {
     private final PatrolCategoryService categories;
     private final ReactiveRepository<PatrolGenerationEntity, String> generations;
     private final TransactionalOperator transaction;
+    private final PatrolSchemeService schemes;
+
+    private enum Mode {
+        single, batch, scheduled
+    }
+
+    private record InspectionSource(List<PatrolStandardEntity.CheckItem> items, Integer checkInRange,
+                                    String schemeName) {}
+
 
     public Flux<PatrolTaskEntity> preview(String planId, LocalDate day) {
         return AssetsHolder.assertPermission(
                         PatrolAssetType.patrolPlan, planId, CrudAssetPermission.read)
                 .then(plans.findById(planId).switchIfEmpty(Mono.error(NotFoundException::new)))
-                .flatMap(this::resolveRule)
-                .flatMapMany(plan -> expand(plan, day));
+                .flatMapMany(plan -> resolve(plan, day, Mode.single).flatMapMany(source -> expand(plan, day, Mode.single, source)));
     }
 
     public Flux<PatrolTaskEntity> generate(String planId, LocalDate day) {
@@ -68,23 +77,15 @@ public class PatrolTaskGenerator {
     /** 手动批量入口沿用请求身份，不调用绕过用户权限的后台定时入口。 */
     public Flux<PatrolTaskEntity> generate(LocalDate day) {
         return PatrolProjectContext.current().flatMapMany(context -> {
-            var candidates = plans.createQuery()
-                    .where(PatrolPlanEntity::getScopeKey, context.scopeKey())
-                    .and(PatrolPlanEntity::isEnabled, true)
-                    .notNull(PatrolPlanEntity::getProjectId)
-                    .notNull(PatrolPlanEntity::getStandardId)
-                    .notNull(PatrolPlanEntity::getRule)
-                    .nest(n -> n.isNull(PatrolPlanEntity::getEffectiveFrom)
-                            .or().lte(PatrolPlanEntity::getEffectiveFrom, day))
-                    .nest(n -> n.isNull(PatrolPlanEntity::getEffectiveTo)
-                            .or().gte(PatrolPlanEntity::getEffectiveTo, day))
+            var candidates = plans.generationCandidates(day)
+                    .and(PatrolPlanEntity::getScopeKey, context.scopeKey())
                     .fetch()
                     .filter(plan -> context.canUse(plan.getProjectId()));
             // 按200条分批校验计划save权限，再串行生成；无权计划不参与，避免全量收集与逐条远程鉴权。
             return candidates.buffer(200)
                     .concatMap(batch -> AssetsHolder.filterAssets(Flux.fromIterable(batch),
                             PatrolAssetType.patrolPlan, PatrolPlanEntity::getId, CrudAssetPermission.save), 1)
-                    .concatMap(plan -> getOrCreateGeneration(plan.getId(), day, groupId(plan.getId(), day))
+                    .concatMap(plan -> getOrCreateGeneration(plan.getId(), day, groupId(plan.getId(), day), Mode.batch)
                             .flatMapMany(Flux::fromIterable), 1);
         }).as(FluxTracer.create("/patrol/tasks/generate-batch",
                 builder -> builder.setAttribute("date", day.toString())));
@@ -92,18 +93,18 @@ public class PatrolTaskGenerator {
 
     /** 仅供服务自有定时器使用；按已保存计划生成，不从业务范围键推导或伪造平台租户上下文。 */
     Mono<Void> generateScheduled(PatrolPlanEntity plan, LocalDate day) {
-        return getOrCreateGeneration(plan.getId(), day, groupId(plan.getId(), day), true).then();
+        return getOrCreateGeneration(plan.getId(), day, groupId(plan.getId(), day), Mode.scheduled).then();
     }
 
     private Mono<List<PatrolTaskEntity>> getOrCreateGeneration(
             String planId, LocalDate day, String id) {
-        return getOrCreateGeneration(planId, day, id, false);
+        return getOrCreateGeneration(planId, day, id, Mode.single);
     }
 
     private Mono<List<PatrolTaskEntity>> getOrCreateGeneration(
-            String planId, LocalDate day, String id, boolean scheduled) {
+            String planId, LocalDate day, String id, Mode mode) {
         Mono<List<PatrolTaskEntity>> create =
-                Mono.defer(() -> createGeneration(planId, day, id, scheduled))
+                Mono.defer(() -> createGeneration(planId, day, id, mode))
                         .as(transaction::transactional)
                         // 冲突事务整体回滚后再读取已提交的封印与任务。
                         .onErrorResume(
@@ -128,34 +129,37 @@ public class PatrolTaskGenerator {
                 .collectList();
     }
 
-    private Mono<List<PatrolTaskEntity>> createGeneration(String planId, LocalDate day, String id, boolean scheduled) {
+    private Mono<List<PatrolTaskEntity>> createGeneration(String planId, LocalDate day, String id, Mode mode) {
         // 先固定快照，再将组封印与全部物理时段原子写入；主键冲突整笔回滚。
         return plans.findById(planId).switchIfEmpty(Mono.error(NotFoundException::new))
-                .flatMap(this::resolveRule)
-                .flatMap(plan -> expand(plan, day, scheduled).collectList().flatMap(rows -> {
-                    var group = new PatrolGenerationEntity();
-                    group.setId(id);
-                    group.setPlanId(planId);
-                    group.setProjectId(plan.getProjectId());
-                    group.setProjectName(plan.getProjectName());
-                    group.setBusinessDate(day.toString());
-                    group.setBelongDate(day.toString());
-                    group.setName(plan.getName());
-                    group.setPointId(plan.getPointId());
-                    group.setRoleId(plan.getRoleId());
-                    group.setRuleVersion(ruleVersion(plan));
-                    group.setPeriodCount(rows.size());
-                    group.setRequiredCount(rows.stream().mapToInt(PatrolTaskEntity::getRequiredCount).sum());
-                    if (!rows.isEmpty()) {
-                        group.setPointName(rows.get(0).getPointName());
-                        group.setRoleName(rows.get(0).getRoleName());
-                        group.setStartTime(rows.get(0).getStartTime());
-                        group.setEndTime(rows.get(rows.size() - 1).getEndTime());
-                    }
-                    return generations.insert(group)
-                            .then(rows.isEmpty() ? Mono.just(rows)
-                                    : tasks.insertBatch(Mono.just(rows)).thenReturn(rows));
-                }));
+                .flatMap(plan -> resolve(plan, day, mode)
+                        .flatMap(source -> expand(plan, day, mode, source).collectList()
+                                .flatMap(rows -> persistSeal(plan, day, id, source, rows))));
+    }
+
+    private Mono<List<PatrolTaskEntity>> persistSeal(PatrolPlanEntity plan, LocalDate day, String id,
+                                                     InspectionSource source, List<PatrolTaskEntity> rows) {
+        var group = new PatrolGenerationEntity();
+        group.setId(id);
+        group.setPlanId(plan.getId());
+        group.setProjectId(plan.getProjectId());
+        group.setProjectName(plan.getProjectName());
+        group.setBusinessDate(day.toString());
+        group.setBelongDate(day.toString());
+        group.setName(plan.getName());
+        group.setPointId(plan.getPointId());
+        group.setRoleId(plan.getRoleId());
+        group.setRuleVersion(ruleVersion(plan, source));
+        group.setPeriodCount(rows.size());
+        group.setRequiredCount(rows.stream().mapToInt(PatrolTaskEntity::getRequiredCount).sum());
+        if (!rows.isEmpty()) {
+            group.setPointName(rows.get(0).getPointName());
+            group.setRoleName(rows.get(0).getRoleName());
+            group.setStartTime(rows.get(0).getStartTime());
+            group.setEndTime(rows.get(rows.size() - 1).getEndTime());
+        }
+        return generations.insert(group)
+                .then(rows.isEmpty() ? Mono.just(rows) : tasks.insertBatch(Mono.just(rows)).thenReturn(rows));
     }
 
     /** 等级是可复用规则源；每次新日期生成固定快照，不修改已生成组。 */
@@ -172,61 +176,66 @@ public class PatrolTaskGenerator {
         return UUID.nameUUIDFromBytes((planId + "|" + day).getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    private static String ruleVersion(PatrolPlanEntity plan) {
+    private static String ruleVersion(PatrolPlanEntity plan, InspectionSource source) {
         var rule = plan.getRule();
         String snapshot = "v2-configured-period|" + plan.getLevelId() + "|" + plan.getPointId() + "|" + plan.getCategoryId() + "|" + plan.getRoleId() + "|"
                 + plan.getStandardId() + "|" + plan.getRosterPolicy() + "|" + rule.cooldownMinutes()
                 + "|" + new TreeMap<>(rule.weekly()) + "|" + new TreeMap<>(rule.dates());
+        if (plan.getSchemeId() != null)
+            snapshot += "|" + plan.getSchemeId() + "|" + source.schemeName() + "|" + source.items();
         return UUID.nameUUIDFromBytes(snapshot.getBytes(StandardCharsets.UTF_8)).toString();
     }
 
-    private Flux<PatrolTaskEntity> expand(PatrolPlanEntity plan, LocalDate day) {
-        return expand(plan, day, false);
-    }
-
-    private Flux<PatrolTaskEntity> expand(PatrolPlanEntity plan, LocalDate day, boolean scheduled) {
+    /** 每个首次生成日统一解析一份频次和检查题快照；既有封印在此之前已短路。 */
+    private Mono<InspectionSource> resolve(PatrolPlanEntity plan, LocalDate day, Mode mode) {
         if (!plan.isEnabled()
-                || plan.getStandardId() == null || plan.getRule() == null
                 || (plan.getEffectiveFrom() != null && day.isBefore(plan.getEffectiveFrom()))
                 || (plan.getEffectiveTo() != null && day.isAfter(plan.getEffectiveTo())))
-            return Flux.error(new BusinessException("error.patrol.plan.inactive"));
-        // 关联对象必须仍有效；权限只控制计划入口，关联对象由保存计划时确定的同应用关系保证。
+            return Mono.error(new BusinessException("error.patrol.plan.inactive"));
+        if (plan.getSchemeId() != null) {
+            return schemes.findById(plan.getSchemeId())
+                    .filter(scheme -> Objects.equals(plan.getScopeKey(), scheme.getScopeKey())
+                            && Objects.equals(plan.getProjectId(), scheme.getProjectId()))
+                    .switchIfEmpty(Mono.error(new BusinessException("error.patrol.reference.unavailable")))
+                    .flatMap(scheme -> {
+                        // 停用不生成封印，以便以后恢复；批量和定时入口跳过，不影响其他任务。
+                        if (!scheme.isEnabled()) return mode == Mode.single
+                                ? Mono.error(new BusinessException("error.patrol.plan.inactive")) : Mono.empty();
+                        plan.setRule(scheme.getRule());
+                        return Mono.just(new InspectionSource(scheme.getItems(), null, scheme.getName()));
+                    });
+        }
+        return resolveRule(plan).flatMap(resolved -> {
+            if (resolved.getStandardId() == null || resolved.getRule() == null)
+                return Mono.error(new BusinessException("error.patrol.plan.inactive"));
+            return standards.findById(resolved.getStandardId())
+                    .filter(PatrolStandardEntity::isEnabled)
+                    .switchIfEmpty(Mono.error(new BusinessException("error.patrol.reference.unavailable")))
+                    .map(standard -> new InspectionSource(standard.getItems(), standard.getCheckInRange(), null));
+        });
+    }
+
+    private Flux<PatrolTaskEntity> expand(PatrolPlanEntity plan, LocalDate day, Mode mode, InspectionSource source) {
+        // 权限只控制计划入口，关联对象由保存计划时确定的同应用关系保证。
         Mono<Void> roleCheck = plan.getRoleId().isBlank()
                 ? Mono.fromRunnable(() -> plan.setRoleName(""))
-                : (scheduled ? scheduledRole(plan) : roles.findById(plan.getRoleId()))
+                : (mode == Mode.scheduled ? scheduledRole(plan) : roles.findById(plan.getRoleId()))
                         .filter(PatrolRole::isEnabled)
                         .switchIfEmpty(Mono.error(new BusinessException("error.patrol.reference.unavailable")))
                         .doOnNext(role -> plan.setRoleName(role.getName())).then();
-        return roleCheck.then(Mono.zip(
-                        points.findById(plan.getPointId()),
-                        standards.findById(plan.getStandardId())))
-                .switchIfEmpty(
-                        Mono.error(new BusinessException("error.patrol.reference.unavailable")))
-                .flatMapMany(
-                        data -> {
-                            String categoryId = plan.getCategoryId() == null ? data.getT1().getCategoryId() : plan.getCategoryId();
-                            if (!data.getT1().isEnabled()
-                                    || !data.getT2().isEnabled()
-                                    || !data.getT1().getCategoryIds().contains(categoryId))
-                                return Flux.error(
-                                        new BusinessException(
-                                                "error.patrol.reference.unavailable"));
-                            return categories.findById(categoryId)
-                                    .map(category -> category.getName()).defaultIfEmpty("")
-                                    .flatMapMany(categoryName -> Flux.fromIterable(
-                                            RuleEngine.expand(
-                                                    plan.getRule(),
-                                                    day,
-                                                    ZoneId.of("Asia/Shanghai")))
-                                    .index()
-                                    .map(
-                                            indexed ->
-                                                    toTask(
-                                                            plan,
-                                                            data.getT1(),
-                                                            data.getT2(),
-                                                            indexed.getT2(), indexed.getT1().intValue() + 1, categoryName)));
-                        });
+        return roleCheck.then(points.findById(plan.getPointId()))
+                .switchIfEmpty(Mono.error(new BusinessException("error.patrol.reference.unavailable")))
+                .flatMapMany(point -> {
+                    String categoryId = plan.getCategoryId() == null ? point.getCategoryId() : plan.getCategoryId();
+                    if (!point.isEnabled() || !point.getCategoryIds().contains(categoryId))
+                        return Flux.error(new BusinessException("error.patrol.reference.unavailable"));
+                    String version = ruleVersion(plan, source);
+                    return categories.findById(categoryId).map(category -> category.getName()).defaultIfEmpty("")
+                            .flatMapMany(categoryName -> Flux.fromIterable(RuleEngine.expand(
+                                            plan.getRule(), day, ZoneId.of("Asia/Shanghai")))
+                                    .index().map(indexed -> toTask(plan, point, source,
+                                            indexed.getT2(), indexed.getT1().intValue() + 1, categoryName, version)));
+                });
     }
 
     /** 后台仅使用保存指派时验证的角色身份快照；执行入口始终复核本人实时应用角色。 */
@@ -243,8 +252,8 @@ public class PatrolTaskGenerator {
     private PatrolTaskEntity toTask(
             PatrolPlanEntity plan,
             PatrolPointEntity point,
-            PatrolStandardEntity standard,
-            RuleEngine.Occurrence occurrence, int periodNo, String categoryName) {
+            InspectionSource source,
+            RuleEngine.Occurrence occurrence, int periodNo, String categoryName, String version) {
         var task = new PatrolTaskEntity();
         task.setId(
                 UUID.nameUUIDFromBytes(
@@ -254,7 +263,7 @@ public class PatrolTaskGenerator {
         task.setTaskGroupId(groupId(plan.getId(), occurrence.businessDate()));
         task.setBelongDate(occurrence.businessDate().toString());
         task.setPeriodNo(periodNo);
-        task.setRuleVersion(ruleVersion(plan));
+        task.setRuleVersion(version);
         task.setPlanId(plan.getId());
         task.setProjectId(plan.getProjectId());
         task.setProjectName(plan.getProjectName());
@@ -265,6 +274,8 @@ public class PatrolTaskGenerator {
         task.setCategoryName(categoryName);
         task.setLevelId(plan.getLevelId());
         task.setLevelName(plan.getLevelName());
+        task.setSchemeId(plan.getSchemeId());
+        task.setSchemeName(source.schemeName());
         task.setRoleId(plan.getRoleId());
         task.setRoleName(plan.getRoleName());
         task.setBusinessDate(occurrence.businessDate().toString());
@@ -273,8 +284,8 @@ public class PatrolTaskGenerator {
         task.setRequiredCount(occurrence.requiredCount());
         task.setCooldownMinutes(occurrence.cooldownMinutes());
         task.setRosterPolicy(plan.getRosterPolicy());
-        task.setStandardSnapshot(List.copyOf(standard.getItems()));
-        task.setLocationReference(org.jetlinks.pro.patrol.entity.PatrolLocation.reference(point, standard.getCheckInRange()));
+        task.setStandardSnapshot(List.copyOf(source.items()));
+        task.setLocationReference(org.jetlinks.pro.patrol.entity.PatrolLocation.reference(point, source.checkInRange()));
         task.setCreateTime(System.currentTimeMillis());
         return task;
     }

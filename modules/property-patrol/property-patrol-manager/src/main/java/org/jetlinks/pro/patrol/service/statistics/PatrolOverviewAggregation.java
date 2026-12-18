@@ -13,6 +13,7 @@ import static org.jetlinks.pro.patrol.service.statistics.PatrolOverview.*;
 public final class PatrolOverviewAggregation {
     private PatrolOverviewAggregation() {}
     private record Key(String project, String point, String date) {}
+    private record Site(String project, String point) {}
 
     public record ProjectDay(String projectName, Day day) {}
     public record ProjectPerson(String projectName, Person person) {}
@@ -87,8 +88,50 @@ public final class PatrolOverviewAggregation {
                         sum(entry.getValue()))).toList();
         var days = points.stream().collect(Collectors.groupingBy(PointDay::date, TreeMap::new, Collectors.toList()))
                 .entrySet().stream().map(entry -> new Day(entry.getKey(), sum(entry.getValue()))).toList();
+        long pending = 0, transferred = 0;
+        for (var execution : executions) {
+            if (execution.getResult() != PatrolExecutionEntity.CheckResult.fail) continue;
+            if (execution.getRepairOrderId() == null) pending++;
+            else transferred++;
+        }
         // 贡献只来源于执行事实，不能把角色共享任务的应巡量复制给每个角色成员。
-        return new Result(new Report(range.from(), range.to(), now, sum(points), projects, days, people(executions)), points, executions);
+        return new Result(new Report(range.from(), range.to(), now, sum(points), projects, days, people(executions),
+                pointCoverage(tasks, executionByTask, now), pointRanking(points), new AnomalyCounts(pending, transferred)), points, executions);
+    }
+
+    private static PointCoverage pointCoverage(List<PatrolTaskEntity> tasks,
+                                                Map<String, List<PatrolExecutionEntity>> executions, long now) {
+        var expected = new HashSet<Site>();
+        var covered = new HashSet<Site>();
+        var assessed = new HashSet<Site>();
+        var failed = new HashSet<Site>();
+        for (var task : tasks) {
+            if (task.getStartTime() > now || task.getRequiredCount() <= 0) continue;
+            var site = new Site(task.getProjectId(), task.getPointId());
+            expected.add(site);
+            if (task.getCompletedCount() > 0) covered.add(site);
+            for (var fact : executions.getOrDefault(task.getId(), List.of())) {
+                if (fact.getResult() == PatrolExecutionEntity.CheckResult.pass) assessed.add(site);
+                if (fact.getResult() == PatrolExecutionEntity.CheckResult.fail) {
+                    assessed.add(site);
+                    failed.add(site);
+                }
+            }
+        }
+        return new PointCoverage(expected.size(), covered.size(), assessed.size(), assessed.size() - failed.size());
+    }
+
+    private static List<PointRanking> pointRanking(List<PointDay> days) {
+        var grouped = days.stream().collect(Collectors.groupingBy(day -> new Site(day.projectId(), day.pointId())));
+        return grouped.values().stream().map(rows -> {
+            var point = rows.get(0);
+            return new PointRanking(point.projectId(), point.projectName(), point.pointId(), point.pointName(),
+                    rows.stream().mapToLong(row -> row.counts().dueExpected()).sum(),
+                    rows.stream().mapToLong(row -> row.counts().dueCompleted()).sum());
+        }).sorted(Comparator.comparing(PointRanking::rate, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(Comparator.comparingLong((PointRanking row) -> row.dueExpected() - row.dueCompleted()).reversed())
+                .thenComparing(PointRanking::pointName, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(PointRanking::projectId).thenComparing(PointRanking::pointId)).toList();
     }
 
     private static List<Person> people(List<PatrolExecutionEntity> executions) {

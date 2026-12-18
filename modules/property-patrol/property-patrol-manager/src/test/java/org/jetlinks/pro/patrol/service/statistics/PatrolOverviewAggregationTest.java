@@ -95,4 +95,21 @@ class PatrolOverviewAggregationTest {
         var missed = PatrolOverviewAggregation.aggregate(range, List.of(task("ended", "p", "2026-11-05", now, 5, 0)), List.of(), now).report().total();
         assertEquals(0.0, missed.progressRate()); assertEquals(0.0, missed.dueFulfillmentRate());
     }
+
+    @Test void coverageCountsStartedSitesOnceAndQualificationUsesEvaluatedChecks() {
+        var tasks = List.of(task("day-one", "pump", "2026-11-05", now - 1000, 2, 2),
+                task("day-two", "pump", "2026-11-06", now - 1000, 2, 1),
+                task("image-only", "gate", "2026-11-06", now, 1, 1),
+                task("no-visit", "hall", "2026-11-06", now, 1, 0),
+                task("future", "roof", "2026-11-06", now + 2000, 1, 0));
+        var executions = List.of(fact("one", "day-one", PatrolExecutionEntity.CheckResult.pass),
+                fact("two", "day-two", PatrolExecutionEntity.CheckResult.fail),
+                fact("three", "image-only", PatrolExecutionEntity.CheckResult.not_evaluated));
+        var report = PatrolOverviewAggregation.aggregate(range, tasks, executions, now).report();
+        assertEquals(new PointCoverage(3, 2, 1, 0), report.pointCoverage());
+        assertEquals(List.of("hall", "pump", "gate", "roof"),
+                report.pointRanking().stream().map(PointRanking::pointId).toList());
+        assertEquals(75.0, report.pointRanking().get(1).rate());
+        assertNull(report.pointRanking().get(3).rate());
+    }
 }

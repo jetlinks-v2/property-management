@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import org.hswebframework.web.authorization.annotation.QueryAction;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.jetlinks.pro.patrol.service.PatrolStatisticsService;
+import org.jetlinks.pro.patrol.service.PatrolAnomalyService;
 import org.jetlinks.pro.patrol.service.statistics.PatrolOverview;
 import org.jetlinks.pro.patrol.service.statistics.PatrolOverviewService;
 import org.hswebframework.web.api.crud.entity.PagerResult;
@@ -34,6 +35,12 @@ public class PatrolStatisticsController {
     @QueryAction
     public Mono<PagerResult<PatrolOverview.PointDay>> tasks(@RequestBody @Valid PatrolOverview.Drill request) {
         return overview.drill(request);
+    }
+
+    @PostMapping("/overview/anomalies")
+    @QueryAction
+    public Mono<PagerResult<PatrolAnomalyService.Row>> anomalies(@RequestBody @Valid PatrolOverview.AnomalyDrill request) {
+        return overview.anomalies(request);
     }
 
     @PostMapping("/overview/detail")

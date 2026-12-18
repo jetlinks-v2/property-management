@@ -15,7 +15,7 @@ import reactor.core.publisher.Flux;
 import java.time.LocalDate;
 import java.util.List;
 
-/** H5 不接受客户端指定申报人或岗位；本人资格由服务端检查。 */
+/** 复用 PC 漏检申报权限；H5 仅处理本人申报，资格由服务端检查。 */
 @RestController
 @AllArgsConstructor
 @RequestMapping("/park/patrol/mobile/missed")
@@ -27,11 +27,11 @@ public class PatrolMobileMissedController {
     public Mono<List<PatrolMissedItemEntity>> query(@RequestBody @Valid Range request) {
         return service.mine(request.from(), request.to());
     }
-    @PostMapping("/apply") @ResourceAction(id = "submitMissed", name = "申报漏检")
+    @PostMapping("/apply") @ResourceAction(id = "applyMissed", name = "申报漏检")
     public Mono<Integer> apply(@RequestBody @Valid PatrolMissedController.ApplyRequest request) {
         return service.apply(request.itemIds(), request.reason(), true);
     }
-    @PostMapping("/withdraw") @ResourceAction(id = "submitMissed", name = "申报漏检")
+    @PostMapping("/withdraw") @ResourceAction(id = "applyMissed", name = "申报漏检")
     public Mono<Integer> withdraw(@RequestBody @Valid PatrolMissedController.WithdrawRequest request) {
         return service.withdraw(request.itemId(), request.applicationId(), true);
     }

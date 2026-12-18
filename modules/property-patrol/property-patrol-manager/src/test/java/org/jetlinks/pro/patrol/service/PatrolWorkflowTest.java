@@ -25,12 +25,16 @@ import org.jetlinks.pro.patrol.entity.PatrolCategoryEntity;
 import org.jetlinks.pro.patrol.entity.PatrolExecutionEntity;
 import org.jetlinks.pro.patrol.entity.PatrolGenerationEntity;
 import org.jetlinks.pro.patrol.entity.PatrolPlanEntity;
+import org.jetlinks.pro.patrol.entity.PatrolItemCategoryEntity;
+import org.jetlinks.pro.patrol.entity.PatrolItemEntity;
+import org.jetlinks.pro.patrol.entity.PatrolSchemeEntity;
 import org.jetlinks.pro.patrol.entity.PatrolPointEntity;
 import org.jetlinks.pro.patrol.entity.PatrolRole;
 import org.jetlinks.pro.patrol.entity.PatrolRosterEntity;
 import org.jetlinks.pro.patrol.entity.PatrolStandardEntity;
 import org.jetlinks.pro.patrol.entity.PatrolTaskEntity;
 import org.jetlinks.pro.patrol.integration.SaasPersonDirectory;
+import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +65,9 @@ class PatrolWorkflowTest {
     PatrolPointService points;
     PatrolCategoryService categories;
     PatrolStandardService standards;
+    PatrolItemCategoryService itemCategories;
+    PatrolItemService items;
+    PatrolSchemeService schemes;
     PatrolRosterService rosters;
     PatrolAttachmentService attachments;
     PatrolAssetSupplier supplier;
@@ -91,6 +98,9 @@ class PatrolWorkflowTest {
         standards =
                 new PatrolStandardService(
                         db.repository(PatrolStandardEntity.class, PatrolStandardEntity::new));
+        itemCategories = new PatrolItemCategoryService(db.repository(PatrolItemCategoryEntity.class, PatrolItemCategoryEntity::new));
+        items = new PatrolItemService(db.repository(PatrolItemEntity.class, PatrolItemEntity::new));
+        schemes = new PatrolSchemeService(db.repository(PatrolSchemeEntity.class, PatrolSchemeEntity::new));
         rosters =
                 new PatrolRosterService(
                         db.repository(PatrolRosterEntity.class, PatrolRosterEntity::new));
@@ -110,7 +120,7 @@ class PatrolWorkflowTest {
                         new PatrolTagService(db.repository(org.jetlinks.pro.patrol.entity.PatrolTagEntity.class,
                                 org.jetlinks.pro.patrol.entity.PatrolTagEntity::new)),
                         new PatrolWarningService(db.repository(org.jetlinks.pro.patrol.entity.PatrolWarningEntity.class,
-                                org.jetlinks.pro.patrol.entity.PatrolWarningEntity::new)));
+                                org.jetlinks.pro.patrol.entity.PatrolWarningEntity::new)), itemCategories, items, schemes);
         AssetManager manager = mock(AssetManager.class);
         when(manager.getAssets(any(AssetType.class), anyCollection()))
                 .thenAnswer(inv -> supplier.getAssets(inv.getArgument(0), inv.getArgument(1)));
@@ -150,7 +160,7 @@ class PatrolWorkflowTest {
                                 org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new)),
                         categories,
                         generationRepository,
-                        TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                        TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
         var category = new PatrolCategoryEntity();
         category.setId("category"); category.setName("Building"); category.setScopeKey("app"); category.setProjectId("project"); category.setProjectName("Project");
         category.setExtension("tenantId", "north"); categories.insert(category).block();
@@ -180,6 +190,153 @@ class PatrolWorkflowTest {
         standard.setExtension("tenantId", "north");
         standards.insert(standard).block();
         seedPlan("plan", "north");
+    }
+
+    @Test
+    void librarySchemesReplaceOneRuleSourceAndNeverRewriteGeneratedDates() {
+        db.enableTenantQueries();
+        var day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var tx = TransactionalOperator.create(new R2dbcTransactionManager(db.connections));
+        var plan = plans.findById("plan").block();
+        var rule = new PatrolRule(Map.of(day.getDayOfWeek().getValue(), List.of(new PatrolRule.Window(0, 1440, 60, 1))),
+                Map.of(day.plusDays(1), List.of(new PatrolRule.Window(0, 1440, 60, 1)),
+                        day.plusDays(2), List.of(new PatrolRule.Window(0, 1440, 60, 1))), 0);
+        plan.setRule(rule);
+        plan.setEffectiveFrom(day.minusDays(1));
+        plan.setEffectiveTo(day.plusDays(2));
+        plans.updateById(plan.getId(), plan).block();
+        var sealed = generator.generate(plan.getId(), day.plusDays(1)).contextWrite(identity).single().block();
+        assertEquals("lock", sealed.getStandardSnapshot().get(0).id());
+
+        var category = new PatrolItemCategoryEntity();
+        category.setId("item-category"); category.setName("Fire"); category.setProjectId("project");
+        category.setExtension("tenantId", "north");
+        var validator = categoryValidator();
+        validator.validate(category).then(itemCategories.insert(category)).as(tx::transactional).contextWrite(identity).block();
+
+        var item = new PatrolItemEntity();
+        item.setId("item"); item.setName("Door"); item.setProjectId("project"); item.setCategoryId(category.getId());
+        item.setExtension("tenantId", "north");
+        item.setItem(new PatrolStandardEntity.CheckItem(null, "client-title", true, List.of("normal", "broken")));
+        validator.validate(item).then(items.insert(item)).as(tx::transactional).contextWrite(identity).block();
+        var storedItem = items.findById(item.getId()).block();
+        assertEquals("choice", storedItem.getItemType());
+        assertEquals("item", storedItem.getItem().id());
+        assertEquals("Door", storedItem.getItem().title());
+        assertEquals(List.of(), storedItem.getItem().abnormalOptions());
+
+        var scheme = new PatrolSchemeEntity();
+        scheme.setId("scheme"); scheme.setName("Fire patrol"); scheme.setProjectId("project");
+        scheme.setDefaultRoleId("post"); scheme.setExtension("tenantId", "north");
+        scheme.setRule(rule); scheme.setItemIds(List.of(item.getId()));
+        validator.validate(scheme).then(schemes.insert(scheme)).as(tx::transactional).contextWrite(identity).block();
+
+        var assignments = pointAssignments();
+        var binding = new PatrolPointAssignmentService.Rule("post", null, null, scheme.getId());
+        assignments.configureAll(List.of("point"), List.of(binding), "category").contextWrite(identity).block();
+        var converted = plans.findById(plan.getId()).block();
+        assertEquals("scheme", converted.getSchemeId());
+        assertEquals(null, converted.getStandardId());
+        assertEquals(null, converted.getRule());
+        var details = assignments.detail(List.of("point"), "category").contextWrite(identity).block();
+        assertEquals(plan.getId(), details.get(0).assignments().get(0).getId());
+        assertEquals("Fire patrol", details.get(0).assignments().get(0).getSchemeName());
+        var controller = new org.jetlinks.pro.patrol.web.PatrolSchemeController(schemes, validator, configDeletion(), plans);
+        var query = org.hswebframework.web.api.crud.entity.QueryParamEntity.newQuery().is("id", scheme.getId()).getParam();
+        assertEquals(1L, controller.queryPager(Mono.just(query)).contextWrite(identity).block().getData().get(0).getBoundPointCount());
+        assertEquals(1L, controller.getById(scheme.getId()).contextWrite(identity).block().getBoundPointCount());
+        var withoutReplacingTheSeal = generator.generate(plan.getId(), day.plusDays(1)).contextWrite(identity).single().block();
+        assertEquals(sealed.getId(), withoutReplacingTheSeal.getId());
+        assertEquals(sealed.getRuleVersion(), withoutReplacingTheSeal.getRuleVersion());
+        assertEquals("lock", withoutReplacingTheSeal.getStandardSnapshot().get(0).id());
+
+        item.setName("Door v2");
+        validator.validate(item, storedItem).then(items.updateById(item.getId(), item)).as(tx::transactional).contextWrite(identity).block();
+        var firstSchemeTask = generator.generate(plan.getId(), day).contextWrite(identity).single().block();
+        assertEquals("scheme", firstSchemeTask.getSchemeId());
+        assertEquals("Fire patrol", firstSchemeTask.getSchemeName());
+        assertEquals("Door", firstSchemeTask.getStandardSnapshot().get(0).title());
+
+        scheme.setName("Fire patrol v2");
+        validator.validate(scheme, schemes.findById(scheme.getId()).block()).then(schemes.updateById(scheme.getId(), scheme))
+                .as(tx::transactional).contextWrite(identity).block();
+        var updatedTask = generator.generate(plan.getId(), day.plusDays(2)).contextWrite(identity).single().block();
+        assertEquals("Fire patrol v2", updatedTask.getSchemeName());
+        assertEquals("Door v2", updatedTask.getStandardSnapshot().get(0).title());
+        assertEquals("Fire patrol", tasks.findById(firstSchemeTask.getId()).block().getSchemeName());
+
+        var type = org.jetlinks.pro.patrol.asset.PatrolAssetType.patrolScheme;
+        StepVerifier.create(configDeletion().delete(type, scheme.getId()).contextWrite(identity))
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        schemes.createUpdate().set("enabled", false).where("id", scheme.getId()).execute().block();
+        new PatrolDailyGeneration(plans, generator).generate(day.plusDays(7)).block();
+        assertEquals(3, generationRepository.createQuery().count().block());
+        assertTrue(plans.findById(plan.getId()).block().isEnabled());
+        // 可保留原有已停用方案，但不能将停用方案新绑到不同角色。
+        assignments.configureAll(List.of("point"), List.of(binding), "category").contextWrite(identity).block();
+        StepVerifier.create(assignments.configureAll(List.of("point"),
+                        List.of(new PatrolPointAssignmentService.Rule("", null, null, scheme.getId())),
+                        "category").contextWrite(identity))
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        assertTrue(plans.findById(plan.getId()).block().isEnabled());
+
+        // 同点位其他角色不重复计算；不可读指派（异租户）不能通过汇总泄露。
+        var outside = new PatrolPointEntity();
+        outside.setId("outside-point"); outside.setName("Outside"); outside.setCode("OUT001");
+        outside.setCategoryId("category"); outside.setScopeKey("app"); outside.setProjectId("project");
+        outside.setExtension("tenantId", "south");
+        points.insert(outside).block();
+        for (boolean hidden : List.of(false, true)) {
+            var extra = new PatrolPlanEntity();
+            extra.setId(hidden ? "hidden-assignment" : "same-point-assignment");
+            extra.setName("Extra"); extra.setScopeKey("app"); extra.setProjectId("project");
+            extra.setPointId(hidden ? outside.getId() : "point"); extra.setCategoryId("category");
+            extra.setRoleId(""); extra.setSchemeId(scheme.getId());
+            extra.setExtension("tenantId", hidden ? "south" : "north");
+            plans.insert(extra).block();
+        }
+        assertEquals(1L, controller.getById(scheme.getId()).contextWrite(identity).block().getBoundPointCount());
+    }
+
+    @Test
+    void newAnswersAndOverallPhotosArePersistedAndCheckedAsOwnedEvidence() {
+        seedTask(2);
+        var task = tasks.findById("task").block();
+        task.setStandardSnapshot(List.of(
+                new PatrolStandardEntity.CheckItem("choices", "Checks", true, List.of("good", "bad"),
+                        PatrolStandardEntity.ItemType.multipleChoice, null, null, null, List.of(), false, null,
+                        List.of("bad"), null, null, null, null, null, null, null),
+                new PatrolStandardEntity.CheckItem("photos", "Images", true, List.of(),
+                        PatrolStandardEntity.ItemType.image, null, null, null, List.of(), false, null,
+                        null, null, 2, 4, true, null, null, null)));
+        tasks.updateById(task.getId(), task).block();
+        for (String id : List.of("photo1", "photo2", "photo3", "foreign")) {
+            var photo = new org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity();
+            photo.setId(id); photo.setName(id); photo.setScopeKey("app"); photo.setProjectId("project");
+            photo.setCreatorId(id.equals("foreign") ? "bob" : "alice"); photo.setExtension("tenantId", "north");
+            photo.setPurpose(org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity.Purpose.evidence);
+            photo.setPlatformFileId(id); photo.setMediaType("image/png");
+            photo.setInternalUrl("internal"); photo.setLength(100);
+            attachments.insert(photo).block();
+        }
+        var answers = List.of(
+                new PatrolExecutionEntity.Answer("choices", null, null, List.of("good", "bad"), null),
+                new PatrolExecutionEntity.Answer("photos", null, null, null, List.of("photo1", "photo2")));
+        var denied = new PatrolExecutionWorkflow.Submission("task", "new-answers-denied", answers,
+                "Check", null, null, null, List.of("foreign"));
+        StepVerifier.create(workflow.submit(denied).contextWrite(identity))
+                .expectError(org.hswebframework.web.authorization.exception.AccessDenyException.class).verify();
+        assertEquals(0, tasks.findById("task").block().getCompletedCount());
+
+        var request = new PatrolExecutionWorkflow.Submission("task", "new-answers", answers,
+                "Check", null, null, null, List.of("photo3"));
+        var saved = workflow.submit(request).contextWrite(identity).block();
+        var loaded = executions.findById(saved.getId()).block();
+        assertEquals(answers, loaded.getAnswers());
+        assertEquals(List.of("photo3"), loaded.getEvidenceAttachmentIds());
+        assertEquals(PatrolExecutionEntity.CheckResult.fail, loaded.getResult());
+        assertEquals(saved.getId(), workflow.submit(request).contextWrite(identity).block().getId());
+        assertEquals(1, tasks.findById("task").block().getCompletedCount());
     }
 
     void seedPlan(String id, String tenant) {
@@ -477,7 +634,7 @@ class PatrolWorkflowTest {
                 new PatrolLevelService(db.repository(org.jetlinks.pro.patrol.entity.PatrolLevelEntity.class,
                         org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new)),
                 new PatrolTagService(db.repository(org.jetlinks.pro.patrol.entity.PatrolTagEntity.class,
-                        org.jetlinks.pro.patrol.entity.PatrolTagEntity::new)));
+                        org.jetlinks.pro.patrol.entity.PatrolTagEntity::new)), itemCategories, items, schemes);
     }
 
     @Test
@@ -541,7 +698,7 @@ class PatrolWorkflowTest {
         var scope = mock(org.jetlinks.pro.patrol.integration.PatrolScope.class);
         when(scope.current()).thenReturn(Mono.just(new org.jetlinks.pro.patrol.integration.PatrolScope.Current("app")));
         var assignments = new PatrolPointAssignmentService(staleReader, plans, categoryValidator(), scope,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
         var pending = assignments.assign(List.of("point"), List.of("post"), "category")
                 .contextWrite(identity).subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()).toFuture();
         try {
@@ -1039,7 +1196,7 @@ class PatrolWorkflowTest {
                                 org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new)),
                         categories,
                         generationRepository,
-                        TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                        TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
         StepVerifier.create(service.generate("plan", LocalDate.now()).contextWrite(identity))
                 .expectError()
                 .verify();
@@ -1221,6 +1378,12 @@ class PatrolWorkflowTest {
                 .map(PatrolGenerationEntity::getId).collect(java.util.stream.Collectors.toSet());
         assertEquals(4, ids.size());
         assertEquals(4, controller.count(applied.clone()).contextWrite(identity).block());
+        var summary = controller.summary(new org.hswebframework.web.api.crud.entity.QueryParamEntity())
+                .contextWrite(identity).block();
+        assertEquals(5, summary.total());
+        assertEquals(4, summary.missed());
+        assertEquals(1, summary.pending());
+        assertEquals(4, summary.applied());
         // 导出忽略当前列表页，保留同一申请条件和计划资产隔离；foreign 不进入文件。
         applied.setPageSize(1);
         var download = controller.export(applied.clone()).contextWrite(identity).block();
@@ -1727,7 +1890,7 @@ class PatrolWorkflowTest {
         var scheduled = new PatrolTaskGenerator(scopedPlans, points, interactiveDirectory, standards, tasks,
                 new PatrolLevelService(db.repository(org.jetlinks.pro.patrol.entity.PatrolLevelEntity.class,
                         org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new)), categories, generationRepository,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
         scheduled.generateScheduled(plans.findById("plan").block(), LocalDate.now()).block();
         assertEquals(1, tasks.createQuery().count().block());
         assertEquals("巡更员", tasks.createQuery().fetch().blockFirst().getRoleName());
@@ -1747,20 +1910,23 @@ class PatrolWorkflowTest {
         var scheduled = new PatrolTaskGenerator(scopedPlans, points, roles, standards, tasks,
                 new PatrolLevelService(db.repository(org.jetlinks.pro.patrol.entity.PatrolLevelEntity.class,
                         org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new)), categories, generationRepository,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
         scheduled.generateScheduled(plan, LocalDate.now()).block();
         assertEquals(1, tasks.createQuery().count().block());
     }
 
     PatrolRosterImportService rosterImporter(PatrolRosterService target) {
+        return rosterImporter(target, List.of(new SaasPersonDirectory.Person("alice", "Alice")));
+    }
+
+    PatrolRosterImportService rosterImporter(PatrolRosterService target, List<SaasPersonDirectory.Person> directory) {
         var scope = mock(org.jetlinks.pro.patrol.integration.PatrolScope.class);
         when(scope.current()).thenReturn(Mono.just(new org.jetlinks.pro.patrol.integration.PatrolScope.Current("app")));
         var people = mock(SaasPersonDirectory.class);
         when(people.assertMembers(List.of("alice"))).thenReturn(Mono.empty());
-        when(people.query(any())).thenReturn(Mono.just(org.hswebframework.web.api.crud.entity.PagerResult.of(1,
-                List.of(new SaasPersonDirectory.Person("alice", "Alice")))));
-        var validator = new PatrolConfigurationValidator(null, points, standards, roles, people, scope, attachments, null, null);
-        return new PatrolRosterImportService(target, roles, validator, people, scope,
+        when(people.query(any())).thenReturn(Mono.just(org.hswebframework.web.api.crud.entity.PagerResult.of(directory.size(), directory)));
+        var validator = new PatrolConfigurationValidator(null, points, standards, roles, people, scope, attachments, null, null, itemCategories, items, schemes);
+        return new PatrolRosterImportService(target, validator, people, scope,
                 db.repository(org.jetlinks.pro.patrol.entity.PatrolRosterMonthEntity.class,
                         org.jetlinks.pro.patrol.entity.PatrolRosterMonthEntity::new),
                 TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
@@ -1770,12 +1936,12 @@ class PatrolWorkflowTest {
     void monthlyImportReplacesAtomicallyRetainsAuditAndRejectsUnauthorizedOldRoster() throws Exception {
         var service = rosterImporter(rosters);
         var month = java.time.YearMonth.of(2026, 11);
-        var file = PatrolRosterWorkbookTest.workbook("alice", "夜班");
+        var file = PatrolRosterWorkbookTest.workbook("Alice", "夜班");
         assertEquals(1, service.importMonth(month, file).contextWrite(identity).block());
         var old = rosters.createQuery().fetch().blockFirst();
         // 测试模拟平台实体事件给资产添加的租户归属，再使用真实 TenantAssetsHolder 验证 save。
         old.setExtension("tenantId", "north"); rosters.updateById(old.getId(), old).block();
-        assertEquals(1, service.importMonth(month, PatrolRosterWorkbookTest.workbook("alice", "休息")).contextWrite(identity).block());
+        assertEquals(1, service.importMonth(month, PatrolRosterWorkbookTest.workbook("Alice", "休息")).contextWrite(identity).block());
         assertEquals(2, rosters.createQuery().count().block());
         assertEquals(1, rosters.createQuery().where(PatrolRosterEntity::isEnabled, true).count().block());
         assertTrue(!rosters.findById(old.getId()).block().isEnabled());
@@ -1791,7 +1957,7 @@ class PatrolWorkflowTest {
     void importFailureRollsBackDeactivationAndWrongMembersNeverWrite() throws Exception {
         var service = rosterImporter(rosters);
         var month = java.time.YearMonth.of(2026, 11);
-        var file = PatrolRosterWorkbookTest.workbook("alice", "夜班");
+        var file = PatrolRosterWorkbookTest.workbook("Alice", "夜班");
         service.importMonth(month, file).contextWrite(identity).block();
         var old = rosters.createQuery().fetch().blockFirst(); old.setExtension("tenantId", "north");
         rosters.updateById(old.getId(), old).block();
@@ -1802,7 +1968,13 @@ class PatrolWorkflowTest {
         assertTrue(rosters.findById(old.getId()).block().isEnabled());
         assertEquals(1, rosters.createQuery().count().block());
         StepVerifier.create(service.importMonth(month, PatrolRosterWorkbookTest.workbook("unassigned", "夜班"))
-                .contextWrite(identity)).expectError().verify();
+                .contextWrite(identity)).expectErrorSatisfies(error ->
+                        assertEquals("error.patrol.roster.employee_not_found", ((BusinessException) error).getI18nCode())).verify();
+        var ambiguous = rosterImporter(rosters, List.of(
+                new SaasPersonDirectory.Person("alice", "Alice"), new SaasPersonDirectory.Person("other-alice", "Alice")));
+        StepVerifier.create(ambiguous.importMonth(month, file).contextWrite(identity)).expectErrorSatisfies(error ->
+                assertEquals("error.patrol.roster.employee_ambiguous", ((BusinessException) error).getI18nCode())).verify();
+        assertTrue(rosters.findById(old.getId()).block().isEnabled());
         assertEquals(1, rosters.createQuery().count().block());
     }
 
@@ -1814,9 +1986,9 @@ class PatrolWorkflowTest {
         var levels = new PatrolLevelService(db.repository(org.jetlinks.pro.patrol.entity.PatrolLevelEntity.class,
                 org.jetlinks.pro.patrol.entity.PatrolLevelEntity::new));
         var validator = new PatrolConfigurationValidator(categories, points, standards, roles,
-                mock(SaasPersonDirectory.class), scope, attachments, levels, null);
+                mock(SaasPersonDirectory.class), scope, attachments, levels, null, itemCategories, items, schemes);
         return new PatrolPointAssignmentService(points, target, validator, scope,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), schemes);
     }
 
     void secondAssignmentPost() {
@@ -2450,7 +2622,7 @@ class PatrolWorkflowTest {
                 new PatrolWarningService(db.repository(org.jetlinks.pro.patrol.entity.PatrolWarningEntity.class,
                         org.jetlinks.pro.patrol.entity.PatrolWarningEntity::new)), plans, categories, points,
                 db.repository(org.jetlinks.pro.patrol.entity.PatrolPointCategoryEntity.class, org.jetlinks.pro.patrol.entity.PatrolPointCategoryEntity::new), scope,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), itemCategories, items, schemes);
     }
 
     PatrolStandardEntity unusedStandard(String id, String scope, String tenant) {
@@ -2626,7 +2798,7 @@ class PatrolWorkflowTest {
         when(scope.current()).thenReturn(Mono.just(new org.jetlinks.pro.patrol.integration.PatrolScope.Current("app")));
         var deletion = new PatrolConfigDeletionService(null, lockedStandard, null, plans, categories, points,
                 db.repository(org.jetlinks.pro.patrol.entity.PatrolPointCategoryEntity.class, org.jetlinks.pro.patrol.entity.PatrolPointCategoryEntity::new), scope,
-                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)));
+                TransactionalOperator.create(new R2dbcTransactionManager(db.connections)), itemCategories, items, schemes);
         var writer = standards.findForUpdate("unused").flatMap(value -> {
             acquired.tryEmitEmpty();
             return deleting.asMono().publishOn(reactor.core.scheduler.Schedulers.boundedElastic()).then(plans.createUpdate().set("standardId", "unused").where("id", "plan").execute());

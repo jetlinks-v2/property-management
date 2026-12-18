@@ -8,6 +8,11 @@
     </parent>
     <artifactId>property-patrol-manager</artifactId>
     <dependencies>
+        <dependency>
+            <groupId>org.jetlinks.pro</groupId>
+            <artifactId>property-repair-core</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- 只依赖基础数据公开契约，不装配基础实现。 -->
         <dependency>
             <groupId>org.jetlinks.pro</groupId>

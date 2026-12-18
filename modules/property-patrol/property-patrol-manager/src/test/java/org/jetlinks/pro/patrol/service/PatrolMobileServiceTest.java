@@ -13,6 +13,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -80,6 +81,47 @@ class PatrolMobileServiceTest {
         assertEquals("error.patrol.execution.completed", completed.reason());
         var history = mobile.history(new QueryParamEntity()).contextWrite(fixture.identity).block();
         assertEquals(1, history.getTotal()); assertEquals(first.getId(), history.getData().get(0).getId());
+    }
+
+    @Test
+    void workbenchDeduplicatesPendingPointsAndCountsOnlyDueProjectTasksInCurrentMonth() {
+        var zone = ZoneId.of("Asia/Shanghai");
+        var date = LocalDate.of(2026, 12, 16);
+        var now = date.atTime(12, 0).atZone(zone).toInstant();
+        var task = fixture.seedTask(3, now.minusSeconds(600).toEpochMilli(), now.plusSeconds(600).toEpochMilli(), date);
+        fixture.tasks.createUpdate().set("projectId", "project").where("id", task.getId()).execute().block();
+        task.setProjectId("project");
+        task.setId("another-open-period");
+        task.setPeriodNo(2);
+        task.setStartTime(now.plusSeconds(700).toEpochMilli());
+        task.setEndTime(now.plusSeconds(900).toEpochMilli());
+        fixture.tasks.insert(task).block();
+        task.setId("due");
+        task.setPeriodNo(3);
+        task.setStartTime(now.minusSeconds(3600).toEpochMilli());
+        task.setEndTime(now.minusSeconds(1800).toEpochMilli());
+        task.setCompletedCount(2);
+        fixture.tasks.insert(task).block();
+        task.setId("previous-month");
+        var previous = date.withDayOfMonth(1).minusDays(1);
+        task.setBelongDate(previous.toString());
+        task.setTaskGroupId(PatrolTaskGenerator.groupId("plan", previous));
+        task.setPeriodNo(1);
+        task.setStartTime(previous.atTime(10, 0).atZone(zone).toInstant().toEpochMilli());
+        task.setEndTime(previous.atTime(11, 0).atZone(zone).toInstant().toEpochMilli());
+        fixture.tasks.insert(task).block();
+        task.setId("other-project");
+        fixture.seedPlan("other-workbench-plan", "north");
+        task.setPlanId("other-workbench-plan");
+        task.setTaskGroupId(PatrolTaskGenerator.groupId("other-workbench-plan", date));
+        task.setStartTime(now.minusSeconds(7200).toEpochMilli());
+        task.setEndTime(now.minusSeconds(5400).toEpochMilli());
+        task.setBelongDate(date.toString());
+        task.setProjectId("other-project");
+        fixture.tasks.insert(task).block();
+
+        assertEquals(new PatrolMobileService.Workbench(1, 3, 2),
+                mobile.workbench(now).contextWrite(fixture.identity).block());
     }
 
     @Test

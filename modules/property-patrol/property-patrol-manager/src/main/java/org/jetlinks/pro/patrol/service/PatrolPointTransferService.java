@@ -180,7 +180,7 @@ public class PatrolPointTransferService {
                     }).toList();
                     return Flux.fromIterable(active.stream().map(PatrolPlanEntity::getRoleId).toList()).filter(id -> !id.isBlank()).distinct()
                             .concatMap(roles::findById).collectMap(PatrolConfigEntity::getId, PatrolConfigEntity::getName)
-                            .map(names -> { names.put("", "全员巡更"); return active.stream().filter(row -> names.containsKey(row.getRoleId()))
+                            .map(names -> { names.put("", "未指定角色"); return active.stream().filter(row -> names.containsKey(row.getRoleId()))
                                     .collect(Collectors.groupingBy(PatrolPlanEntity::getPointId, Collectors.mapping(row -> names.get(row.getRoleId()),
                                             Collectors.collectingAndThen(Collectors.toCollection(TreeSet::new), set -> String.join("、", set))))); });
                 });

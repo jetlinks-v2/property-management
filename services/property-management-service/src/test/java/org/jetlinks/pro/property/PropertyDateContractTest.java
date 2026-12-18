@@ -31,7 +31,7 @@ class PropertyDateContractTest {
         assertEquals("2026-11-20", mapper.valueToTree(
                 new PatrolStatisticsService.Report(day, day, List.of(), null)).path("from").asText());
         assertEquals("2026-11-20", mapper.valueToTree(
-                new PatrolOverview.Report(day, day, 0, null, List.of(), List.of(), List.of()))
+                new PatrolOverview.Report(day, day, 0, null, List.of(), List.of(), List.of(), null, List.of(), new PatrolOverview.AnomalyCounts(0, 0)))
                 .path("to").asText());
     }
 }

@@ -8,6 +8,9 @@ import org.jetlinks.pro.assets.AssetSupplier;
 import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.DefaultAsset;
 import org.jetlinks.pro.patrol.entity.PatrolConfigEntity;
+import org.jetlinks.pro.patrol.service.PatrolItemCategoryService;
+import org.jetlinks.pro.patrol.service.PatrolItemService;
+import org.jetlinks.pro.patrol.service.PatrolSchemeService;
 import org.jetlinks.pro.patrol.service.PatrolCategoryService;
 import org.jetlinks.pro.patrol.service.PatrolPlanService;
 import org.jetlinks.pro.patrol.service.PatrolPointService;
@@ -38,6 +41,9 @@ public class PatrolAssetSupplier implements AssetSupplier {
     private final PatrolLevelService levels;
     private final PatrolTagService tags;
     private final PatrolWarningService warnings;
+    private final PatrolItemCategoryService itemCategories;
+    private final PatrolItemService items;
+    private final PatrolSchemeService schemes;
 
     public List<? extends AssetType> getTypes() {
         return List.of(PatrolAssetType.values());
@@ -61,6 +67,9 @@ public class PatrolAssetSupplier implements AssetSupplier {
                     case patrolCategory -> categories;
                     case patrolPoint -> points;
                     case patrolStandard -> standards;
+                    case patrolItemCategory -> itemCategories;
+                    case patrolItem -> items;
+                    case patrolScheme -> schemes;
                     case patrolRoster -> rosters;
                     case patrolPlan -> plans;
                     case patrolAttachment -> attachments;

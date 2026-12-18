@@ -1,5 +1,6 @@
 package org.jetlinks.pro.patrol.entity;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -44,6 +45,17 @@ public class PatrolExecutionEntity extends GenericEntity<String> {
     @Transient private String categoryName;
     @Transient private String levelId;
     @Transient private String levelName;
+    @Transient private String schemeId;
+    @Transient private String schemeName;
+    @Transient private String roleName;
+
+    /** 转报事回执与打卡检查结果独立保存。 */
+    @Column(length = 64)
+    private String repairOrderId;
+    @Column(length = 128)
+    private String repairOrderNumber;
+    @Column(length = 128)
+    private String repairApplicationId;
 
     /** 生成时确定的逻辑任务组；不得由查询端按点位和日期重新推算。 */
     @Column(length = 64, updatable = false)
@@ -108,6 +120,13 @@ public class PatrolExecutionEntity extends GenericEntity<String> {
     @ColumnType(jdbcType = JDBCType.LONGVARCHAR, javaType = String.class)
     private List<Answer> answers;
 
+    /** 整次打卡的现场照片，独立于每道检查项的证据。 */
+    @Column
+    @JsonCodec
+    @ColumnType(jdbcType = JDBCType.LONGVARCHAR, javaType = String.class)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> evidenceAttachmentIds;
+
     @Column
     @JsonCodec
     @ColumnType(jdbcType = JDBCType.LONGVARCHAR, javaType = String.class)
@@ -132,8 +151,21 @@ public class PatrolExecutionEntity extends GenericEntity<String> {
             @NotBlank @Size(max = 64) String itemId,
             // 避免当前 FastBeanCopier record 生成代码中 value 局部变量重名；JSON 契约仍为 value。
             @com.fasterxml.jackson.annotation.JsonProperty("value") @Size(max = 2000) String answerValue,
-            @Size(max = 64) String attachmentId) {
+            @Size(max = 64) String attachmentId,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 50) List<@NotBlank @Size(max = 128) String> values,
+            @JsonInclude(JsonInclude.Include.NON_NULL) @Size(max = 9) List<@NotBlank @Size(max = 64) String> attachmentIds) {
+        public Answer {
+            values = values == null || values.isEmpty() ? null : List.copyOf(values);
+            attachmentIds = attachmentIds == null || attachmentIds.isEmpty() ? null : List.copyOf(attachmentIds);
+        }
+
         public Answer(String itemId, String value) { this(itemId, value, null); }
+        public Answer(String itemId, String value, String attachmentId) { this(itemId, value, attachmentId, null, null); }
         public String value() { return answerValue; }
+
+        public List<String> evidenceIds() {
+            return attachmentIds != null ? attachmentIds
+                    : attachmentId == null || attachmentId.isBlank() ? List.of() : List.of(attachmentId);
+        }
     }
 }

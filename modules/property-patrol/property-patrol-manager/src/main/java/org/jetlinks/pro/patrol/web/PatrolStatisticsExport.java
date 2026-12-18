@@ -91,7 +91,7 @@ final class PatrolStatisticsExport {
             String period = report.from() + " ～ " + report.to();
             data(sheet, report.total(), "总计", period, qualification, "全部项目汇总");
             for (var item : report.rows()) data(sheet, item,
-                    people && "".equals(item.id()) ? "全员巡更" : item.name(), period, qualification, item.projectName());
+                    people && "".equals(item.id()) ? "未指定角色" : item.name(), period, qualification, item.projectName());
             sheet.createFreezePane(0, 2);
             sheet.setColumnWidth(0, 28 * 256);
             sheet.setColumnWidth(1, 32 * 256);

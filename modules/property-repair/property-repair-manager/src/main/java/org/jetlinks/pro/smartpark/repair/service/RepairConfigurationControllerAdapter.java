@@ -4,6 +4,9 @@ import org.hswebframework.web.api.crud.entity.QueryParamEntity;import org.jetlin
 /** 公开命令读取配置复用报修目录和 AssetsHolder 范围，不返回私有流程管理能力。 */
 @Service @RequiredArgsConstructor public class RepairConfigurationControllerAdapter {
  private final RepairConfigurationService configs;private final RepairContextProvider contexts;private final RepairDirectory directory;private final TenantAssetScope tenants;
- public Flux<QualityRepairOption> options(String project){return contexts.current().flatMap(c->directory.project(project).then(AssetsHolder.injectQueryParam(QueryParamEntity.newQuery().where("applicationId",c.applicationId()).and("businessProjectId",project).and("enabled",true).getParam(),RepairAssetType.repairConfiguration,"id"))).flatMap(q->tenants.injectQuery(q,RepairAssetType.repairConfiguration,"id"))
-  .flatMapMany(q->configs.createQuery().setParam(q).in("kind",java.util.List.of("category","channel","label","formOptions")).fetch()).map(r->new QualityRepairOption(r.getId(),r.getName(),r.getKind(),r.getParentId(),r.getConfiguration()));}
+ public Flux<QualityRepairOption> options(String project){
+  return options(project,java.util.List.of("category","channel","label","formOptions"));
+ }
+ Flux<QualityRepairOption> options(String project,java.util.List<String> kinds){return contexts.current().flatMap(c->directory.project(project).then(AssetsHolder.injectQueryParam(QueryParamEntity.newQuery().where("applicationId",c.applicationId()).and("businessProjectId",project).and("enabled",true).getParam(),RepairAssetType.repairConfiguration,"id"))).flatMap(q->tenants.injectQuery(q,RepairAssetType.repairConfiguration,"id"))
+  .flatMapMany(q->configs.createQuery().setParam(q).in("kind",kinds).fetch()).map(r->new QualityRepairOption(r.getId(),r.getName(),r.getKind(),r.getParentId(),r.getConfiguration()));}
 }

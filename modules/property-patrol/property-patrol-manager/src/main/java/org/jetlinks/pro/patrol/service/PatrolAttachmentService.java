@@ -13,6 +13,7 @@ import org.jetlinks.pro.patrol.asset.PatrolAssetType;
 import org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity;
 import org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity.Purpose;
 import org.jetlinks.pro.patrol.integration.PatrolScope;
+import org.jetlinks.pro.patrol.integration.PatrolProjectContext;
 import org.jetlinks.pro.patrol.integration.PlatformPatrolFiles;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.codec.multipart.FilePart;
@@ -84,15 +85,23 @@ public class PatrolAttachmentService extends GenericReactiveCrudService<PatrolAt
 
     public Mono<Void> assertReferences(Collection<String> ids, Purpose purpose, String scopeKey, String creatorId,
                                        String projectId) {
-        return Flux.fromIterable(ids).distinct().concatMap(id -> authorized(id).flatMap(attachment -> {
-            if (!scopeKey.equals(attachment.getScopeKey()) || attachment.getPurpose() != purpose
-                    || creatorId != null && !creatorId.equals(attachment.getCreatorId()))
-                return Mono.error(new AccessDenyException.NoStackTrace());
-            if (projectId == null) return Mono.just(attachment);
-            return org.jetlinks.pro.patrol.integration.PatrolProjectContext.current().flatMap(context ->
-                    context.canReference(projectId, attachment.getProjectId())
-                    ? Mono.just(attachment) : Mono.error(new AccessDenyException.NoStackTrace()));
-        })).then();
+        if (ids.isEmpty()) return Mono.empty();
+        var checks = Flux.fromIterable(ids).distinct().buffer(200).concatMap(batch ->
+                // 多图题按批读取和校验；身份、用途、应用、项目仍与单图一致。
+                AssetsHolder.assertPermission(Flux.fromIterable(batch), PatrolAssetType.patrolAttachment,
+                                id -> id, CrudAssetPermission.read).thenMany(findById(batch))
+                        .collectList().flatMap(rows -> {
+                            if (rows.size() != batch.size()) return Mono.error(new NotFoundException());
+                            if (rows.stream().anyMatch(attachment -> !scopeKey.equals(attachment.getScopeKey())
+                                    || attachment.getPurpose() != purpose
+                                    || creatorId != null && !creatorId.equals(attachment.getCreatorId())))
+                                return Mono.error(new AccessDenyException.NoStackTrace());
+                            if (projectId == null) return Mono.empty();
+                            return PatrolProjectContext.current().flatMap(context -> rows.stream().allMatch(attachment ->
+                                    context.canReference(projectId, attachment.getProjectId()))
+                                    ? Mono.empty() : Mono.error(new AccessDenyException.NoStackTrace()));
+                        }));
+        return checks.then();
     }
 
     public Mono<Preview> preview(String id) {

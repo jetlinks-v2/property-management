@@ -57,18 +57,35 @@ jetlinks:
                 owner: app
                 options: {appName: cloud-patrol}
                 granted: true
-                buttons:
-                  - {id: save, granted: true}
-                  - {id: delete, granted: true}
               - id: patrol-points
                 owner: app
                 options: {appName: cloud-patrol}
                 granted: true
                 buttons:
+                  # 点位和点位分类共用保存按钮；分类删除仍是独立动作。
                   - {id: save, granted: true}
+                  - {id: categoryDelete, granted: true}
                   - {id: assign, granted: true}
                   - {id: importRoster, granted: true}
                   - {id: generate, granted: true}
+              - id: patrol-items
+                owner: app
+                options: {appName: cloud-patrol}
+                granted: true
+                buttons:
+                  - {id: view, granted: true}
+                  - {id: save, granted: true}
+                  - {id: delete, granted: true}
+                  - {id: categorySave, granted: true}
+                  - {id: categoryDelete, granted: true}
+              - id: patrol-schemes
+                owner: app
+                options: {appName: cloud-patrol}
+                granted: true
+                buttons:
+                  - {id: view, granted: true}
+                  - {id: save, granted: true}
+                  - {id: delete, granted: true}
               - id: patrol-standards
                 owner: app
                 options: {appName: cloud-patrol}
@@ -81,9 +98,21 @@ jetlinks:
                 options: {appName: cloud-patrol}
                 granted: true
                 buttons:
-                  - {id: mobile, granted: true}
+                  - {id: checkIn, granted: true}
                   - {id: applyMissed, granted: true}
                   - {id: auditMissed, granted: true}
+              - id: patrol-missed-review
+                owner: app
+                options: {appName: cloud-patrol}
+                granted: false
+                buttons:
+                  - {id: auditMissed, granted: false}
+              - id: patrol-anomalies
+                owner: app
+                options: {appName: cloud-patrol}
+                granted: false
+                buttons:
+                  - {id: transferRepair, granted: false}
               - id: patrol-levels
                 owner: app
                 options: {appName: cloud-patrol}
@@ -104,6 +133,15 @@ jetlinks:
                 accesses: [{supportId: business_application}]
                 options: {scopeStrategy: SELECT_AND_BIND}
               - asset-type: patrolPoint
+                accesses: [{supportId: business_application}]
+                options: {scopeStrategy: SELECT_AND_BIND}
+              - asset-type: patrolItemCategory
+                accesses: [{supportId: business_application}]
+                options: {scopeStrategy: SELECT_AND_BIND}
+              - asset-type: patrolItem
+                accesses: [{supportId: business_application}]
+                options: {scopeStrategy: SELECT_AND_BIND}
+              - asset-type: patrolScheme
                 accesses: [{supportId: business_application}]
                 options: {scopeStrategy: SELECT_AND_BIND}
               - asset-type: patrolStandard
