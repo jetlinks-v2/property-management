@@ -94,7 +94,7 @@ public class RepairExportService {
     }
     public Mono<RepairExportEntity> authorizeDownload(RepairExportEntity task){
         RepairFlowRules.require("completed".equals(task.getStatus()),"export_not_ready");
-        // 角色撤权后禁止继续下载旧文件；即使导出人仍有菜单权限，也不能复用旧授权快照。
+        // 使用当前请求的资产权限复核文件内的工单，避免沿用生成文件时的权限。
         // 最大20万条不一次展开成SQL IN；所有批次通过之前不向客户端输出文件字节。
         Mono<Void> allowed=contexts.current().flatMap(visibility::holder).flatMap(holder ->
             Flux.fromIterable(task.getOrderIds()).buffer(500)
