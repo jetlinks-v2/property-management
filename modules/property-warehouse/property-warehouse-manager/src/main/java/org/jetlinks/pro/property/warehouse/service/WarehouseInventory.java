@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.crud.query.QueryHelper;
+import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentLineEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseMasterEntity;
@@ -32,6 +33,10 @@ public class WarehouseInventory {
     private final WarehouseAccess access;
 
     public Mono<PagerResult<StockRow>> queryStocks(WarehouseListQuery input) {
+        return queryStocks(input, false);
+    }
+
+    Mono<PagerResult<StockRow>> queryStocks(WarehouseListQuery input, boolean issueOnly) {
         return access.projects(input.projectId()).flatMap(ids -> {
             if (ids.isEmpty()) return Mono.just(PagerResult.of(0, List.of(), input.page()));
             var query = input.page();
@@ -42,7 +47,7 @@ public class WarehouseInventory {
             query.orderBy("id").asc();
             if (present(input.status())) query.and("id", StockStatusTerm.TYPE, input.status());
             var lookup = new StockLookupTerm.Filter(input.keyword(), input.categoryId(),
-                    input.columns().get("warehouseName"), input.columns().get("materialName"), input.columns().get("spec"));
+                    input.columns().get("warehouseName"), input.columns().get("materialName"), input.columns().get("spec"), issueOnly);
             if (lookup.active()) {
                 query.and("id", StockLookupTerm.TYPE,
                         lookup);
@@ -86,7 +91,9 @@ public class WarehouseInventory {
             if ("IN".equals(input.direction())) query.and("quantity", "gt", BigDecimal.ZERO);
             if ("OUT".equals(input.direction())) query.and("quantity", "lt", BigDecimal.ZERO);
             WarehouseColumnFilters.contains(query, input.columns(), Set.of("warehouseName", "materialName", "documentNo",
-                    "handlerName", "operatorName"));
+                    "handlerName", "operatorName", "businessNo"));
+            var source = input.columns().get("businessType");
+            if (present(source)) query.and("businessType", "eq", source);
             if (input.hasKeyword()) query.toNestQuery(q -> q.and("materialName", "like", input.pattern())
                     .or("documentNo", "like", input.pattern()).or("departmentName", "like", input.pattern())
                     .or("recipientName", "like", input.pattern()).or("handlerName", "like", input.pattern()));
@@ -118,6 +125,11 @@ public class WarehouseInventory {
                     boolean isNew = stock.getId() == null;
                     BigDecimal before = isNew ? BigDecimal.ZERO : stock.getQuantity();
                     BigDecimal delta = change.apply(before);
+                    if (document.getBusinessId() != null && before.add(delta).signum() < 0) {
+                        var key = "error.property_warehouse_issue_shortage";
+                        throw new BusinessException.NoStackTrace(
+                                key, key, 409, line.getMaterialName(), line.getQuantity(), before);
+                    }
                     BigDecimal after = WarehouseRules.balance(before, delta);
                     if (delta.signum() == 0) return Mono.empty();
                     stock.setProjectId(document.getProjectId());
@@ -145,6 +157,9 @@ public class WarehouseInventory {
         flow.setDocumentId(doc.getId());
         flow.setDocumentNo(doc.getNumber());
         flow.setKind(doc.getKind());
+        flow.setBusinessType(doc.getBusinessType());
+        flow.setBusinessId(doc.getBusinessId());
+        flow.setBusinessNo(doc.getBusinessNo());
         flow.setBeforeQuantity(before);
         flow.setQuantity(delta);
         flow.setAfterQuantity(after);

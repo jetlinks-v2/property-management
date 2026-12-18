@@ -45,6 +45,13 @@ public final class StandardOptions {
                     "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label()),
                     "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay()));
         }
+        for (var mode : RepairBillingMode.values()) {
+            var formula = mode.formula();
+            methods.add(Map.of("value", mode.name(),
+                    "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label),
+                    "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay(),
+                    "unit", mode.unit));
+        }
         options.put("billingMethods", methods);
         options.put(
                 "chargeRoundTypes", choices("precision", new Object[] {0, 1, 2}, "元", "角", "分"));
@@ -65,10 +72,10 @@ public final class StandardOptions {
                 "effectiveStatuses",
                 choices(
                         "status",
-                        new Object[] {"NOT_STARTED", "EFFECTIVE", "EXPIRED"},
+                        new Object[] {"NOT_STARTED", "EFFECTIVE", "EXPIRED", "PENDING_CONFIRMATION"},
                         "未开始",
                         "生效中",
-                        "已到期"));
+                        "已到期", "待确认"));
         return options;
     }
 

@@ -9,6 +9,7 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.smartpark.repair.asset.RepairAssetType;
 import org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity;
+import org.jetlinks.pro.smartpark.repair.entity.RepairOrderEntity;
 import reactor.core.publisher.Mono;
 import java.util.Objects;
 /** 应用配置的创建/编辑边界，不允许客户端伪造 tenantId、applicationId 或覆盖另一应用配置。 */
@@ -20,6 +21,7 @@ public class RepairConfigurationManager {
  private final RepairProcessService processes;
  private final RepairQrConfigurationService qrConfigurations;
  private final RepairDirectory projects;
+ private final RepairDefaultLevelService defaultLevels;
  @Transactional public Mono<RepairConfigurationEntity> save(RepairConfigurationEntity input){
   return contexts.current().flatMap(ctx->{
    input.setApplicationId(ctx.applicationId());
@@ -31,7 +33,7 @@ public class RepairConfigurationManager {
    }
    if(input.getEnabled()==null&&!java.util.Set.of("label","satisfaction").contains(input.getKind()))input.setEnabled(true);
    RepairFlowRules.require(!create||!"category".equals(input.getKind())||input.getSortIndex()!=null&&input.getSortIndex()>=0,"category_sort_required");
-   RepairConfigurationRules.validate(input);
+   if(!"level".equals(input.getKind()))RepairConfigurationRules.validate(input);
    long modified = System.currentTimeMillis();
    if(create)RepairFlowConfiguration.record(input,null,ctx,modified);
    Mono<Void> permission=create?Mono.empty():get(input.getId(),ctx,"category".equals(input.getKind())).flatMap(old->{
@@ -45,17 +47,41 @@ public class RepairConfigurationManager {
     RepairFlowConfiguration.record(input,old,ctx,"category".equals(input.getKind())?input.getModifyTime():modified);
     return AssetsHolder.assertPermission(RepairAssetType.repairConfiguration,old.getId(),CrudAssetPermission.save);
    });
-   permission=permission.then(projects.project(input.getBusinessProjectId())).then(validateParent(input,ctx)).then(validateDictionary(input,ctx))
-    .then(qrConfigurations.validate(input,ctx));
-   return lockConfigurationWrite(input,ctx).then(permission).then(Mono.defer(()->{
+   return lockConfigurationWrite(input,ctx).then(permission)
+    .then(projects.project(input.getBusinessProjectId())).flatMap(project->
+     "level".equals(input.getKind())?defaultLevels.ensure(ctx,project)
+      .then(Mono.defer(()->defaultLevels.lockProject(ctx,project.getId())))
+      .then(Mono.defer(()->create?defaultLevels.prepareNewLevel(input,ctx)
+       :get(input.getId(),ctx,true).doOnNext(old->input.setSortIndex(old.getSortIndex())).then()))
+      .then(Mono.fromRunnable(()->RepairConfigurationRules.validate(input))):Mono.empty())
+    .then(Mono.defer(()->validateParent(input,ctx).then(validateDictionary(input,ctx)).then(qrConfigurations.validate(input,ctx))))
+    .then(Mono.defer(()->{
     input.setApplicationId(ctx.applicationId());input.setExtension("tenantId",ctx.tenantId());
     if(create||!"category".equals(input.getKind()))input.setModifyTime(System.currentTimeMillis());
+    if("repairPrice".equals(input.getKind())){
+     var price=new java.util.HashMap<>(input.getConfiguration());
+     price.keySet().retainAll(java.util.Set.of("repairKind","unit","materialAmount","artificialAmount"));
+     price.put("operatorName",ctx.userName());input.setConfiguration(price);
+    }
     if("qr".equals(input.getKind()))input.setQrPublisherId(ctx.userId());
     if(create){input.setCreatorId(ctx.userId());input.setCreatorName(ctx.userName());input.setId(IDGenerator.MD5.generate());input.setCreateTime(input.getModifyTime());}
     if(input.getEnabled()==null)input.setEnabled(true);
     return configurations.save(input).then(create?AssetsHolder.bindAssets(reactor.core.publisher.Flux.just(input),RepairAssetType.repairConfiguration,RepairConfigurationEntity::getId).single():Mono.just(input));
    }));
   });
+ }
+ @Transactional public Mono<Void> reorderLevel(String id,int sortIndex){
+  return contexts.current().flatMap(ctx->get(id,ctx).flatMap(row->{
+   RepairFlowRules.require("level".equals(row.getKind()),"configuration_kind_invalid");
+   RepairFlowRules.require(sortIndex>0,"level_sort_invalid");
+   return AssetsHolder.assertPermission(RepairAssetType.repairConfiguration,id,CrudAssetPermission.save)
+    .then(lockLevelProject(row,ctx)).then(Mono.defer(()->get(id,ctx,true)))
+    .flatMap(current->defaultLevels.reorder(current,sortIndex,ctx));
+  }));
+ }
+ private Mono<Void> lockLevelProject(RepairConfigurationEntity row,RepairContext ctx){
+  return projects.project(row.getBusinessProjectId()).flatMap(project->defaultLevels.ensure(ctx,project)
+   .then(Mono.defer(()->defaultLevels.lockProject(ctx,project.getId()))));
  }
  /** 按ID固定顺序锁定两类配置，避免并发重关联覆盖或反向移动死锁。 */
  @Transactional public Mono<RepairConfigurationEntity> moveFlow(String sourceId,String targetId,
@@ -127,9 +153,8 @@ public class RepairConfigurationManager {
    return configurations.createQuery().where("applicationId",ctx.applicationId())
     .and("businessProjectId",input.getBusinessProjectId()).and("kind","level").fetch()
     .filter(row->!Objects.equals(row.getId(),input.getId()))
-    .doOnNext(row->RepairFlowRules.require(row.getConfiguration().get("coefficient")==null ||
-     new java.math.BigDecimal(row.getConfiguration().get("coefficient").toString())
-      .compareTo(java.math.BigDecimal.valueOf(input.getLevelCoefficient()))!=0,"level_coefficient_duplicate")).then();
+    .filter(row->Objects.equals(RepairDefaultLevelService.coefficient(row),input.getLevelCoefficient()))
+    .next().doOnNext(row->RepairFlowRules.require(false,"level_coefficient_duplicate")).then();
   }
   if("evaluationLabel".equals(input.getKind())){
    return validateEvaluationLabel(input,ctx);
@@ -179,12 +204,14 @@ public class RepairConfigurationManager {
  }
  /** 未被引用的分类可直接删除；停用标签连带删除描述，所有资产授权和引用先整体检查。 */
  @Transactional public Mono<Void> delete(String id){
-  return contexts.current().flatMap(ctx->get(id,ctx,true).flatMap(row->
+  return contexts.current().flatMap(ctx->get(id,ctx).flatMap(found->
    AssetsHolder.assertPermission(RepairAssetType.repairConfiguration,id,CrudAssetPermission.save)
-    .then(Mono.defer(()->{
+    .then("level".equals(found.getKind())?lockLevelProject(found,ctx):Mono.empty())
+    .then(Mono.defer(()->get(id,ctx,true)))).flatMap(row->
+    Mono.defer(()->{
      RepairFlowRules.require(directDeletion(row.getKind())||!Boolean.TRUE.equals(row.getEnabled()),"configuration_disable_first");
      return deletionIds(row,ctx);
-    })).flatMap(ids->assertUnused(row,ids,ctx).then(Mono.defer(()->{
+    }).flatMap(ids->assertUnused(row,ids,ctx).then(Mono.defer(()->{
      var deletion=configurations.createDelete().where(RepairConfigurationEntity::getApplicationId,ctx.applicationId())
       .and(RepairConfigurationEntity::getBusinessProjectId,row.getBusinessProjectId()).in(RepairConfigurationEntity::getId,ids);
      return deletion.execute().doOnNext(count->RepairFlowRules.require(count==ids.size(),"configuration_changed")).then();
@@ -283,5 +310,28 @@ public class RepairConfigurationManager {
    RepairFlowRules.require(Objects.equals(row.getBusinessProjectId(),businessProjectId),"configuration_project_mismatch");
    RepairFlowRules.require(Objects.equals(row.getKind(),kind)&&Boolean.TRUE.equals(row.getEnabled()),"configuration_invalid");
   });
+ }
+
+ record LevelChange(RepairConfigurationEntity target,int currentRank){}
+
+ /** 在同次查询中读取两个等级，避免工单快照与现行排序混用。 */
+ Mono<LevelChange> levelChange(RepairOrderEntity order,String targetId,RepairContext ctx){
+  var ids=new java.util.HashSet<String>();
+  ids.add(targetId);
+  if(order.getLevelId()!=null)ids.add(order.getLevelId());
+  return projects.project(order.getBusinessProjectId()).thenMany(configurations.createQuery()
+   .where("applicationId",ctx.applicationId()).and("businessProjectId",order.getBusinessProjectId())
+   .and("kind","level").in("id",ids).fetch())
+   .filter(row->Objects.equals(row.getExtension("tenantId"),ctx.tenantId()))
+   .collectMap(RepairConfigurationEntity::getId).map(levels->{
+    var target=levels.get(targetId);
+    if(target==null)throw new NotFoundException();
+    RepairFlowRules.require(Boolean.TRUE.equals(target.getEnabled()),"configuration_invalid");
+    var current=order.getLevelId()==null?null:levels.get(order.getLevelId());
+    int rank=current==null?Objects.requireNonNullElse(order.getLevelSortIndex(),
+     Objects.requireNonNullElse(order.getLevelCoefficient(),Objects.requireNonNullElse(order.getUrgency(),0)))
+     :RepairDefaultLevelService.rank(current);
+    return new LevelChange(target,rank);
+   });
  }
 }

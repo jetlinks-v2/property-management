@@ -22,6 +22,7 @@ class ReceivableAnalysisSource {
     private static final String[] COLS = {
         "id",
         "billNo",
+            "createTime",
         "projectId",
         "spaceId",
         "fullName",
@@ -81,51 +82,21 @@ class ReceivableAnalysisSource {
                                                                     + " ('CHANGE_REQUEST','CHANGE_APPROVE','CHANGE_REJECT','IMPORT_STAGE')"))
                                         .flatMap(
                                                 l -> {
-                                                    String chain =
-                                                            "with b as ($0), l as ($1), ordered as"
-                                                                + " (select l.*,"
-                                                                + " lag(cast(\"afterJson\" as"
-                                                                + " jsonb)) over(partition by"
-                                                                + " \"projectId\",\"receivableId\""
-                                                                + " order by"
-                                                                + " \"afterVersion\",\"createTime\")"
-                                                                + " as previous from l) select b.*,"
-                                                                + " (select cast(x.\"afterJson\" as"
-                                                                + " jsonb) from l x where"
-                                                                + " x.\"projectId\"=b.\"projectId\""
-                                                                + " and x.\"receivableId\"=b.\"id\""
-                                                                + " order by x.\"afterVersion\""
-                                                                + " desc,x.\"createTime\" desc"
-                                                                + " limit 1) as latest, (select"
-                                                                + " cast(x.\"beforeJson\" as jsonb)"
-                                                                + " from l x where"
-                                                                + " x.\"projectId\"=b.\"projectId\""
-                                                                + " and x.\"receivableId\"=b.\"id\""
-                                                                + " order by"
-                                                                + " x.\"afterVersion\",x.\"createTime\""
-                                                                + " limit 1) as initial, (select"
-                                                                + " count(*) from ordered x where"
-                                                                + " x.\"projectId\"=b.\"projectId\""
-                                                                + " and x.\"receivableId\"=b.\"id\""
-                                                                + " and previous is not null and "
-                                                                    + financial(
-                                                                            "cast(x.\"beforeJson\""
-                                                                                + " as jsonb)")
-                                                                    + "<>"
-                                                                    + financial("previous")
-                                                                    + ") as broken from b";
-                                                    var history = sql.join(chain, b, l);
+                                                    long end = atMidnight(LocalDate.parse(i.getEndDate()).plusDays(1));
+                                                    long start = monthly ? atMidnight(LocalDate.parse(i.getStartDate())) : end;
+                                                    var history = sql.join(historyCheck(), b, l);
+                                                    long checkFrom = monthly ? start : 0L;
                                                     return sql.select(
                                                                     history,
                                                                     "select count(*) as missing"
                                                                         + " from ($SOURCE) h where"
                                                                         + " latest is null or"
-                                                                        + " initial<>'{}'::jsonb or"
-                                                                        + " broken>0 or "
+                                                                        + " bad_start or broken or "
                                                                             + financial("latest")
                                                                             + "<>"
                                                                             + financial(
-                                                                                    "to_jsonb(h)"))
+                                                                                    "to_jsonb(h)"),
+                                                                                    checkFrom)
                                                             .single()
                                                             .flatMap(
                                                                     check -> {
@@ -147,30 +118,7 @@ class ReceivableAnalysisSource {
                                                                                 b.parameters());
                                                                         values.addAll(
                                                                                 l.parameters());
-                                                                        long end =
-                                                                                LocalDate.parse(
-                                                                                                i
-                                                                                                        .getEndDate())
-                                                                                        .plusDays(1)
-                                                                                        .atStartOfDay(
-                                                                                                ZoneId
-                                                                                                        .of(
-                                                                                                                "Asia/Shanghai"))
-                                                                                        .toInstant()
-                                                                                        .toEpochMilli();
-                                                                        long start =
-                                                                                monthly
-                                                                                        ? LocalDate
-                                                                                                .parse(
-                                                                                                        i
-                                                                                                                .getStartDate())
-                                                                                                .atStartOfDay(
-                                                                                                        ZoneId
-                                                                                                                .of(
-                                                                                                                        "Asia/Shanghai"))
-                                                                                                .toInstant()
-                                                                                                .toEpochMilli()
-                                                                                        : end;
+
                                                                         values.add(start);
                                                                         values.add(end);
                                                                         String query =
@@ -187,39 +135,12 @@ class ReceivableAnalysisSource {
                                                                                         + " cast(?"
                                                                                         + " as bigint)"
                                                                                         + " as finish),"
-                                                                                        + " snapshots"
-                                                                                        + " as(select"
-                                                                                        + " b.*,coalesce((select"
-                                                                                        + " cast(x.\"afterJson\""
-                                                                                        + " as jsonb)"
-                                                                                        + " from l"
-                                                                                        + " x where"
-                                                                                        + " x.\"receivableId\"=b.\"id\""
-                                                                                        + " and x.\"projectId\"=b.\"projectId\""
-                                                                                        + " and x.\"createTime\"<start"
-                                                                                        + " order"
-                                                                                        + " by x.\"afterVersion\""
-                                                                                        + " desc"
-                                                                                        + " limit"
-                                                                                        + " 1),'{}'::jsonb)"
-                                                                                        + " as o,coalesce((select"
-                                                                                        + " cast(x.\"afterJson\""
-                                                                                        + " as jsonb)"
-                                                                                        + " from l"
-                                                                                        + " x where"
-                                                                                        + " x.\"receivableId\"=b.\"id\""
-                                                                                        + " and x.\"projectId\"=b.\"projectId\""
-                                                                                        + " and x.\"createTime\"<finish"
-                                                                                        + " order"
-                                                                                        + " by x.\"afterVersion\""
-                                                                                        + " desc"
-                                                                                        + " limit"
-                                                                                        + " 1),'{}'::jsonb)"
-                                                                                        + " as c"
-                                                                                        + " from b"
-                                                                                        + " cross"
-                                                                                        + " join"
-                                                                                        + " dates)"
+                                                                                                + " snapshots as materialized ("
+                                                                                                + " select b.*, coalesce(o.data, '{}'::jsonb) as o,"
+                                                                                                + " coalesce(c.data, '{}'::jsonb) as c from b"
+                                                                                                + snapshotJoin("o", "start")
+                                                                                                + snapshotJoin("c", "finish")
+                                                                                                + ")"
                                                                                         + " select"
                                                                                         + " s.\"id\",s.\"projectId\",s.\"spaceId\","
                                                                                         + metadata()
@@ -282,6 +203,49 @@ class ReceivableAnalysisSource {
                                                                                         values));
                                                                     });
                                                 }));
+    }
+
+    private static long atMidnight(LocalDate date) {
+        return date.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli();
+    }
+
+    // 月报以期初快照为起点。已有期初快照时，更早的缺口不影响本期变动。
+    private static String historyCheck() {
+        return """
+                with b as ($0), l as ($1), boundary as (select cast(? as bigint) as cutoff), ordered as (
+                    select "projectId", "receivableId", "createTime",
+                           "beforeJson"::jsonb as before_state, "afterJson"::jsonb as after_state,
+                           lag("afterJson"::jsonb) over versions as previous,
+                           row_number() over versions as seq,
+                           count(*) over (partition by "projectId", "receivableId") as size
+                    from l
+                    window versions as (partition by "projectId", "receivableId"
+                                        order by "afterVersion", "createTime", "id")
+                ), checks as (
+                    select "projectId", "receivableId",
+                           bool_or(before_state <> '{}'::jsonb) filter (where seq = 1) as existing,
+                           bool_or("createTime" < cutoff) as has_opening,
+                           bool_or(("createTime" >= cutoff) and previous is not null and %s <> %s) as broken,
+                           (array_agg(after_state) filter (where seq = size))[1] as latest
+                    from ordered cross join boundary group by "projectId", "receivableId"
+                )
+                select b.*, checks.latest, checks.broken,
+                       (checks.existing and (cutoff = 0 or (not checks.has_opening
+                        and (b."createTime" is null or b."createTime" < cutoff)))) as bad_start
+                from b cross join boundary left join checks on checks."projectId" = b."projectId"
+                     and checks."receivableId" = b."id"
+                """.formatted(financial("before_state"), financial("previous"));
+    }
+
+    private static String snapshotJoin(String alias, String cutoff) {
+        return """
+                 left join (
+                     select distinct on ("projectId", "receivableId")
+                            "projectId", "receivableId", "afterJson"::jsonb as data
+                     from l cross join dates where "createTime" < dates.%s
+                     order by "projectId", "receivableId", "afterVersion" desc, "createTime" desc, "id" desc
+                 ) %s on %s."projectId" = b."projectId" and %s."receivableId" = b."id"
+                """.formatted(cutoff, alias, alias, alias);
     }
 
     private static String financial(String snapshot) {

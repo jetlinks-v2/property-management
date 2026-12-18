@@ -13,6 +13,8 @@ public class StandardInput {
     private String standardName;
     private String subjectId;
     private String billingMethod;
+    private String billingUnit;
+    private Boolean confirmPrice;
     private String formulaExpression;
     private String formulaDisplay;
     private String price;

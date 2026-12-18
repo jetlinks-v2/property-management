@@ -5,6 +5,8 @@ import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.exception.UnAuthorizedException;
+import org.jetlinks.pro.property.warehouse.api.WarehouseIssueSource;
+import org.jetlinks.pro.property.warehouse.api.WarehouseIssueService.Request;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseDocumentLineEntity;
 import org.jetlinks.pro.property.warehouse.entity.WarehouseMasterEntity;
@@ -49,10 +51,36 @@ public class WarehouseDocuments {
 
     @Transactional
     public Mono<Detail> create(WarehouseKind kind, Create input) {
-        return access.writableProject(input.projectId()).then(actor()).flatMap(user -> {
-            var doc = createDraft(kind, input, user);
-            return replay(doc).switchIfEmpty(Mono.defer(() -> saveNew(kind, input, user, doc)));
+        return access.writableProject(input.projectId()).then(actor())
+                .flatMap(user -> submit(kind, input, user, null));
+    }
+
+    // 仅公开服务接收业务关联，通用单据 HTTP 入口不能伪造来源或领用人。
+    Mono<Detail> issue(Request request) {
+        return access.writableProject(request.projectId()).then(actor()).flatMap(user -> {
+            var items = request.lines().stream()
+                    .map(line -> new LineInput(line.materialId(), line.quantity(), null)).toList();
+            var remark = clean(request.remark());
+            if (remark == null) {
+                remark = request.businessType().label() + "领料";
+                if (clean(request.businessNo()) != null) remark += " · " + request.businessNo();
+            }
+            var input = new Create(request.projectId(), request.warehouseId(), null, null, user.id(), null,
+                    remark, items, request.clientRequestId().toString(), null, user.id(), null, null);
+            return submit(WarehouseKind.OUT, input, user, request);
         });
+    }
+
+    private Mono<Detail> submit(WarehouseKind kind, Create input, Actor user, Request request) {
+        var doc = createDraft(kind, input, user);
+        if (kind == WarehouseKind.OUT) {
+            doc.setBusinessType(request == null ? WarehouseIssueSource.MANUAL.name() : request.businessType().name());
+            if (request != null) {
+                doc.setBusinessId(request.businessId());
+                doc.setBusinessNo(clean(request.businessNo()));
+            }
+        }
+        return replay(doc).switchIfEmpty(Mono.defer(() -> saveNew(kind, input, user, doc)));
     }
 
     private Mono<Detail> saveNew(WarehouseKind kind, Create input, Actor user, WarehouseDocumentEntity doc) {
@@ -78,6 +106,9 @@ public class WarehouseDocuments {
         return documents.findById(submitted.getId()).flatMap(saved -> {
             if (!Objects.equals(saved.getProjectId(), submitted.getProjectId())
                     || !Objects.equals(saved.getCreatorId(), submitted.getCreatorId())
+                    || !Objects.equals(saved.getBusinessId(), submitted.getBusinessId())
+                    || !Objects.equals(saved.getBusinessNo(), submitted.getBusinessNo())
+                    || !Objects.equals(saved.getBusinessType(), submitted.getBusinessType())
                     || !Objects.equals(saved.getRequestFingerprint(), submitted.getRequestFingerprint())) {
                 return Mono.error(WarehouseErrors.conflict("request_conflict"));
             }
@@ -239,9 +270,8 @@ public class WarehouseDocuments {
         var recipientId = clean(input.recipientId());
         required(recipientId, "recipient_required");
         Mono<Void> department = Mono.empty();
-        if (kind == WarehouseKind.OUT) {
-            var departmentId = clean(input.departmentId());
-            required(departmentId, "department_required");
+        var departmentId = clean(input.departmentId());
+        if (kind == WarehouseKind.OUT && departmentId != null) {
             department = access.organization(doc.getProjectId(), departmentId).doOnNext(row -> {
                 doc.setDepartmentId(row.getId());
                 doc.setDepartmentName(row.getName());

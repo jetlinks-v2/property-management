@@ -96,24 +96,7 @@ public class ReceivableBatchService {
                                         .map(
                                                 rows -> {
                                                     var first = rows.get(0);
-                                                    if (rows.stream()
-                                                            .anyMatch(
-                                                                    row ->
-                                                                            !first.getSpaceId()
-                                                                                            .equals(
-                                                                                                    row
-                                                                                                            .getSpaceId())
-                                                                                    || Boolean.TRUE
-                                                                                            .equals(
-                                                                                                    row
-                                                                                                            .getSplit())
-                                                                                    || row
-                                                                                                    .getArrears()
-                                                                                            == null
-                                                                                    || row.getArrears()
-                                                                                                    .signum()
-                                                                                            <= 0))
-                                                        throw error("notice_scope", 400);
+                                                    validateNotice(rows);
                                                     var total =
                                                             rows.stream()
                                                                     .map(
@@ -176,7 +159,16 @@ public class ReceivableBatchService {
                 row.getArrears().toPlainString());
     }
 
-    private Mono<List<ReceivableEntity>> selected(
+    static void validateNotice(List<ReceivableEntity> rows) {
+        var first = rows.get(0);
+        if (rows.stream().anyMatch(row -> !first.getSpaceId().equals(row.getSpaceId())
+                || Boolean.TRUE.equals(row.getSplit()) || row.getArrears() == null
+                || row.getArrears().signum() <= 0)) {
+            throw error("notice_scope", 400);
+        }
+    }
+
+    Mono<List<ReceivableEntity>> selected(
             String project, Input input, CrudAssetPermission permission, boolean lock) {
         return Mono.defer(
                 () -> {

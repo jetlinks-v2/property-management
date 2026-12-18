@@ -104,6 +104,7 @@ public final class ReceivableWorkbook {
             case "HISTORICAL_IMPORT" -> "历史导入";
             case "METER" -> "水电计费";
             case "SHARED_CHARGE" -> "公摊计费";
+            case "REPAIR" -> "有偿报事";
             case "PARKING" -> "车位办理";
             case "SETTING", "AUTO", "CHARGING" -> "收费系统";
             default -> value;

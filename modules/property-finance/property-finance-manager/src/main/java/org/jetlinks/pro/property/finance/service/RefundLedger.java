@@ -104,13 +104,14 @@ public class RefundLedger {
         // 原应收（含月结快照）不因退款改写；净已收减少的同额恢复欠费。
         row.setArrears(
                 row.getActualReceivableAmount().subtract(row.getPaidAmount()).max(BigDecimal.ZERO));
+        if ("REVERSAL".equals(refund.getDestination()) && row.getPaidAmount().signum() == 0) row.setPaidDate(null);
         row.setVersion(before.getVersion() + 1);
         var log = new ReceivableLogEntity();
         log.setId(UUID.randomUUID().toString());
         log.setProjectId(refund.getProjectId());
         log.setReceivableId(row.getId());
         log.setSpaceId(row.getSpaceId());
-        log.setOperation("BALANCE".equals(refund.getDestination()) ? "RETURN_BALANCE" : "REFUND");
+        log.setOperation("REVERSAL".equals(refund.getDestination()) ? "REVERSAL" : "BALANCE".equals(refund.getDestination()) ? "RETURN_BALANCE" : "REFUND");
         log.setReason(refund.getId());
         log.setOperatorId(auth.getUser().getId());
         log.setOperatorName(FinanceScope.operatorName(auth));
@@ -119,7 +120,9 @@ public class RefundLedger {
         log.setAfterVersion(row.getVersion());
         log.setBeforeJson(JSON.toJSONString(before));
         log.setAfterJson(JSON.toJSONString(row));
-        return audit(bills.createUpdate(), auth, before.getVersion())
+        var update = audit(bills.createUpdate(), auth, before.getVersion());
+        if ("REVERSAL".equals(refund.getDestination()) && row.getPaidDate() == null) update.setNull("paidDate");
+        return update
                 .set("paidAmount", row.getPaidAmount())
                 .set("arrears", row.getArrears())
                 .where("id", row.getId())

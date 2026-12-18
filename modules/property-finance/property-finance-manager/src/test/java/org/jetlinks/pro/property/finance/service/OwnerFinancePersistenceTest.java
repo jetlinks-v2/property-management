@@ -6,6 +6,9 @@ import static org.mockito.Mockito.*;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.jetlinks.pro.property.base.archive.*;
+import org.jetlinks.pro.property.finance.activity.ActivityCodec;
+import org.jetlinks.pro.property.finance.activity.ActivityInput;
+import org.jetlinks.pro.property.finance.activity.ActivitySnapshot;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +50,51 @@ class OwnerFinancePersistenceTest extends PrepayQuotePersistenceTest {
 
     OwnerPrepayService.Request request() {
         return new OwnerPrepayService.Request(settingId, null, 6, 0);
+    }
+
+    @Test
+    void depositCatalogUsesProjectBuiltinsWithoutRoomSettingsAndRechecksBeforeQuote() {
+        var project = fixture.project;
+        assertTrue(run(ownerEnergy.depositSubjects(project, "room")).isEmpty());
+        issued.createUpdate().set("builtinCode", "PROPERTY_RESIDENTIAL").where("projectId", project)
+                .and("subjectId", fixture.subjectId).execute().block(WAIT);
+        settings.createUpdate().set("deleted", true).where("id", settingId).execute().block(WAIT);
+        var ids = new HashMap<String, String>();
+        for (var code : List.of("GAS", "PARKING_FEE", "ELECTRICITY", "WATER", "SHARED_FEE", "DECORATION_DEPOSIT", "REPAIR_SERVICE")) {
+            var subject = ProjectFeeDefaults.init(new SubjectEntity(), UUID.randomUUID().toString());
+            subject.setProjectId(project);
+            subject.setName(code);
+            subject.setNameKey(code);
+            subject.setCode("KM" + subject.getId().substring(0, 16));
+            subject.setBuiltinCode(code);
+            subject.setEnabled(true);
+            subject.setFeeType("1");
+            subject.setArrearsConfigId("");
+            subjects.insert(subject).block(WAIT);
+            var link = ProjectFeeDefaults.init(new ProjectSubjectEntity(), UUID.randomUUID().toString());
+            link.setProjectId(project);
+            link.setSubjectId(subject.getId());
+            issued.insert(link).block(WAIT);
+            ids.put(code, subject.getId());
+        }
+        var catalog = run(ownerEnergy.depositSubjects(project, "room"));
+        assertEquals(List.of("PROPERTY_RESIDENTIAL", "WATER", "ELECTRICITY", "GAS", "PARKING_FEE"),
+                catalog.stream().map(PrepayOptionsService.DepositSubject::builtinCode).toList());
+        assertEquals(fixture.subjectId, catalog.get(0).subjectId());
+        for (var item : catalog) {
+            var quote = run(ownerEnergy.quote(project, "room", new OwnerEnergyService.DepositInput(null, "25.5", item.subjectId())));
+            assertEquals("25.50", quote.amount());
+            assertEquals(item.subjectName(), quote.subjectName());
+            assertNull(quote.standardName());
+            assertFalse(quote.paymentAvailable());
+        }
+        reject(ownerEnergy.depositSubjects(project, "foreign"), 403);
+        subjects.createUpdate().set("enabled", false).where("id", ids.get("WATER")).execute().block(WAIT);
+        issued.createUpdate().set("deleted", true).where("subjectId", ids.get("GAS")).execute().block(WAIT);
+        assertEquals(3, run(ownerEnergy.depositSubjects(project, "room")).size());
+        for (var id : List.of("foreign", ids.get("DECORATION_DEPOSIT"), ids.get("GAS"), ids.get("WATER")))
+            reject(ownerEnergy.quote(project, "room", new OwnerEnergyService.DepositInput(null, "20", id)), 409);
+        reject(ownerEnergy.quote(project, "room", new OwnerEnergyService.DepositInput(settingId, "20", fixture.subjectId)), 400);
     }
 
     @Test
@@ -128,9 +176,34 @@ class OwnerFinancePersistenceTest extends PrepayQuotePersistenceTest {
     }
 
     @Test
+    void onlyConfiguredActivityCanExceedOneYear() {
+        var activity = activity(false);
+        var snapshot = ActivityCodec.decode(activity.getConfigJson(), ActivitySnapshot.class);
+        snapshot.getInput().setTiers(List.of(new ActivityInput.Tier(18, 2)));
+        activities.createUpdate().set("configJson", ActivityCodec.encode(snapshot))
+                .where("id", activity.getId()).execute().block(WAIT);
+        var request = new OwnerPrepayService.Request(settingId, activity.getId(), 18, 2);
+        var quote = run(ownerPrepay.quote(fixture.project, "room", request, DATE));
+        assertEquals(20, quote.lines().size());
+        assertEquals(quote, run(ownerPrepay.revalidate(fixture.project, "room", quote.id(), DATE)));
+        reject(ownerPrepay.quote(fixture.project, "room",
+                new OwnerPrepayService.Request(settingId, null, 13, 0), DATE), 400);
+        reject(ownerPrepay.quote(fixture.project, "room",
+                new OwnerPrepayService.Request(settingId, activity.getId(), 18, 3), DATE), 409);
+    }
+
+    @Test
     void ownerOptionsUseOwnPayerAndTrustedAncestors() {
         var activity = activity(false);
         var result = run(ownerPrepay.options(fixture.project, "room", DATE));
+        var row = settings.findById(settingId).block(WAIT);
+        assertEquals(row.getSubjectId(), result.get(0).subjectId());
+        assertEquals(row.getSubjectName(), result.get(0).subjectName());
+        assertEquals(row.getStandardName(), result.get(0).standardName());
+        var input = new OwnerPrepayService.Request(settingId, activity.getId(), 2, 1);
+        var quote = run(ownerPrepay.quote(fixture.project, "room", input, DATE));
+        assertEquals(3, quote.lines().size());
+        assertEquals(quote, run(ownerPrepay.revalidate(fixture.project, "room", quote.id(), DATE)));
         assertEquals(
                 List.of("link"),
                 result.get(0).payers().stream()

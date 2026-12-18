@@ -10,6 +10,7 @@ import lombok.Setter;
 
 import org.jetlinks.pro.property.finance.calculation.ChargeFormulaParser;
 import org.jetlinks.pro.property.finance.entity.StandardEntity;
+import org.jetlinks.pro.property.finance.service.ProjectFeeDefaults;
 import org.springframework.beans.BeanUtils;
 
 import java.math.BigDecimal;
@@ -35,18 +36,25 @@ public class StandardView extends StandardEntity {
     private static final Set<String> METER_METHODS = Set.of("WATER", "ELECTRICITY", "GAS");
 
     private String effectiveStatus;
+    private boolean builtin;
     private boolean tieredPricing;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<TierPrice> meterTiers;
     private List<VariableDefinition> variablesSnapshot;
+    private boolean businessChargeSupported;
+    private List<BusinessParameter> inputParams = List.of();
     @Override @com.fasterxml.jackson.annotation.JsonIgnore
     public String getTaxItemId() { return super.getTaxItemId(); }
 
     public static StandardView of(StandardEntity entity, LocalDate date) {
         var view = new StandardView();
         BeanUtils.copyProperties(entity, view);
+        view.setBuiltin(ProjectFeeDefaults.isBuiltinStandard(entity));
         view.setEffectiveStatus(StandardRules.effectiveStatus(entity, date));
         view.setVariablesSnapshot(StandardSnapshots.variables(entity.getVariablesSnapshotJson()));
+        view.setBusinessChargeSupported(BusinessParameter.supports(entity, view.getVariablesSnapshot()));
+        if (view.isBusinessChargeSupported())
+            view.setInputParams(BusinessParameter.inputs(entity, view.getVariablesSnapshot()));
 
         return view;
     }

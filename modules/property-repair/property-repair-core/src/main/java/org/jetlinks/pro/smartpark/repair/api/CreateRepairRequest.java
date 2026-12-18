@@ -10,6 +10,7 @@ public class CreateRepairRequest {
  @NotBlank @Size(max=64) private String businessProjectId;
  @NotBlank @Size(max=64) private String categoryId;
  @NotBlank @Size(max=64) private String channelId;
+ @Size(max=64) private String levelId;
  // 旧表单没有独立标题；列表摘要由服务端从报事描述生成。
  @NotNull @Size(max=800) private String description;
  @NotNull @Min(1) @Max(2) private Integer reportSource;

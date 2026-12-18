@@ -14,6 +14,7 @@ import javax.persistence.Table;
 @Asset(type = "space", idProperty = "projectId")
 @Table(name = "pm_wh_document", indexes = {
         @Index(name = "idx_pm_wh_doc_scope", columnList = "projectId,kind,status,createdAt"),
+        @Index(name = "idx_pm_wh_doc_business", columnList = "projectId,businessType,businessId"),
         @Index(name = "idx_pm_wh_doc_source", columnList = "projectId,sourceDocumentId,status"),
         @Index(name = "idx_pm_wh_doc_warehouse", columnList = "projectId,warehouseId"),
         @Index(name = "idx_pm_wh_doc_target", columnList = "projectId,targetWarehouseId"),
@@ -24,6 +25,9 @@ public class WarehouseDocumentEntity extends ExtendableEntity<String> {
     @Column(length = 64, nullable = false) private String projectId;
     @Column(length = 48, nullable = false) private String number;
     @Column(length = 16, nullable = false) private String kind;
+    @Column(length = 24) private String businessType;
+    @Column(length = 64) private String businessId;
+    @Column(length = 128) private String businessNo;
     @Column(length = 16, nullable = false) private String status;
     @Column(length = 64) private String warehouseId;
     @Column(length = 128) private String warehouseName;

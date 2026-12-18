@@ -39,6 +39,7 @@ public class MessageSettings {
     Flux<View> list(Actor a, String kind) {
         var type = type(kind);
         var list = store.list(a, kind).map(r -> new View(r, store.read(r, type)));
+        if ("banner".equals(kind)) return ProjectBanners.settings(store, a);
         if (!"contact".equals(kind)) return list;
         return audience.owners(a)
                 .map(h -> h.customerId())
@@ -64,6 +65,10 @@ public class MessageSettings {
     }
 
     private Mono<MessageEntry> persist(Actor a, Edit edit, Object data, MessageEntry row) {
+        if (data instanceof Banner && ProjectBanners.isDefault(edit.id(), edit.version())) {
+            row.setId(MessageStore.key(a, "banner", edit.id()));
+            return store.rows.insert(row).thenReturn(row);
+        }
         if (!text(edit.id())) {
             if (data instanceof Account account) saveCredentials(a, edit, account, row, null);
             return store.rows.insert(row).thenReturn(row);
@@ -128,7 +133,14 @@ public class MessageSettings {
                         .then();
         }
         if (data instanceof Contact c) return validateContact(a, edit, c);
-        if (data instanceof Banner b) return validateBanner(b);
+        if (data instanceof Banner b) {
+            var valid = validateBanner(b);
+            if (!"activity".equals(b.target())) return valid;
+            return valid.then(store.list(a, "banner")
+                    .filter(old -> !old.getId().equals(edit.id()))
+                    .any(old -> b.activityId().equals(store.read(old, Banner.class).activityId()))
+                    .doOnNext(duplicate -> check(!duplicate, "banner_duplicate")).then());
+        }
         if (data instanceof Plan p) {
             if (!edit.enabled()) return validatePlan(a, edit, p, row);
             return scope.authenticated().doOnNext(auth -> {
@@ -169,14 +181,8 @@ public class MessageSettings {
     }
 
     private Mono<Void> validateBanner(Banner b) {
-        check(b.end() == null || b.start() == null || b.end() > b.start(), "banner");
-        check(
-                "none".equals(b.target())
-                        || "web".equals(b.target()) && https(b.url())
-                        || "app".equals(b.target())
-                                && text(b.url())
-                                && b.url().matches("/[a-zA-Z0-9_-][a-zA-Z0-9_/?=&-]*"),
-                "banner");
+        ProjectBanners.validate(b);
+        if (!ProjectBanners.custom(b)) return Mono.empty();
         if (https(b.image())) return Mono.empty();
         check(text(b.image()) && b.image().matches("[a-zA-Z0-9_-]{1,64}"), "banner");
         return org.jetlinks.pro.assets.AssetsHolder.assertPermission(
@@ -205,6 +211,7 @@ public class MessageSettings {
                 .doOnNext(
                         r -> {
                             var t = store.read(r, Template.class);
+                        check(!p.channels().contains("sms") || !SmsTrial.CODE.equals(t.smsTemplate()), "sms_trial_single");
                             var variables = new HashMap<String, String>();
                             FACTS.forEach(key -> variables.put(key, "-"));
                             if (p.variables() != null)
@@ -235,6 +242,14 @@ public class MessageSettings {
     @Transactional
     public Mono<Void> remove(Actor a, String kind, String id, long version) {
         type(kind);
+        if ("banner".equals(kind) && ProjectBanners.isDefault(id, version)) {
+            var row = ProjectBanners.placeholder(store, a, id);
+            row.setId(MessageStore.key(a, kind, id));
+            row.setVersion(0L);
+            row.setDeleted(true);
+            row.setDeletedTime(System.currentTimeMillis());
+            return scope.lock(a.project()).then(store.rows.insert(row)).then();
+        }
         return scope.lock(a.project())
                 .then(store.get(a, kind, id))
                 .flatMap(

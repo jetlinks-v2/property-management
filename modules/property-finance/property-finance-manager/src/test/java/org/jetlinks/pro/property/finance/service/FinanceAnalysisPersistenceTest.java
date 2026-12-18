@@ -119,6 +119,40 @@ class FinanceAnalysisPersistenceTest {
     }
 
     @Test
+    void monthlyUsesOpeningSnapshotAndRejectsAnInPeriodGap() {
+        var b = bill("100", "0");
+        String snapshot = ReceivableService.auditSnapshot(b);
+        log(b, 2, snapshot, snapshot, "2024-01-31T22:00:00");
+        var report = query("monthly", input());
+        assertEquals("100.00", report.summary().get("opening"));
+        assertEquals("100.00", report.summary().get("debt"));
+        b.setPaidAmount(BigDecimal.TEN);
+        log(b, 3, ReceivableService.auditSnapshot(b), snapshot, "2024-02-02T10:00:00");
+        assertTrue(TaxItemPersistenceTest.status(
+                assertThrows(RuntimeException.class, () -> query("monthly", input())), 409));
+    }
+
+    @Test
+    void monthlyRejectsMissingOpeningForOlderBillButIncludesNewBill() {
+        var b = bill("100", "0");
+        String snapshot = ReceivableService.auditSnapshot(b);
+        log(b, 1, snapshot, snapshot, "2024-02-02T12:00:00");
+        for (String date : List.of("2024-01-31", "2024-02-01")) {
+            long created = LocalDate.parse(date).atStartOfDay(ZoneId.of("Asia/Shanghai"))
+                    .toInstant().toEpochMilli();
+            bills.createUpdate().set("createTime", created).where("id", b.getId()).execute().block(WAIT);
+            if (date.equals("2024-01-31")) {
+                assertTrue(TaxItemPersistenceTest.status(
+                        assertThrows(RuntimeException.class, () -> query("monthly", input())), 409));
+            } else {
+                var report = query("monthly", input());
+                assertEquals("0.00", report.summary().get("opening"));
+                assertEquals("100.00", report.summary().get("accrual"));
+            }
+        }
+    }
+
+    @Test
     void historySnapshotsAreStableAfterLaterPaymentAndReconcileMonth() {
         var b = bill("100", "0");
         log(b, 0, "{}", ReceivableService.auditSnapshot(b), "2024-01-02T09:00:00");

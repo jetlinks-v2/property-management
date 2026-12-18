@@ -22,7 +22,16 @@ public class RepairCommerceService {
     public Mono<Void> prepare(String action, RepairOrderEntity order, RepairActionRequest input, RepairContext context) {
         return switch (action) {
             case "toPaid" -> { order.setPaid(true); yield Mono.empty(); }
-            case "quote" -> quote(order, input).then(reply("finish", order, input, context));
+            case "quote" -> {
+                Mono<Void> item=input.getPriceId()==null?Mono.empty():configurationManager
+                    .enabled(input.getPriceId(),"repairPrice",order.getBusinessProjectId(),context)
+                    .doOnNext(price->applyPrice(order,input,price)).then();
+                yield item.then(Mono.defer(()->quote(order,input))).then(reply("finish", order, input, context));
+            }
+            case "collectCash" -> Mono.fromRunnable(()->{
+                order.setCashAmount(order.getTotalAmount());order.setCashTime(System.currentTimeMillis());
+                order.setCashUserId(context.userId());order.setCashUserName(context.userName());
+            });
             case "sign" -> {
                 requireOwner(input);
                 RepairFlowRules.require(input.getSignatureFileId() != null && !input.getSignatureFileId().isBlank(), "signature_file_required");
@@ -40,6 +49,16 @@ public class RepairCommerceService {
             case "follow", "finish", "close" -> reply(action, order, input, context);
             default -> Mono.empty();
         };
+    }
+
+    static void applyPrice(RepairOrderEntity order,RepairActionRequest input,
+                           org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity price){
+        var data=price.getConfiguration();
+        RepairFlowRules.require(input.getMaterialAmount()!=null && input.getArtificialAmount()!=null
+            && RepairConfigurationRules.price(data.get("materialAmount")).compareTo(input.getMaterialAmount())==0
+            && RepairConfigurationRules.price(data.get("artificialAmount")).compareTo(input.getArtificialAmount())==0,"price_changed");
+        order.setRepairItemName(price.getName());order.setRepairUnit((String)data.get("unit"));
+        order.setRepairKind((String)data.get("repairKind"));
     }
 
     private Mono<Void> quote(RepairOrderEntity order, RepairActionRequest input) {
@@ -149,14 +168,23 @@ public class RepairCommerceService {
             input.setReply(null);
             return Mono.empty();
         }
-        int node = "follow".equals(action) ? 5 : "finish".equals(action) ? 1 : 7;
         return configurationManager.enabled(input.getReplyId(), "reply", order.getBusinessProjectId(), context)
             .doOnNext(row -> {
                 Map<String,Object> data = row.getConfiguration();
-                RepairFlowRules.require(data != null && data.get("staticNode") instanceof Number
-                    && ((Number)data.get("staticNode")).intValue() == node, "reply_node_invalid");
+                RepairFlowRules.require(matchesReplyNode(action, data), "reply_node_invalid");
                 input.setReply(java.util.Objects.toString(data.get("content"), row.getName()));
             }).then();
+    }
+
+    static boolean matchesReplyNode(String action, Map<String,Object> configuration) {
+        int node = switch (action) {
+            case "follow" -> 5;
+            case "finish", "quote" -> 1;
+            case "close" -> 7;
+            default -> throw new IllegalArgumentException("Unsupported repair action: " + action);
+        };
+        return configuration != null && configuration.get("staticNode") instanceof Number value
+            && value.intValue() == node;
     }
 
     private static void requireOwner(RepairActionRequest input) {

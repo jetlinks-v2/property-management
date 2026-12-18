@@ -261,7 +261,7 @@ public class FundsService {
             method = a.getType();
             text =
                     "TRANSFER".equals(i.getAction())
-                            ? "资金划转"
+                            ? ("DEPOSIT".equals(a.getType()) ? "押金转预存" : "资金划转")
                             : "DEDUCT".equals(i.getAction())
                                     ? "押金扣除"
                                     : a.getType().equals("ADVANCE") ? "预收款结转" : "押金结转";

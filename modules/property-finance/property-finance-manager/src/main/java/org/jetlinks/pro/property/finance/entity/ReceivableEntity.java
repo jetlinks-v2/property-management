@@ -30,6 +30,25 @@ import javax.persistence.*;
             @Index(name = "idx_pm_fin_recv_shared", columnList = "sharedChargeId,deleted")
         })
 public class ReceivableEntity extends FinanceEntity {
+    /** 新账仅初始化必填金额。本金由计费或导入确定，核销金额仅在实际核销后写入。 */
+    public static ReceivableEntity newBill() {
+        var row = new ReceivableEntity();
+        var zero = BigDecimal.ZERO.setScale(2);
+        row.setAdjustmentAmount(zero);
+        row.setAssessmentAmount(zero);
+        row.setTemporaryDispatchAmount(zero);
+        row.setFeeReductionAmount(zero);
+        row.setAccruedLateFeeAmount(zero);
+        row.setLateFeeReductionAmount(zero);
+        row.setFinalLateFeeAmount(zero);
+        row.setActualReceivableAmount(zero);
+        row.setPaidAmount(zero);
+        row.setArrears(zero);
+        row.setInvoiceOccupiedAmount(zero);
+        row.setPaymentOccupiedAmount(zero);
+        return row;
+    }
+
     /** 对外业务单号；不用于替换账务关联和幂等主键。 */
     @Column(length = 40, unique = true)
     private String billNo;
@@ -220,6 +239,14 @@ public class ReceivableEntity extends FinanceEntity {
     @JsonSerialize(using = ToStringSerializer.class)
     @Column(precision = 20, scale = 2, nullable = false)
     private BigDecimal arrears;
+
+    @Column(precision = 20, scale = 2)
+    @JsonSerialize(using = ToStringSerializer.class)
+    private BigDecimal writeOffAmount;
+
+    @Column(precision = 20, scale = 2)
+    @JsonSerialize(using = ToStringSerializer.class)
+    private BigDecimal beforeWriteOffAmount;
 
     @JsonSerialize(using = ToStringSerializer.class)
     @Column(precision = 20, scale = 2, nullable = false)

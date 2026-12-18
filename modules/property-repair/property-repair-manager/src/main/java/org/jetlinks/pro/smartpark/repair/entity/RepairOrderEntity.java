@@ -73,6 +73,7 @@ public class RepairOrderEntity extends ExtendableEntity<String> implements org.h
  @Column(length=64) private String levelId;
  @Column(length=128) private String levelName;
  @Column private Integer levelCoefficient;
+ @Column private Integer levelSortIndex;
  @Column private Boolean levelAuditRequired;
  @Column(length=64) private String levelAuditRoleId;
  @Column(length=16) private String levelColor;
@@ -82,6 +83,13 @@ public class RepairOrderEntity extends ExtendableEntity<String> implements org.h
  @Column private Boolean staffEvaluated;
  @Column private Boolean ownerEvaluated;
  @Column private Boolean paid;
+ @Column(length=128) private String repairItemName;
+ @Column(length=16) private String repairUnit;
+ @Column(length=64) private String repairKind;
+ @Column(precision=16,scale=2) private java.math.BigDecimal cashAmount;
+ @Column(length=64) private String cashUserId;
+ @Column(length=128) private String cashUserName;
+ @Column private Long cashTime;
  @Column private Boolean signatureRequested;
  @Column private Boolean signed;
  @Column(precision=16,scale=2) private java.math.BigDecimal materialAmount;

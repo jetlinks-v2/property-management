@@ -46,6 +46,7 @@ public class StockLookupTerm extends AbstractTermFragmentBuilder implements Tabl
                     join pm_warehouse_master w on w.id = s.warehouse_id and w.project_id = s.project_id
                     where not m.deleted and not w.deleted
                 """);
+        if (filter.issueOnly()) query.addSql("and m.enabled and w.enabled and s.quantity > 0");
         if (StringUtils.hasText(filter.categoryId())) {
             query.addSql("and m.category_id = ?").addParameter(filter.categoryId());
         }
@@ -65,9 +66,9 @@ public class StockLookupTerm extends AbstractTermFragmentBuilder implements Tabl
         if (pattern != null) query.addSql(sql).addParameter(pattern);
     }
 
-    record Filter(String keyword, String categoryId, String warehouseName, String materialName, String spec) {
+    record Filter(String keyword, String categoryId, String warehouseName, String materialName, String spec, boolean issueOnly) {
         boolean active() {
-            return StringUtils.hasText(keyword) || StringUtils.hasText(categoryId) || StringUtils.hasText(warehouseName)
+            return issueOnly || StringUtils.hasText(keyword) || StringUtils.hasText(categoryId) || StringUtils.hasText(warehouseName)
                     || StringUtils.hasText(materialName) || StringUtils.hasText(spec);
         }
     }

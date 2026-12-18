@@ -129,7 +129,7 @@ class PrepayPeriodPricingTest {
                                         source.getSnapshotJson()));
                 assertEquals(formal.getBillKey(), priced.draft().getBillKey());
                 assertEquals(formal.getCalcStartDate(), priced.draft().getCalcStartDate());
-                assertEquals(new BigDecimal("0"), priced.draft().getPaidAmount());
+                assertEquals(new BigDecimal("0.00"), priced.draft().getPaidAmount());
             }
     }
 

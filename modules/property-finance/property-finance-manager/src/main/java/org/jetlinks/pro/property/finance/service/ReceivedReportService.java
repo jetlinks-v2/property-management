@@ -48,8 +48,8 @@ public class ReceivedReportService {
                 + " sum(case when \"handoverState\"='PENDING' then amount else 0 end) as pending,"
                 + " sum(case when \"handoverState\"='APPROVED' then amount else 0 end) as approved";
     private static final String SUMS =
-            "count(*) as rows, sum(case when amount>0 then amount else 0 end) as income, sum(case"
-                    + " when amount<0 then -amount else 0 end) as refund, sum(amount) as net, sum("
+            "count(*) as rows, count(distinct case when amount<0 and \"sourceType\" not in ('REVERSAL','FUND_REVERSAL') then (\"projectId\",\"sourceId\") end) as \"refundCount\", sum(case when amount>0 or \"sourceType\" in ('REVERSAL','FUND_REVERSAL') then amount else 0 end) as income, sum(case"
+                    + " when amount<0 and \"sourceType\" not in ('REVERSAL','FUND_REVERSAL') then -amount else 0 end) as refund, sum(amount) as net, sum("
                     + CURRENT
                     + ") as \"currentAmount\", sum(amount- ("
                     + CURRENT
@@ -188,7 +188,7 @@ public class ReceivedReportService {
         var l = baseQuery(i);
         l.toQuery().in("method", PaymentRules.MANUAL_METHODS);
         var r = baseQuery(i);
-        r.toQuery().and("status", "SUCCEEDED").and("destination", "CASH");
+        r.toQuery().and("status", "SUCCEEDED").in("destination", List.of("CASH", "REVERSAL"));
         var rl = baseQuery(i);
         var e = baseQuery(i);
         e.toQuery().not("cashAmount", 0);
@@ -252,6 +252,7 @@ public class ReceivedReportService {
                                 "billNo",
                                 "projectId",
                                 "refundedAt",
+                                "destination",
                                 "method",
                                 "methodText",
                                 "modifierId",
@@ -281,6 +282,7 @@ public class ReceivedReportService {
                                 "projectId",
                                 "accountId",
                                 "transactionId",
+                                "action",
                                 "spaceId",
                                 "fullName",
                                 "customerName",
@@ -331,7 +333,7 @@ public class ReceivedReportService {
                     + " rl.\"fullName\", rl.\"customerName\", original.\"subjectId\","
                     + " rl.\"subjectName\", r.\"refundedAt\", original.\"calcStartDate\","
                     + " original.\"calcEndDate\", r.\"method\", r.\"methodText\", case when"
-                    + " original.\"sourceType\"='TEMPORARY' then 'TEMPORARY_REFUND' else 'REFUND'"
+                    + " r.\"destination\"='REVERSAL' then 'REVERSAL' when original.\"sourceType\"='TEMPORARY' then 'TEMPORARY_REFUND' else 'REFUND'"
                     + " end, r.\"modifierName\", r.\"reason\", -rl.\"amount\","
                     + " original.\"receivableId\", r.\"modifierId\" from rl join r on"
                     + " rl.\"refundId\"=r.\"id\" and rl.\"projectId\"=r.\"projectId\" join original"
@@ -344,7 +346,7 @@ public class ReceivedReportService {
                     + " e.\"spaceId\", e.\"fullName\", e.\"customerName\", a.\"subjectId\","
                     + " e.\"subjectName\", e.\"occurredAt\", e.\"calcStartDate\","
                     + " e.\"calcEndDate\", e.\"method\", e.\"methodText\", case when"
-                    + " e.\"cashAmount\"<0 then a.\"type\" || '_REFUND' else a.\"type\" end,"
+                    + " e.\"action\"='REVOKE_TOPUP' then 'FUND_REVERSAL' when e.\"cashAmount\"<0 then a.\"type\" || '_REFUND' else a.\"type\" end,"
                     + " e.\"modifierName\", e.\"reason\", e.\"cashAmount\", cast(null as"
                     + " varchar(64)), e.\"modifierId\" from e join a on e.\"accountId\"=a.\"id\""
                     + " and e.\"projectId\"=a.\"projectId\"";
@@ -366,10 +368,10 @@ public class ReceivedReportService {
                         + " hs.\"projectId\"=numbered_source.\"projectId\" and"
                         + " hs.\"sourceType\"=case when numbered_source.\"sourceType\" in"
                         + " ('RECEIVABLE','TEMPORARY') then 'PAYMENT' when"
-                        + " numbered_source.\"sourceType\" in ('REFUND','TEMPORARY_REFUND') then"
+                        + " numbered_source.\"sourceType\" in ('REFUND','TEMPORARY_REFUND','REVERSAL') then"
                         + " 'REFUND' else 'FUND' end and hs.\"sourceId\"=case when"
                         + " numbered_source.\"sourceType\" in"
-                        + " ('RECEIVABLE','TEMPORARY','REFUND','TEMPORARY_REFUND') then"
+                        + " ('RECEIVABLE','TEMPORARY','REFUND','TEMPORARY_REFUND','REVERSAL') then"
                         + " numbered_source.\"sourceId\" else numbered_source.\"id\" end)"
                         + " handover_source";
         with = with.stripTrailing() + ", handover_states as (" + states.sql() + ") ";
@@ -554,10 +556,10 @@ public class ReceivedReportService {
                                                     String sql =
                                                             group.isEmpty()
                                                                     ? "select *, 1 as rows, case"
-                                                                          + " when amount>0 then"
+                                                                          + " when amount>0 or \"sourceType\" in ('REVERSAL','FUND_REVERSAL') then"
                                                                           + " amount else 0 end as"
                                                                           + " income, case when"
-                                                                          + " amount<0 then -amount"
+                                                                          + " amount<0 and \"sourceType\" not in ('REVERSAL','FUND_REVERSAL') then -amount"
                                                                           + " else 0 end as refund,"
                                                                           + " amount as net, "
                                                                             + CURRENT

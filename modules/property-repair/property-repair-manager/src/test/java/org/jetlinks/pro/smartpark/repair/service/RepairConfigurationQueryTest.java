@@ -22,6 +22,25 @@ import static org.mockito.Mockito.*;
 /** 配置自身权限保持真实 Holder 注入；组织范围只来自独立基础服务的授权目录。 */
 class RepairConfigurationQueryTest {
     @Test
+    void defaultLevelsAreInitializedOnlyForTheRequestedAuthorizedProjects() {
+        var directory = mock(RepairDirectory.class);
+        var requested = new PropertyOrganizationInfo(); requested.setId("requested");
+        var other = new PropertyOrganizationInfo(); other.setId("other");
+        when(directory.projects()).thenReturn(Flux.just(requested, other));
+        var defaults = mock(RepairDefaultLevelService.class);
+        when(defaults.ensure(any(), same(requested))).thenReturn(Mono.empty());
+        var controller = controller(directory, defaults);
+        var query = QueryParamEntity.newQuery().where("kind", "level").and("businessProjectId", "requested").getParam();
+        StepVerifier.create(controller.injectQueryParam(query).contextWrite(context -> context.put(AssetsHolder.class, holder())))
+            .expectNextCount(1).verifyComplete();
+        var labels = QueryParamEntity.newQuery().where("kind", "label").getParam();
+        StepVerifier.create(controller.injectQueryParam(labels).contextWrite(context -> context.put(AssetsHolder.class, holder())))
+            .expectNextCount(1).verifyComplete();
+        verify(defaults).ensure(any(), same(requested));
+        verifyNoMoreInteractions(defaults);
+    }
+
+    @Test
     void projectScopeIsIntersectedBeforePagingWithoutOrganizationSql() {
         var directory = mock(RepairDirectory.class);
         var project = new PropertyOrganizationInfo(); project.setId("allowed-project");
@@ -64,11 +83,17 @@ class RepairConfigurationQueryTest {
     }
 
     private RepairConfigurationController controller(RepairDirectory directory) {
+        var defaults = mock(RepairDefaultLevelService.class);
+        when(defaults.ensure(any(), any())).thenReturn(Mono.empty());
+        return controller(directory, defaults);
+    }
+
+    private RepairConfigurationController controller(RepairDirectory directory, RepairDefaultLevelService defaults) {
         var contexts = mock(RepairContextProvider.class);
         when(contexts.current()).thenReturn(Mono.just(new RepairContext("tenant", "application", "reader", "员工")));
         var tenants = mock(TenantAssetScope.class);
         when(tenants.injectQuery(any(), any(), eq("id"))).thenAnswer(call -> Mono.just(call.getArgument(0)));
-        return new RepairConfigurationController(contexts, tenants, null, null, directory);
+        return new RepairConfigurationController(contexts, tenants, null, null, directory, null, defaults);
     }
 
     private AssetsHolder holder() {

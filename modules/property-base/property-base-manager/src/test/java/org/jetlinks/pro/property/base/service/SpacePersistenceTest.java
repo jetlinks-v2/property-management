@@ -166,6 +166,23 @@ class SpacePersistenceTest {
         assertNull(sync.status().block(TIMEOUT).lastError());
     }
 
+    @Autowired org.jetlinks.pro.property.base.space.ProjectInitializer initializer;
+
+    @Test
+    void newRootInitializesBeforeBindingAndFailureRollsBackSpace() {
+        org.mockito.Mockito.clearInvocations(initializer);
+        snapshot(node("project", null, "项目"), node("room", "project", "房间"));
+        sync.synchronize().block(TIMEOUT);
+        sync.synchronize().block(TIMEOUT);
+        org.mockito.Mockito.verify(initializer).initializeProject("project");
+        org.mockito.Mockito.verifyNoMoreInteractions(initializer);
+        when(initializer.initializeProject("broken")).thenReturn(Mono.error(new IllegalStateException()));
+        snapshot(node("broken", null, "回滚"));
+        StepVerifier.create(sync.synchronize()).expectError().verify(TIMEOUT);
+        assertNull(spaces.findById("broken").block(TIMEOUT));
+        assertFalse(spaces.findById("project").block(TIMEOUT).getDeleted());
+    }
+
     @Test
     void transactionRollsBackWholeRoundAndExpiredOwnerCannotCommit() {
         var lease = new SpaceSyncStateEntity();
@@ -244,11 +261,19 @@ class SpacePersistenceTest {
         }
 
         @Bean
+        org.jetlinks.pro.property.base.space.ProjectInitializer initializer() {
+            var initializer = mock(org.jetlinks.pro.property.base.space.ProjectInitializer.class);
+            when(initializer.initializeProject(org.mockito.ArgumentMatchers.anyString())).thenReturn(Mono.empty());
+            return initializer;
+        }
+
+        @Bean
         SpaceSyncWriter spaceWriter(
                 ReactiveRepository<PropertySpaceEntity, String> spaces,
                 ReactiveRepository<SpaceSyncStateEntity, String> states,
-                SpaceOrganizationAssets organizationAssets) {
-            return new SpaceSyncWriter(spaces, organizationAssets, states);
+                SpaceOrganizationAssets organizationAssets,
+                java.util.List<org.jetlinks.pro.property.base.space.ProjectInitializer> initializers) {
+            return new SpaceSyncWriter(spaces, organizationAssets, states, initializers);
         }
 
         @Bean

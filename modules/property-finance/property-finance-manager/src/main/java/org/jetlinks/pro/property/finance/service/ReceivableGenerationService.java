@@ -276,7 +276,7 @@ public class ReceivableGenerationService {
             Authentication auth,
             BillingTaskKind kind) {
         // 已收、月结或支付占用的账单不被自动刷新改写；收款前刷新走统一资金入口。
-        if (Boolean.TRUE.equals(bill.getFinancialClosed())
+        if (bill.getWriteOffAmount() != null || Boolean.TRUE.equals(bill.getFinancialClosed())
                 || bill.getPaidAmount().signum() > 0 && bill.getArrears().signum() == 0)
             return Mono.empty();
         if (Boolean.TRUE.equals(bill.getPaymentLocked())

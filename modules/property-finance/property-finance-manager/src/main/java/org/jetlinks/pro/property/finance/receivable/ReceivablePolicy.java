@@ -54,7 +54,7 @@ public final class ReceivablePolicy {
     }
 
     private static boolean blocked(ReceivableEntity row) {
-        return Boolean.TRUE.equals(row.getDeleted())
+        return row.getWriteOffAmount() != null || Boolean.TRUE.equals(row.getDeleted())
                 || Boolean.TRUE.equals(row.getSplit())
                 || Boolean.TRUE.equals(row.getFinancialClosed())
                 || Boolean.TRUE.equals(row.getDiscountLocked())

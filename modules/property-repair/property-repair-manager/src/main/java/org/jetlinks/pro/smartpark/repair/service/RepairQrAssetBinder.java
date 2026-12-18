@@ -13,11 +13,13 @@ import java.util.List;
 public class RepairQrAssetBinder {
     private final AssetBindManager bindings;
     Mono<Void> bind(String assetType,String assetId,RepairQrGrantProvider.Grant grant) {
-        RepairContext ctx=grant.context();
+        return bind(assetType,assetId,grant.context(),grant.project.getId());
+    }
+    Mono<Void> bind(String assetType,String assetId,RepairContext ctx,String organizationId) {
         return bindings.bindAssets(Flux.just(
             request("tenant",ctx.tenantId(),assetType,assetId),
             request("business_application",ctx.applicationId(),assetType,assetId),
-            request("org",grant.project.getId(),assetType,assetId)));
+            request("org",organizationId,assetType,assetId)));
     }
     private AssetBindRequest request(String type,String target,String assetType,String id) {
         return new AssetBindRequest(type,target,assetType,List.of(id),List.of(),true,null);

@@ -43,7 +43,12 @@ public final class MessageModels {
             Map<String, String> mapping) {}
 
     public record Banner(
-            String name, String image, String target, String url, Long start, Long end, int sort) {}
+            String name, String image, String target, String url, Long start, Long end, int sort,
+            String style, String activityId, String subtitle, String button, String content) {
+        boolean visible(long now) {
+            return (start == null || start <= now) && (end == null || end > now);
+        }
+    }
 
     public record Plan(
             String name,
@@ -165,8 +170,12 @@ public final class MessageModels {
                                     return "";
                                 });
         check(!rest.contains("{{") && !rest.contains("}}"), "variable");
-        if (t.channels.contains("sms"))
+        if (t.channels.contains("sms")) {
             check(text(t.smsTemplate) && t.smsTemplate.matches("SMS_[0-9]+"), "sms_template");
+            if (SmsTrial.CODE.equals(t.smsTemplate))
+                check("debt".equals(t.scene) && !t.channels.contains("wx")
+                        && (t.mapping == null || t.mapping.isEmpty()), "sms_trial_only");
+        }
         if (t.channels.contains("wx"))
             check(text(t.wxTemplate) && t.mapping != null && !t.mapping.isEmpty(), "wechat");
         if (t.mapping != null)

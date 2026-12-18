@@ -89,6 +89,21 @@ public class ChargeFormulaParser {
                     && occurrences(root, "STANDARD_PRICE") == 1;
         }
 
+        /** 整单金额只能独立相加一次，不得被数量、折扣或除数改变。 */
+        public boolean isSingleAddend(String code) {
+            return occurrences(root, code) == 1 && additive(root, code);
+        }
+
+        private static boolean additive(Node node, String code) {
+            if (node instanceof VariableNode v) return v.variable.equals(code);
+            if (!(node instanceof BinaryNode binary)) return false;
+            return switch (binary.operator) {
+                case '+' -> additive(binary.left, code) || additive(binary.right, code);
+                case '-' -> additive(binary.left, code);
+                default -> false;
+            };
+        }
+
         private static boolean baseOnLeft(Node node, String usage) {
             if (node instanceof TieredNode tiered) return tiered.usage.variable.equals(usage);
             if (!(node instanceof BinaryNode binary)) return false;

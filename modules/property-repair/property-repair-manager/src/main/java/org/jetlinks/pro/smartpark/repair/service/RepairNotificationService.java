@@ -80,10 +80,13 @@ public class RepairNotificationService {
                 .map(role->new Target(null,role.toString(),"callback"))
                 .switchIfEmpty(order.getAssignedUserId()==null?Flux.empty():Flux.just(new Target(order.getAssignedUserId(),null,"callback"))) : Flux.empty();
         // 等级、延期、非关和废弃使用已落库的审核角色快照，不从客户端读角色ID。
-        Flux<Target> review=Set.of("finish","delay","changeLevel","close","abandonApply").contains(action)
-            ? reviews.createQuery().where(RepairReviewEntity::getOrderId,order.getId())
-                .and(RepairReviewEntity::getStatus,1).fetch()
-                .map(row->new Target(null,row.getRoleId(),"review")) : Flux.empty();
+        boolean firstFollow="follow".equals(action)&&Objects.equals(process.getBeforeStatus(),7);
+        Flux<Target> review=Flux.empty();
+        if(firstFollow||Set.of("finish","delay","changeLevel","close","abandonApply").contains(action)){
+            var pending=reviews.createQuery().where(RepairReviewEntity::getOrderId,order.getId()).and(RepairReviewEntity::getStatus,1);
+            if(firstFollow)pending.and(RepairReviewEntity::getKind,"levelChange").and(RepairReviewEntity::getApplicantId,process.getActorId());
+            review=pending.fetch().map(row->new Target(null,row.getRoleId(),"review"));
+        }
         // 申请人可能既不是发起人也不是责任人，审批结果仍应回到可信申请快照中的员工。
         Object reviewId=process.getDetails()==null?null:process.getDetails().get("reviewId");
         Flux<Target> applicant="review".equals(action)&&reviewId!=null
@@ -167,7 +170,8 @@ public class RepairNotificationService {
         entry.setApplicationId(order.getApplicationId());entry.setUserId(recipient.userId());
         entry.setRoleId(recipient.roleId());entry.setRequiredAction(recipient.action());entry.setAction(process.getAction());
         entry.setState("pending");entry.setAttempts(0);entry.setCreateTime(process.getCreateTime());entry.setNextAttemptTime(process.getCreateTime());
-        String actionText=LocaleUtils.resolveMessage("message.repair.notice."+process.getAction(),locale,process.getAction());
+        String noticeAction="follow".equals(process.getAction())&&"review".equals(recipient.action())?"changeLevel":process.getAction();
+        String actionText=LocaleUtils.resolveMessage("message.repair.notice."+noticeAction,locale,noticeAction);
         entry.setMessage(LocaleUtils.resolveMessage("message.repair.notice.content",locale,"[{0}]工单{1}：{2}",order.getBusinessProjectName(),order.getNumber(),actionText));
         entry.setDetail(Map.of("orderId",order.getId(),"number",order.getNumber(),"applicationId",order.getApplicationId(),
             "businessProjectId",order.getBusinessProjectId(),"action",process.getAction(),"status",order.getStatus(),"locale",locale.toLanguageTag()));

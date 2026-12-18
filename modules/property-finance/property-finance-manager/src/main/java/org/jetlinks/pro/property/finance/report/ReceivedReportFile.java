@@ -57,6 +57,7 @@ public class ReceivedReportFile {
                     Map.entry("REFUND", "收款退款"),
                     Map.entry("ADVANCE", "预收款"),
                     Map.entry("DEPOSIT", "押金"),
+                    Map.entry("REVERSAL", "收款返销"), Map.entry("FUND_REVERSAL", "存入返销"),
                     Map.entry("TEMPORARY_REFUND", "临时退款"),
                     Map.entry("ADVANCE_REFUND", "预收退还"),
                     Map.entry("DEPOSIT_REFUND", "押金退还"));
@@ -101,6 +102,7 @@ public class ReceivedReportFile {
                     Map.entry("REFUND", "Payment refund"),
                     Map.entry("ADVANCE", "Advance"),
                     Map.entry("DEPOSIT", "Deposit"),
+                    Map.entry("REVERSAL", "Reversal"), Map.entry("FUND_REVERSAL", "Top-up reversal"),
                     Map.entry("TEMPORARY_REFUND", "Temporary refund"),
                     Map.entry("ADVANCE_REFUND", "Advance refund"),
                     Map.entry("DEPOSIT_REFUND", "Deposit refund"));

@@ -31,17 +31,31 @@ public class OwnerEnergyService {
         });
     }
 
-    /** 预存科目与客户从审批生效的房屋设置派生，不接收客户端科目、标准或客户ID。 */
+    public Mono<List<PrepayOptionsService.DepositSubject>> depositSubjects(String project, String space) {
+        return houses.require(project, space).flatMap(owner -> options.depositSubjects(project));
+    }
+
+    /** 按金额只核验本人房屋和项目科目。旧能源入口传 settingId 时仍校验本人有效设置。 */
     public Mono<DepositQuote> quote(String project, String space, DepositInput input) {
         return Mono.defer(() -> {
             String amount = validateAmount(input);
-            return houses.require(project, space).flatMap(owner -> settings(project, space)
+            return houses.require(project, space).flatMap(owner -> {
+                if (input.subjectId() != null) {
+                    return options.depositSubjects(project).map(rows -> {
+                        var selected = rows.stream().filter(row -> row.subjectId().equals(input.subjectId()))
+                                .findFirst().orElseThrow(() -> error("owner_deposit_subject_unavailable", 409));
+                        return new DepositQuote(null, selected.subjectName(), null, amount,
+                                owner.context().house().fullName(), owner.context().customers().get(0).name(), false);
+                    });
+                }
+                return settings(project, space)
                 .map(rows -> {
                     var selected = rows.stream().filter(row -> row.id().equals(input.settingId())).findFirst()
                         .orElseThrow(() -> error("owner_deposit_setting_unavailable",409));
                     return new DepositQuote(selected.id(), selected.subjectName(), selected.standardName(), amount,
                         owner.context().house().fullName(), owner.context().customers().get(0).name(), false);
-                }));
+                });
+            });
         });
     }
 
@@ -74,7 +88,10 @@ public class OwnerEnergyService {
     }
 
     static String validateAmount(DepositInput input) {
-        if (input == null || input.settingId() == null || input.settingId().isBlank() || input.settingId().length() > 64 ||
+        if (input == null || (input.settingId() == null) == (input.subjectId() == null))
+            throw error("owner_query_invalid", 400);
+        String id = input.subjectId() == null ? input.settingId() : input.subjectId();
+        if (id.isBlank() || id.length() > 64 ||
             input.amount() == null || !input.amount().matches("(?:0|[1-9][0-9]{0,5})(?:\\.[0-9]{1,2})?"))
             throw error("owner_deposit_amount_invalid",400);
         var amount = new BigDecimal(input.amount());
@@ -93,6 +110,8 @@ public class OwnerEnergyService {
     public record Overview(String month, List<OwnerEnergyMeter> meters, List<Setting> settings,
         List<OwnerFinanceService.Account> accounts, String usageError) {}
     public record Setting(String id, String subjectId, String subjectName, String standardId, String standardName, String energyType, String price) {}
-    public record DepositInput(String settingId, String amount) {}
+    public record DepositInput(String settingId, String amount, String subjectId) {
+        public DepositInput(String settingId, String amount) { this(settingId, amount, null); }
+    }
     public record DepositQuote(String settingId, String subjectName, String standardName, String amount, String houseName, String payerName, boolean paymentAvailable) {}
 }

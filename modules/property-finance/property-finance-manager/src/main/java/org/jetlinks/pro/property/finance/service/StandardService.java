@@ -1,6 +1,5 @@
 package org.jetlinks.pro.property.finance.service;
 
-import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
@@ -14,7 +13,6 @@ import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.crud.query.QueryHelper;
-import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.hswebframework.web.i18n.LocaleUtils;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
@@ -53,6 +51,22 @@ public class StandardService {
     private final ReactiveRepository<PaymentAllocationEntity, String> paymentLines;
     private final ReactiveRepository<ActivityEntity, String> activities;
 
+    public Mono<PagerResult<StandardView>> repairStandards(
+            String project, QueryParamEntity input, String category, String subjectId) {
+        if (subjectId == null || subjectId.isBlank()) return Mono.error(error("standard_invalid", 400));
+        var today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        return scope.project(project, CrudAssetPermission.read)
+                .then(projectSubjects.createQuery().where("projectId", project).and("subjectId", subjectId)
+                        .and("deleted", false).fetchOne())
+                .flatMap(link -> subjectRepository.createQuery().where("id", link.getSubjectId())
+                        .and("enabled", true).and("deleted", false).fetchOne())
+                .flatMap(subject -> {
+                    input.toNestQuery(q -> q.in("billingMethod", RepairBillingMode.CODES));
+                    return list(project, input, category, subjectId, "EFFECTIVE", today);
+                })
+                .switchIfEmpty(Mono.fromSupplier(() -> PagerResult.of(0, List.of(), SubjectService.page(input))));
+    }
+
     public Mono<PagerResult<StandardView>> query(
             String projectId,
             QueryParamEntity input,
@@ -62,15 +76,12 @@ public class StandardService {
             LocalDate businessDate) {
         LocalDate date = businessDate == null ? LocalDate.now() : businessDate;
         return scope.project(projectId, CrudAssetPermission.read)
-                .then(
-                        buildQuery(
-                                projectId,
-                                input,
-                                categoryId,
-                                subjectId,
-                                effectiveStatus,
-                                date,
-                                false))
+                .then(list(projectId, input, categoryId, subjectId, effectiveStatus, date));
+    }
+
+    private Mono<PagerResult<StandardView>> list(String projectId, QueryParamEntity input, String categoryId,
+                                                String subjectId, String effectiveStatus, LocalDate date) {
+        return buildQuery(projectId, input, categoryId, subjectId, effectiveStatus, date, false)
                 .flatMap(
                         query ->
                                 QueryHelper.transformPageResult(
@@ -182,7 +193,10 @@ public class StandardService {
         var filter = new QueryParamEntity();
         var query = filter.toQuery();
         var day = date.toString();
+        if (!"PENDING_CONFIRMATION".equals(status))
+            query.nest().isNull("pendingConfirmation").or().is("pendingConfirmation", false).end();
         switch (status) {
+            case "PENDING_CONFIRMATION" -> query.and("pendingConfirmation", true);
             case "NOT_STARTED" -> query.gt("executeDate", day);
             case "EXPIRED" -> query.lt("cancelDate", day);
             case "EFFECTIVE" -> {
@@ -250,30 +264,18 @@ public class StandardService {
                 .collectList()
                 .flatMap(
                         definitions -> {
-                            var formula = ParkingBillingMode.CODES.contains(next.getBillingMethod())
-                                    ? ParkingBillingMode.valueOf(next.getBillingMethod()).formula()
-                                    : SharedChargeMode.CODES.contains(next.getBillingMethod())
-                                    ? SharedChargeMode.valueOf(next.getBillingMethod()).formula()
-                                    : StandardRules.formula(
-                                            parser,
-                                            input.getFormulaExpression(),
-                                            input.getFormulaDisplay(),
-                                            definitions);
-                            next.setFormulaExpression(formula.formulaExpression());
-                            next.setFormulaDisplay(formula.formulaDisplay());
-                            next.setVariablesSnapshotJson(
-                                    StandardSnapshots.variables(formula.variablesSnapshot()));
-                            return id == null
-                                    ? insert(next, auth, formula.variablesSnapshot())
+                            var used = StandardRules.applyFormula(parser, next, input, definitions);
+                                    return id == null
+                                    ? insert(next, auth, used)
                                     : standard(projectId, id, true)
                                             .flatMap(
                                                     old ->
                                                             replace(
                                                                     old,
                                                                     next,
-                                                                    input.getVersion(),
+                                                                    input,
                                                                     auth,
-                                                                    formula.variablesSnapshot()));
+                                                                    used));
                         })
                 .map(saved -> StandardView.of(saved, LocalDate.now()));
     }
@@ -333,12 +335,16 @@ public class StandardService {
     private Mono<StandardEntity> replace(
             StandardEntity old,
             StandardEntity next,
-            Long version,
+            StandardInput input,
             Authentication auth,
             List<VariableDefinition> used) {
+        Long version = input.getVersion();
         if (!Objects.equals(old.getVersion(), version))
             return Mono.error(error("version_conflict", 409));
         // 编码为稳定身份，旧客户端传入的编码及人工历史编码都不参与普通编辑。
+        if (Boolean.TRUE.equals(old.getPendingConfirmation()) && !Boolean.TRUE.equals(input.getConfirmPrice()))
+            throw error("standard_confirm_price", 400);
+        next.setPendingConfirmation(false);
         next.setFormulaVersion(old.getFormulaVersion() + 1);
         var update = audit(standards.createUpdate(), auth, version);
         var wrapper = new BeanWrapperImpl(next);
@@ -348,6 +354,7 @@ public class StandardService {
                     || List.of(
                                     "id",
                                     "standardCode",
+                                    "builtinTemplateId",
                                     "codeKey",
                                     "version",
                                     "deleted",
@@ -406,6 +413,8 @@ public class StandardService {
                                                     if (!Objects.equals(old.getVersion(), version))
                                                         return Mono.error(
                                                                 error("version_conflict", 409));
+                                                    if (ProjectFeeDefaults.isBuiltinStandard(old))
+                                                        return Mono.error(error("builtin_delete", 409));
                                                     return activities
                                                             .createQuery()
                                                             .where("standardId", id)

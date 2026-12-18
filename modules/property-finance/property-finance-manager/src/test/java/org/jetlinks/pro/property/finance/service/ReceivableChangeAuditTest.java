@@ -229,8 +229,33 @@ class ReceivableChangeAuditTest extends HouseSettingPersistenceTest {
     }
 
     @Test
-    void nextDayAmountChangesRequireNewRequestEvenWhenSourceVersionHasNotChanged() {
+    void nextDayWithoutAmountChangeKeepsFullPeriodAdjustmentValid() {
         var source = source();
+        var request = request(source);
+        var approved = changeAudit.decide(project, request.getId(), decision(request), true, DATE.plusDays(1))
+                .contextWrite(allowed()).block(WAIT);
+        assertEquals("APPROVED", approved.getStatus());
+        var updated = bills.findById(source.getId()).block(WAIT);
+        assertEquals(source.getPeriodPrincipalAmount(), updated.getPeriodPrincipalAmount());
+        assertEquals(source.getActualReceivableAmount().add(new BigDecimal("10.00")),
+                updated.getActualReceivableAmount());
+    }
+
+    @Test
+    void nextDayAmountChangesRequireNewRequestEvenWhenSourceVersionHasNotChanged() {
+        // 完整周期的本金不随日期变化。用按日计收的逾期费验证审批重算保护。
+        standards.createUpdate()
+                .set("isDelay", 1)
+                .set("delayCalcForm", 0)
+                .set("delayRoundType", 0)
+                .set("rateAmount", new BigDecimal("2"))
+                .set("delayBaseType", "CURRENT_RECEIVABLE")
+                .where("id", standardId)
+                .execute().block(WAIT);
+        var saved = createApproved(project, input("room", "2024-01-01", "2024-01-31"), DATE)
+                .contextWrite(allowed()).block(WAIT);
+        var source = bills.createQuery().where("settingId", saved.setting().getId()).fetchOne().block(WAIT);
+        assertEquals(new BigDecimal("30.00"), source.getAccruedLateFeeAmount());
         var request = request(source);
         reject(
                 changeAudit.decide(
@@ -262,7 +287,8 @@ class ReceivableChangeAuditTest extends HouseSettingPersistenceTest {
     private void reject(Mono<?> flow, String code) {
         StepVerifier.create(flow.contextWrite(allowed()))
                 .expectErrorMatches(
-                        error -> error.getMessage() != null && error.getMessage().contains(code))
+                        error -> error instanceof org.hswebframework.web.exception.BusinessException ex
+                                && ("error.property_finance_" + code).equals(ex.getI18nCode()))
                 .verify(WAIT);
     }
 

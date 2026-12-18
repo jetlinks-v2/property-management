@@ -116,7 +116,7 @@ pf as (
     case when r."id" is null or pl."id" is null or p."id" is null
       or r."deleted" or pl."deleted" or p."deleted"
       or r."status" <> 'SUCCEEDED' or p."status" <> 'SUCCEEDED'
-      or r."destination" not in ('CASH','BALANCE')
+      or r."destination" not in ('CASH','BALANCE','REVERSAL')
       or pl."sourceType" <> 'RECEIVABLE' or rl."receivableId" is null
       or pl."receivableId" is null or rl."receivableId" <> b."id" or pl."receivableId" <> b."id"
       or rl."paymentId" <> pl."paymentId"

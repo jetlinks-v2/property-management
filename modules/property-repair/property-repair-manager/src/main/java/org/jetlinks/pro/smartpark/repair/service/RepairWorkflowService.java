@@ -25,7 +25,8 @@ public class RepairWorkflowService {
         if("review".equals(action))return Mono.empty();
         var pending=reviews.createQuery().where(RepairReviewEntity::getOrderId,order.getId()).and(RepairReviewEntity::getStatus,1);
         if("changeLevel".equals(action))pending.in(RepairReviewEntity::getKind,java.util.List.of("abandon","levelChange"));
-        else if(!Set.of("finish","transfer","close","changeCategory","abandonApply").contains(action))pending.and(RepairReviewEntity::getKind,"abandon");
+        else if("finish".equals(action))pending.and(RepairReviewEntity::getKind,"levelChange");
+        else if(!Set.of("transfer","close","changeCategory","abandonApply").contains(action))pending.and(RepairReviewEntity::getKind,"abandon");
         return pending.count().map(count->count>0).doOnNext(exists->RepairFlowRules.require(!exists,"review_pending")).then();
     }
 
@@ -40,7 +41,11 @@ public class RepairWorkflowService {
                 yield submit(order,context,input,"close",text(flow,"closeRoleId"),null).thenReturn(next);
             }
             case "abandonApply" -> submit(order,context,input,"abandon",text(flow,"abandonRoleId"),null).thenReturn(next);
-            case "changeLevel" -> changeLevel(order,context,input,flow).thenReturn(next);
+            case "changeLevel" -> {
+                RepairFlowRules.require(input.getLevelId()!=null&&!Objects.equals(input.getLevelId(),order.getLevelId()),"different_level_required");
+                yield changeLevel(order,context,input,flow).thenReturn(next);
+            }
+            case "follow" -> order.getStatus()==7?changeLevel(order,context,input,flow).thenReturn(next):Mono.just(next);
             case "review" -> decide(order,context,input);
             case "finish", "callback" -> next==9?submit(order,context,input,"archive",order.getLevelAuditRoleId(),snapshot(order)).thenReturn(next):Mono.just(next);
             default -> Mono.just(next);
@@ -74,15 +79,15 @@ public class RepairWorkflowService {
         return submit(order,context,input,"delay",text(flow,"delayRoleId"),null).doOnSuccess(ignore->order.setDelayCount(count+1));
     }
     private Mono<Void> changeLevel(RepairOrderEntity order,RepairContext context,RepairActionRequest input,Map<String,Object> flow){
-        RepairFlowRules.require(input.getLevelId()!=null&&!Objects.equals(input.getLevelId(),order.getLevelId()),"different_level_required");
-        return configurations.enabled(input.getLevelId(),"level",order.getBusinessProjectId(),context).flatMap(level->{
-            Map<String,Object> data=level.getConfiguration()==null?Map.of():level.getConfiguration();
-            int coefficient=((Number)data.getOrDefault("coefficient",1)).intValue();
-            if(order.getLevelCoefficient()!=null&&coefficient<order.getLevelCoefficient()){
+        return configurations.levelChange(order,input.getLevelId(),context).flatMap(change->{
+            var level=change.target();
+            if(RepairDefaultLevelService.rank(level)<change.currentRank()){
                 RepairFlowConfiguration.requireEnabled(flow);
                 RepairOrderEntity target=new RepairOrderEntity();applyLevel(target,level);
                 if(input.getReason()==null||input.getReason().isBlank()){
-                    input.setReason("报事等级由"+order.getLevelName()+"申请变更为"+level.getName());
+                    String current=order.getLevelName();
+                    input.setReason(current==null||current.isBlank()?"申请将报事等级调整为"+level.getName()
+                        :"报事等级由"+current+"申请变更为"+level.getName());
                 }
                 return submit(order,context,input,"levelChange",text(flow,"levelChangeRoleId"),snapshot(target));
             }
@@ -129,7 +134,7 @@ public class RepairWorkflowService {
             case "delay" -> {order.setFinishDeadline(review.getDelayUntil());yield order.getStatus();}
             case "close" -> {order.setFinishTime(System.currentTimeMillis());yield 5;}
             case "abandon" -> {order.setAbandonTime(System.currentTimeMillis());order.setAbandonReason(review.getReason());yield 3;}
-            case "levelChange" -> {restoreLevel(order,review.getTargetLevel());yield 1;}
+            case "levelChange" -> {restoreLevel(order,review.getTargetLevel());yield order.getStatus();}
             case "archive" -> 5;
             default -> throw new IllegalStateException("Unknown persisted review kind");
         };
@@ -137,17 +142,21 @@ public class RepairWorkflowService {
     static void applyLevel(RepairOrderEntity order,RepairConfigurationEntity level){
         Map<String,Object> data=level.getConfiguration()==null?Map.of():level.getConfiguration();
         order.setLevelId(level.getId());order.setLevelName(level.getName());order.setLevelColor(text(data,"color"));
-        order.setLevelCoefficient(((Number)data.getOrDefault("coefficient",1)).intValue());
+        order.setLevelCoefficient(Objects.requireNonNullElse(RepairDefaultLevelService.coefficient(level),1));
+        order.setLevelSortIndex(RepairDefaultLevelService.rank(level));
         order.setLevelAuditRequired(Boolean.TRUE.equals(data.get("auditRequired")));order.setLevelAuditRoleId(text(data,"auditRoleId"));
         order.setLevelThirdParty(Boolean.TRUE.equals(data.get("thirdParty")));
     }
     static Map<String,Object> snapshot(RepairOrderEntity order){
         Map<String,Object> data=new LinkedHashMap<>();data.put("id",order.getLevelId());data.put("name",order.getLevelName());
         data.put("coefficient",order.getLevelCoefficient());data.put("auditRequired",order.getLevelAuditRequired());
+        data.put("sortIndex",order.getLevelSortIndex());
         data.put("auditRoleId",order.getLevelAuditRoleId());data.put("color",order.getLevelColor());data.put("thirdParty",order.getLevelThirdParty());return data;
     }
     private static void restoreLevel(RepairOrderEntity order,Map<String,Object> data){
-        RepairConfigurationEntity level=new RepairConfigurationEntity();level.setId(text(data,"id"));level.setName(text(data,"name"));level.setConfiguration(data);applyLevel(order,level);
+        RepairConfigurationEntity level=new RepairConfigurationEntity();level.setId(text(data,"id"));level.setName(text(data,"name"));level.setConfiguration(data);
+        if(data.get("sortIndex") instanceof Number sort)level.setSortIndex(sort.intValue());
+        applyLevel(order,level);order.setLevelSortIndex(level.getSortIndex());
     }
     private static String text(Map<String,Object> data,String key){return Objects.toString(data.get(key),"");}
 }

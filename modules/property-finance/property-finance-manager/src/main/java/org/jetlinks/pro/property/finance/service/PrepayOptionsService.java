@@ -63,6 +63,27 @@ public class PrepayOptionsService {
                 .flatMap(rows -> choices(context, rows, date, source.spaces(project)));
     }
 
+    private static final List<String> DEPOSIT_CODES =
+            List.of("PROPERTY_RESIDENTIAL", "WATER", "ELECTRICITY", "GAS", "PARKING_FEE");
+
+    public record DepositSubject(String subjectId, String subjectName, String builtinCode) {}
+
+    /** 本人房屋核验后按项目读取。老项目只认显式映射，不用名称推断可充值科目。 */
+    Mono<List<DepositSubject>> depositSubjects(String project) {
+        return issued.createQuery().setParam(unpaged()).where("projectId", project).and("deleted", false)
+                .fetch().collectMap(ProjectSubjectEntity::getSubjectId)
+                .flatMap(links -> {
+                    if (links.isEmpty()) return Mono.just(List.of());
+                    return subjects.createQuery().setParam(unpaged()).in("id", links.keySet())
+                            .and("enabled", true).and("deleted", false).fetch()
+                            .filter(s -> s.getProjectId() == null || project.equals(s.getProjectId()))
+                            .map(s -> links.get(s.getId()).projectView(s))
+                            .filter(s -> s.getBuiltinCode() != null && DEPOSIT_CODES.contains(s.getBuiltinCode()))
+                            .map(s -> new DepositSubject(s.getId(), s.getName(), s.getBuiltinCode()))
+                            .collectSortedList(Comparator.comparingInt(s -> DEPOSIT_CODES.indexOf(s.builtinCode())));
+                });
+    }
+
     /** 本人只读边界先验证有效关系，此处复用候选规则，不要求员工收款权限。 */
     Mono<List<Setting>> ownerOptions(PropertyOwnerHouse owner, LocalDate date) {
         var context = owner.context();
@@ -261,6 +282,7 @@ public class PrepayOptionsService {
                         .toList();
         return new Setting(
                 row.getId(),
+                row.getSubjectId(),
                 row.getSubjectName(),
                 row.getStandardName(),
                 standard.getCompanyId(),
@@ -291,6 +313,7 @@ public class PrepayOptionsService {
 
     public record Setting(
             String id,
+            String subjectId,
             String subjectName,
             String standardName,
             String companyId,

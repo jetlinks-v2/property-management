@@ -229,7 +229,7 @@ public class CollectionImportSources {
                 query.and("standardName", i.getStandardName());
                 if (i.getSubjectName() != null) query.and("subjectName", i.getSubjectName());
             }
-            return query.fetch()
+            return query.fetch().filter(rowValue -> !Boolean.TRUE.equals(rowValue.getPendingConfirmation()))
                     .take(2)
                     .collectList()
                     .flatMap(

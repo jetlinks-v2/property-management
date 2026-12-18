@@ -13,6 +13,7 @@
     <packaging>pom</packaging>
     <name>Property Warehouse</name>
     <modules>
+        <module>property-warehouse-core</module>
         <module>property-warehouse-manager</module>
     </modules>
 </project>

@@ -51,13 +51,20 @@ public class RepairOrderManager {
  private final RepairCompletionService completion;
  private final RepairCreationService creation;
  private final RepairFormOptionsService formOptions;
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffIntakeOptions(String projectId) {
+  return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
+   .then(extensions.project(projectId))
+   .flatMap(project -> formOptions.staffChoices(ctx, project)));
+ }
  @Transactional
  public Mono<RepairOrderEntity> create(CreateRepairRequest request){
   return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
    .then(Mono.zip(extensions.project(request.getBusinessProjectId()),configurations.enabled(request.getCategoryId(),"category",request.getBusinessProjectId(),ctx),configurations.enabled(request.getChannelId(),"channel",request.getBusinessProjectId(),ctx),formOptions.load(ctx,request.getBusinessProjectId())))
-   .flatMap(tuple -> {tuple.getT4().normalize(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
+   .flatMap(tuple -> {tuple.getT4().normalizeStaff(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
     .then(creation.create(request,tuple.getT1(),tuple.getT2(),tuple.getT3(),ctx,
-     order->intake.populate(order,request,tuple.getT2(),ctx,tuple.getT4()),
+     order->intake.populate(order,request,tuple.getT2(),ctx,tuple.getT4())
+      .then(request.getLevelId()==null?Mono.<Void>empty():configurations.enabled(request.getLevelId(),"level",request.getBusinessProjectId(),ctx)
+       .doOnNext(level->RepairWorkflowService.applyLevel(order,level)).then()),
      order->AssetsHolder.bindAssets(Flux.just(order),RepairAssetType.repairOrder,RepairOrderEntity::getId).then(), space)));}));
  }
 
@@ -73,13 +80,27 @@ public class RepairOrderManager {
     .thenComparing(RepairProcessEntity::getCreateTime)
     .thenComparing(RepairProcessEntity::getId));
  }
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffActionOptions(String id,String action){
+  return contexts.current().flatMap(ctx->editableOrder(id,ctx).flatMap(order->{
+   RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");
+   RepairFlowRules.require(order.getStatus()==1||"follow".equals(action)&&order.getStatus()==7,"invalid_state");
+   return workflow.guard(order,action).then(extensions.project(order.getBusinessProjectId()))
+    .then(Mono.defer(()->formOptions.actionChoices(ctx,order,action)));
+  }));
+ }
  @Transactional
  public Mono<RepairOrderEntity> action(String id,String action,RepairActionRequest request){
-  return contexts.current().flatMap(ctx->people.employee(ctx.userId()).then(ownedOrder(id,ctx))
-   .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order))
-   .flatMap(order->processes.findById(processId(id,request.getRequestId())).flatMap(process->{
+  return contexts.current().flatMap(ctx->editableOrder(id,ctx)
+   .flatMap(order->applyAuthorized(order,ctx,action,request)));
+ }
+ private Mono<RepairOrderEntity> editableOrder(String id,RepairContext ctx){
+  return people.employee(ctx.userId()).then(ownedOrder(id,ctx))
+   .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order));
+ }
+ Mono<RepairOrderEntity> applyAuthorized(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
+  return processes.findById(processId(order.getId(),request.getRequestId())).flatMap(process->{
     RepairFlowRules.require(Objects.equals(process.getActorId(),ctx.userId())&&Objects.equals(process.getAction(),action),"request_conflict");return Mono.just(order);
-   }).switchIfEmpty(Mono.defer(()->apply(order,ctx,action,request)))));
+   }).switchIfEmpty(Mono.defer(()->apply(order,ctx,action,request)));
  }
  private Mono<RepairOrderEntity> apply(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
   RepairFlowRules.require(Objects.equals(order.getVersion(),request.getVersion()),"version_conflict");
@@ -97,7 +118,7 @@ public class RepairOrderManager {
     case "grab" -> people.employee(order.getBusinessProjectId(), ctx.userId()).flatMap(person->assignees.assertCanHandle(person,order,ctx))
      .doOnNext(person->{order.setAssignedUserId(ctx.userId());order.setAssignedUserName(ctx.userName());}).then();
     case "changeCategory" -> changeCategory(order,ctx,request);
-    case "follow" -> prepareFollow(order,ctx,request,flow);
+    case "follow" -> before==7?Mono.fromRunnable(()->order.setFinishDeadline(System.currentTimeMillis()+days(flow)*86400000L)):Mono.empty();
     case "callback" -> {
      String role=RepairFlowConfiguration.enabled(flow)?Objects.toString(flow.get("callbackRoleId"),""):"";
      yield callbackActor(order,ctx,role);
@@ -128,6 +149,7 @@ public class RepairOrderManager {
     if(order.getFinishDeadline()==null)update.setNull(RepairOrderEntity::getFinishDeadline);
     if(order.getCandidateRoleId()==null)update.setNull(RepairOrderEntity::getCandidateRoleId);
     if(order.getCandidateSource()==null)update.setNull(RepairOrderEntity::getCandidateSource);
+    if(order.getLevelSortIndex()==null)update.setNull(RepairOrderEntity::getLevelSortIndex);
     return update.where(RepairOrderEntity::getId,order.getId()).and(RepairOrderEntity::getVersion,version).execute()
      .flatMap(changed->{if(changed!=1)return Mono.error(new BusinessException("error.repair.version_conflict",409));
       return writeProcess(order,ctx,action,request.getRequestId(),before,request.getDescription(),request.getAttachmentIds(),request)
@@ -182,13 +204,6 @@ public class RepairOrderManager {
    .doOnNext(person->{order.setAssignedUserId(person.getId());order.setAssignedUserName(display(person.getName(),person.getName()));
     order.setCandidateRoleId(null);order.setCandidateSource(null);}).then();
  }
- private Mono<Void> prepareFollow(RepairOrderEntity order,RepairContext ctx,RepairActionRequest request,Map<String,Object> flow){
-  if(order.getStatus()!=7)return Mono.empty();
-  return configurations.enabled(request.getLevelId(),"level",order.getBusinessProjectId(),ctx).doOnNext(level->{
-   RepairWorkflowService.applyLevel(order,level);
-   order.setFinishDeadline(System.currentTimeMillis()+days(flow)*86400000L);
-  }).then();
- }
  private long days(Map<String,Object> flow){RepairFlowConfiguration.requireEnabled(flow);return ((Number)flow.getOrDefault("finishTimeLimitDays",1)).longValue();}
  private Mono<Void> callbackActor(RepairOrderEntity order,RepairContext ctx,String role){
   if(role.isBlank()){RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");return Mono.empty();}
@@ -196,9 +211,10 @@ public class RepairOrderManager {
  }
  private Mono<PropertySpaceInfo> validateSpace(CreateRepairRequest request){
   if(request.getSpaceId()==null||request.getSpaceId().isBlank())return Mono.just(new PropertySpaceInfo());
-  return spaces.space(request.getBusinessProjectId(),request.getSpaceId());
+  return spaces.space(request.getBusinessProjectId(),request.getSpaceId())
+   .doOnNext(space->RepairFlowRules.require(Boolean.TRUE.equals(space.getLeaf()),"room_required"));
  }
- private Mono<Void> validateFiles(List<String> ids){
+ Mono<Void> validateFiles(List<String> ids){
   if(ids==null||ids.isEmpty())return Mono.empty();
   // 文件由 Cloud 持有；目标报修应用保留真实操作人，由文件所有者校验租户及读取权限。
   var command=new org.jetlinks.pro.property.base.command.AssertPropertyFilesCommand();command.setFileIds(ids.stream().distinct().toList());

@@ -27,7 +27,7 @@ public class RepairIntakeService {
                     .doOnNext(label -> RepairFlowRules.require(Objects.equals(label.getParentId(), category.getId()), "label_category_mismatch"))))
             .collectList() // 输入最多 50 个标签，由 DTO 限制。
             .flatMap(labels -> validateDescriptions(request, context,options).then(devices.populate(order,request,category))
-                .then(registrationPhone(order,context)).thenReturn(labels))
+                .then("owner".equals(order.getIntakeIdentity()) ? Mono.empty() : registrationPhone(order,context)).thenReturn(labels))
             .map(labels -> {
                 applyFields(order, request);
                 order.setLabelIds(labels.stream().map(RepairConfigurationEntity::getId).toList());

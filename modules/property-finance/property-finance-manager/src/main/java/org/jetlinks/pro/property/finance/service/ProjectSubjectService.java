@@ -36,10 +36,26 @@ public class ProjectSubjectService {
     private final ReactiveRepository<StandardEntity, String> standards;
     private final ReactiveRepository<CarryForwardSubjectEntity, String> carrySubjects;
 
+    // 调用方已校验项目权限。保留停用科目供价目表展示，不能按可编辑的科目名称匹配。
+    Mono<SubjectEntity> repairSubject(String project) {
+        return subjectRepository.createQuery()
+                .where("projectId", project).and("builtinCode", "REPAIR_SERVICE").and("deleted", false)
+                .fetch().take(2).collectList()
+                .filter(rows -> rows.size() == 1)
+                .map(rows -> rows.get(0))
+                .filterWhen(subject -> relations.createQuery()
+                        .where("projectId", project).and("subjectId", subject.getId()).and("deleted", false)
+                        .fetch().hasElements())
+                .switchIfEmpty(Mono.error(error("setting_subject_unavailable", 409)));
+    }
+
     public Mono<PagerResult<Row>> query(
             String projectId, QueryParamEntity input, String categoryId) {
-        return scope.project(projectId, CrudAssetPermission.read)
-                .then(categories.descendants(projectId, categoryId))
+        return scope.project(projectId, CrudAssetPermission.read).then(list(projectId, input, categoryId));
+    }
+
+    private Mono<PagerResult<Row>> list(String projectId, QueryParamEntity input, String categoryId) {
+        return categories.descendants(projectId, categoryId)
                 .flatMapMany(ids -> {
                     var query = relations.createQuery().where("projectId", projectId).and("deleted", false);
                     if (!ids.isEmpty()) query.in("categoryId", ids);
@@ -53,6 +69,21 @@ public class ProjectSubjectService {
                     return QueryHelper.queryPager(query, subjectRepository::createQuery)
                             .map(page -> PagerResult.of(page.getTotal(), page.getData().stream()
                                     .map(subject -> new Row(map.get(subject.getId()), subject)).toList(), query));
+                });
+    }
+
+    /** 先筛选有效维修标准，再分页科目，避免无关科目占满第一页。 */
+    public Mono<PagerResult<Row>> repairSubjects(String project, QueryParamEntity input, String category) {
+        return scope.project(project, CrudAssetPermission.read)
+                .thenMany(standards.createQuery().where("projectId", project).and("deleted", false)
+                        .in("billingMethod", org.jetlinks.pro.property.finance.standard.RepairBillingMode.CODES).fetch())
+                .filter(row -> "EFFECTIVE".equals(org.jetlinks.pro.property.finance.standard.StandardRules
+                        .effectiveStatus(row, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")))))
+                .map(StandardEntity::getSubjectId).distinct().collectList()
+                .flatMap(ids -> {
+                    if (ids.isEmpty()) return Mono.just(PagerResult.of(0, List.<Row>of(), SubjectService.page(input)));
+                    input.toNestQuery(q -> q.and("enabled", true).in("id", ids));
+                    return list(project, input, category);
                 });
     }
 
@@ -71,6 +102,34 @@ public class ProjectSubjectService {
                                 subjects.subject(relation.getSubjectId(), false)
                                         .map(subject -> new Row(relation, subject)));
     }
+
+    @Transactional
+    public Mono<Void> editBuiltin(String project, String id, BuiltinEdit edit) {
+        if (edit == null || edit.name() == null || edit.name().isBlank() || edit.name().trim().length() > 100
+                || edit.enabled() == null || edit.version() == null
+                || (edit.remark() != null && edit.remark().length() > 250))
+            return Mono.error(error("subject_invalid", 400));
+        String name = edit.name().trim();
+        return scope.project(project, CrudAssetPermission.save).then(scope.authenticated())
+                .flatMap(auth -> relation(project, id, false)
+                        .flatMap(link -> subjects.subject(link.getSubjectId(), true))
+                        .filter(item -> project.equals(item.getProjectId()) && item.getOrganizationId() == null)
+                        .switchIfEmpty(Mono.error(error("project_subject_not_found", 404)))
+                        .flatMap(item -> relation(project, id, true).then(Mono.defer(() -> {
+                            var update = audit(subjectRepository.createUpdate(), auth, edit.version())
+                                    .set("name", name).set("nameKey", name).set("enabled", edit.enabled());
+                            if (edit.remark() == null) update.setNull("remark");
+                            else update.set("remark", edit.remark().trim());
+                            return update.where("id", item.getId()).and("projectId", project)
+                                    .and("version", edit.version()).and("deleted", false).execute()
+                                    .flatMap(SubjectService::changed)
+                                    .then(standards.createUpdate().set("subjectName", name).where("projectId", project)
+                                            .and("subjectId", item.getId()).and("deleted", false).execute()).then();
+                        }))))
+                .onErrorMap(SubjectService::duplicate);
+    }
+
+    public record BuiltinEdit(String name, Boolean enabled, String remark, Long version) {}
 
     @Transactional
     public Mono<IssueResult> issue(IssueInput input) {
@@ -96,6 +155,8 @@ public class ProjectSubjectService {
                         .concatMap(id -> categories.category(entry.getKey(), id, true)))
                 .thenMany(Flux.fromIterable(targets.keySet()))
                 .concatMap(id -> subjects.subject(id, true)
+                        .filter(subject -> subject.getProjectId() == null && subject.getOrganizationId() != null)
+                        .switchIfEmpty(Mono.error(error("subject_issue_invalid", 400)))
                         .flatMap(subject -> scope.distribution(subject.getOrganizationId(), targets.get(id).keySet())
                                 .thenReturn(subject)))
                 .collectList()
@@ -156,14 +217,10 @@ public class ProjectSubjectService {
                         auth ->
                                 relation(projectId, id, false)
                                         .flatMap(
-                                                selected ->
-                                                        subjects.subject(
-                                                                        selected.getSubjectId(),
-                                                                        true)
-                                                                .then(
-                                                                        relation(
-                                                                                projectId, id,
-                                                                                true)))
+                                                selected -> subjects.subject(selected.getSubjectId(), true)
+                                                        .flatMap(subject -> subject.getBuiltinCode() != null || selected.getBuiltinCode() != null
+                                                                ? Mono.error(error("builtin_delete", 409))
+                                                                : relation(projectId, id, true)))
                                         .flatMap(
                                                 selected -> {
                                                     if (selected.getVersion() != version)
@@ -340,5 +397,9 @@ public class ProjectSubjectService {
 
     public record IssueResult(long created, long retained) {}
 
-    public record Row(ProjectSubjectEntity relation, SubjectEntity subject) {}
+    public record Row(ProjectSubjectEntity relation, SubjectEntity subject) {
+        public Row {
+            subject = relation.projectView(subject);
+        }
+    }
 }

@@ -16,13 +16,30 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 public class ProjectSubjectController {
     private final ProjectSubjectService service;
+    private final org.jetlinks.pro.property.finance.service.ProjectFeeInitializer defaults;
+
+    @PostMapping("/_supplement")
+    @ResourceAction(id = "save", name = "维护项目科目")
+    public Mono<org.jetlinks.pro.property.finance.service.ProjectFeeInitializer.Result> supplement(
+            @PathVariable String projectId) {
+        return defaults.supplement(projectId);
+    }
+
+    @PutMapping("/{id}/_builtin")
+    @ResourceAction(id = "save", name = "维护项目科目")
+    public Mono<Void> editBuiltin(@PathVariable String projectId, @PathVariable String id,
+                                  @RequestBody ProjectSubjectService.BuiltinEdit input) {
+        return service.editBuiltin(projectId, id, input);
+    }
 
     @PostMapping("/_query")
     @ResourceAction(id = "query", name = "查询")
     public Mono<PagerResult<ProjectSubjectService.Row>> query(
             @PathVariable String projectId,
             @RequestBody QueryParamEntity input,
-            @RequestParam(required = false) String categoryId) {
+            @RequestParam(required = false) String categoryId,
+            @RequestParam(defaultValue = "false") boolean repairOnly) {
+        if (repairOnly) return service.repairSubjects(projectId, input, categoryId);
         return service.query(projectId, input, categoryId);
     }
 
@@ -52,7 +69,7 @@ public class ProjectSubjectController {
     }
 
     @PutMapping("/_invoice")
-    @ResourceAction(id = "save", name = "开票设置")
+    @ResourceAction(id = "save", name = "维护项目科目")
     public Mono<Void> configure(@PathVariable String projectId, @RequestBody ProjectSubjectService.TaxBinding input) {
         return service.configure(projectId, input);
     }

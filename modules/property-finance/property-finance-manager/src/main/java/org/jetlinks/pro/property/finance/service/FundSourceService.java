@@ -189,6 +189,11 @@ public class FundSourceService {
 
     private Mono<Prepared> target(String project, FundsInput input, Prepared source, boolean lock) {
         if ("TRANSFER".equals(input.getAction())) {
+            var origin = source.source();
+            boolean deposit = "DEPOSIT".equals(origin.getType());
+            if (deposit && (!Objects.equals(origin.getSpaceId(), input.getTargetSpaceId())
+                    || !Objects.equals(origin.getRelationshipId(), input.getTargetRelationshipId())))
+                return Mono.error(error("fund_source_invalid", 409));
             var destination = new FundsInput();
             destination.setCompanyId(input.getCompanyId());
             destination.setType(input.getTargetType());
@@ -196,22 +201,19 @@ public class FundSourceService {
             destination.setRelationshipId(input.getTargetRelationshipId());
             destination.setSubjectId(input.getTargetSubjectId());
             return subjectTopup(project, destination, lock)
-                    .map(Prepared::source)
                     .map(
-                            target -> {
+                            prepared -> {
+                                var target = prepared.source();
+                                if (deposit && !Objects.equals(origin.getCustomerId(), target.getCustomerId()))
+                                    throw error("fund_source_invalid", 409);
                                 if (target.getId().equals(source.source().getId()))
                                     throw error("fund_same_account", 400);
                                 return new Prepared(
-                                        source.source(),
+                                        origin,
                                         target,
-                                        source.referenceIdentity()
-                                                + ":"
-                                        + input.getTargetSubjectId());
+                                        source.referenceIdentity() + ":" + prepared.referenceIdentity());
                             });
         }
-        if ("DEDUCT".equals(input.getAction()))
-            return standard(project, input.getTargetStandardId(), input.getCompanyId(), false)
-                    .thenReturn(source);
         return Mono.just(source);
     }
 
@@ -344,7 +346,6 @@ public class FundSourceService {
         if ("TOPUP".equals(input.getAction())) ids.add(input.getStandardId());
         if ("TRANSFER".equals(input.getAction()))
             return collectionStandards.issuedSubject(project, input.getTargetSubjectId(), true).then();
-        if ("DEDUCT".equals(input.getAction())) ids.add(input.getTargetStandardId());
         return collectionStandards.lock(project, input.getCompanyId(), ids);
     }
 

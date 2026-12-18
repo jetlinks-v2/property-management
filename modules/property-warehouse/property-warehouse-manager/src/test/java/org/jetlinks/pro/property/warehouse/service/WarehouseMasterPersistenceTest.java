@@ -204,7 +204,7 @@ class WarehouseMasterPersistenceTest {
     @SpringBootConfiguration
     @org.springframework.context.annotation.Import({WarehouseMasterService.class, WarehouseDocuments.class,
             WarehouseDocumentRead.class, WarehouseDocumentReferences.class, WarehouseInventory.class,
-            StockStatusTerm.class, StockLookupTerm.class, WarehouseSummary.class})
+            StockStatusTerm.class, StockLookupTerm.class, WarehouseSummary.class, DefaultWarehouseIssueService.class})
     @EnableTransactionManagement(proxyTargetClass = true)
     @EnableEasyormRepository("org.jetlinks.pro.property.warehouse.entity")
     @ImportAutoConfiguration({EasyormConfiguration.class, R2dbcSqlExecutorConfiguration.class,

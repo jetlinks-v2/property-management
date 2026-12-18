@@ -28,15 +28,27 @@ public class PropertyMessages {
     private final MessageChannels channels;
     private final ArchiveScope scope;
 
-    record Rendered(Target target, Map<String, String> variables, String content) {}
+    record Rendered(Target target, Map<String, String> variables, String content, String smsContent) {}
 
     record Prepared(
             List<Rendered> rows,
             MessageChannels.Routes routes,
             Template template,
             Long version,
-            int smsCount) {
+            int smsCount,
+            boolean appSelected) {
+        boolean trial() {
+            return routes.sms() != null && SmsTrial.CODE.equals(template.smsTemplate());
+        }
+
         Preview preview() {
+            if (trial()) {
+                var item = rows.get(0);
+                var examples = new ArrayList<String>();
+                examples.add("短信（" + item.target().display().phone() + "） " + item.smsContent());
+                if (appSelected) examples.add("APP 站内信 " + item.content());
+                return new Preview(1, smsCount, examples);
+            }
             return new Preview(
                     rows.size(), smsCount, rows.stream().limit(3).map(Rendered::content).toList());
         }
@@ -86,6 +98,8 @@ public class PropertyMessages {
                                     return prepare(actor, request, recurring)
                                             .flatMap(
                                                     p -> {
+                                                        if (p.trial()) SmsTrial.reserve("phone:" + p.rows().get(0).target()
+                                                                .telephone().replaceFirst("^\\+?86", ""));
                                                         var payload =
                                                                 new Batch(
                                                                         request,
@@ -128,7 +142,10 @@ public class PropertyMessages {
                                     "enabled".equals(r.getStatus())
                                             && t.channels().containsAll(req.channels()),
                                     "template");
-                            if (req.channels().contains("sms")) template(t);
+                            if (req.channels().contains("sms")) {
+                                template(t);
+                                if (SmsTrial.CODE.equals(t.smsTemplate())) SmsTrial.validateRequest(req, recurring);
+                            }
                             return channels.routes(actor, req.channels())
                                     .flatMap(
                                             routes ->
@@ -161,6 +178,8 @@ public class PropertyMessages {
                         .filter(x -> recurring || ids.contains(x.display().relationId()))
                         .toList();
         check(recurring || selected.size() == ids.size(), "recipient");
+        boolean trial = req.channels().contains("sms") && SmsTrial.CODE.equals(t.smsTemplate());
+        if (trial) check(SmsTrial.SIGN.equals(routes.sms().signName()), "sms_trial_sign");
         var unique = new HashSet<String>();
         var rows = new ArrayList<Rendered>();
         int units = 0;
@@ -172,10 +191,11 @@ public class PropertyMessages {
             if (!perHouse && !unique.add(target.display().customerId())) continue;
             var vars = target.values(actor, req.variables());
             MessageChannels.validate(target, routes, t, req.channels(), vars);
-            String body = render(t.content(), vars);
-            if (req.channels().contains("sms")) units += segments(body);
-            rows.add(new Rendered(target, vars, body));
+            String body = trial && !req.channels().contains("app") ? SmsTrial.EXAMPLE : render(t.content(), vars);
+            String smsBody = trial ? SmsTrial.EXAMPLE : body;
+            if (req.channels().contains("sms")) units += segments(smsBody);
+            rows.add(new Rendered(target, vars, body, smsBody));
         }
-        return new Prepared(rows, routes, t, version, units);
+        return new Prepared(rows, routes, t, version, units, req.channels().contains("app"));
     }
 }

@@ -14,7 +14,6 @@ import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
 import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.jetlinks.pro.property.finance.standard.StandardSnapshots;
-import org.springframework.beans.BeanWrapperImpl;
 
 final class SharedChargeBills {
     private SharedChargeBills() {}
@@ -22,7 +21,7 @@ final class SharedChargeBills {
     static ReceivableEntity create(SharedChargeEntity batch, SharedChargeLineEntity line, BigDecimal totalArea, String tenant,
             StandardEntity standard, PropertyHouseContext house, PropertyHouseCustomer customer,
             FinancialPeriodControlEntity control, Authentication auth) {
-        var bill = new ReceivableEntity();
+        var bill = ReceivableEntity.newBill();
         bill.setId(UUID.randomUUID().toString());
         InvoiceCompanyService.init(bill, auth);
         if (!Boolean.TRUE.equals(control.getRequireReceivableReview())) {
@@ -64,10 +63,6 @@ final class SharedChargeBills {
         bill.setDiscountLocked(false);
         bill.setChargeLocked(false);
         bill.setSplit(false);
-        var bean = new BeanWrapperImpl(bill);
-        for (var field : bean.getPropertyDescriptors())
-            if (field.getPropertyType() == BigDecimal.class)
-                bean.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
         bill.setPeriodPrincipalAmount(line.getAmount());
         bill.setActualReceivableAmount(line.getAmount());
         bill.setArrears(line.getAmount());

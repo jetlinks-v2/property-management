@@ -44,7 +44,7 @@ public class MeterBillingService {
   public Mono<List<Standard>> standards(String project) {
     return authorize().then(scope.project(project, CrudAssetPermission.read)).thenMany(source.issuedSubjects(project))
       .concatMap(subject -> standards.createQuery().where("projectId", project).and("subjectId", subject.getId())
-        .and("deleted", false).fetch().filter(s -> !SharedChargeMode.CODES.contains(s.getBillingMethod()))
+        .and("deleted", false).fetch().filter(s -> !Boolean.TRUE.equals(s.getPendingConfirmation()) && !s.getBillingMethod().startsWith("REPAIR_") && !SharedChargeMode.CODES.contains(s.getBillingMethod()))
         .map(s -> new Standard(s.getId(), s.getVersion(), s.getSubjectId(), s.getSubjectName(),
           s.getStandardName(), s.getFormulaDisplay(), s.getPrice(), s.getExecuteDate(), s.getCancelDate(),
           StandardSnapshots.variables(s.getVariablesSnapshotJson()).stream().map(v -> new Variable(v.variableCode(), v.variableName(),
@@ -150,7 +150,7 @@ public class MeterBillingService {
   private ReceivableEntity bill(String tenant, String key, YearMonth month, MeterUsageEvidence e, PropertyHouseContext context,
       PropertyHouseCustomer c, StandardEntity s, Map<String,BigDecimal> values, BigDecimal amount, LocalDate receivable, LocalDate due,
       String fingerprint, Authentication auth) {
-    var b = new ReceivableEntity(); b.setId(UUID.randomUUID().toString()); b.setBillNo(FinanceDocumentNumbers.next("YS"));
+    var b = ReceivableEntity.newBill(); b.setId(UUID.randomUUID().toString()); b.setBillNo(FinanceDocumentNumbers.next("YS"));
     b.setBillKey(key); b.setTenantId(tenant); b.setVersion(0L); b.setDeleted(false); b.setCreateTime(System.currentTimeMillis()); b.setModifyTime(b.getCreateTime());
     b.setModifierId(auth.getUser().getId()); b.setModifierName(FinanceScope.operatorName(auth));
     // 确认出账即发布应收；普通应收二次审核已取消，业主端只展示已发布账单。
@@ -165,8 +165,6 @@ public class MeterBillingService {
     b.setCalculatedAsOfDate(LocalDate.now(ZoneId.of("Asia/Shanghai")).toString()); b.setPeriodStatus("CLOSED");
     b.setMoneyScale(s.getChargeRoundType()); b.setFrozen(false); b.setPaymentLocked(false); b.setBankCollectionLocked(false);
     b.setLateFeeLocked(false); b.setFinancialClosed(false); b.setDiscountLocked(false); b.setChargeLocked(false); b.setSplit(false);
-    var bean = new org.springframework.beans.BeanWrapperImpl(b);
-    for (var field : bean.getPropertyDescriptors()) if (field.getPropertyType() == BigDecimal.class) bean.setPropertyValue(field.getName(), BigDecimal.ZERO.setScale(2));
     b.setPeriodPrincipalAmount(amount); b.setActualReceivableAmount(amount); b.setArrears(amount);
     var snapshot = new LinkedHashMap<String,Object>(); snapshot.put("house", SettingRules.houseSnapshot(context.house())); snapshot.put("customer", SettingRules.customerSnapshot(c));
     snapshot.put("standard", s); snapshot.put("values", values); snapshot.put("evidence", evidenceSnapshot(e)); snapshot.put("quantity", e.quantity());

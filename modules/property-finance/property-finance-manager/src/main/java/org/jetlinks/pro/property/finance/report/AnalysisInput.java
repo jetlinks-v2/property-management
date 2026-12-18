@@ -42,6 +42,7 @@ public class AnalysisInput extends ReportExportInput {
                                 "PROJECT",
                                 "SUBJECT",
                                 "SPACE",
+                                "ACCOUNT",
                                 "CUSTOMER",
                                 "MONTH",
                                 "ACTIVITY",
@@ -56,7 +57,7 @@ public class AnalysisInput extends ReportExportInput {
                 || pageSize > 200
                 || (long) pageIndex * pageSize > Integer.MAX_VALUE)
             throw error("report_query_invalid", 400);
-        if (!Set.of("arrears", "monthly", "funds", "activity", "changes").contains(report))
+        if (!Set.of("arrears", "monthly", "funds", "activity", "changes", "collections").contains(report))
             throw error("report_query_invalid", 400);
         for (var value :
                 Arrays.asList(

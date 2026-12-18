@@ -30,6 +30,18 @@ public class ProjectSubjectEntity extends FinanceEntity {
     @Column(length = 64)
     private String categoryId;
 
+    /** 老项目显式指定的内置用途，只在本次下发关系生效，不改组织科目。 */
+    @Column(length = 40)
+    private String builtinCode;
+
+    public SubjectEntity projectView(SubjectEntity subject) {
+        if (builtinCode == null) return subject;
+        var view = new SubjectEntity();
+        org.springframework.beans.BeanUtils.copyProperties(subject, view);
+        view.setBuiltinCode(builtinCode);
+        return view;
+    }
+
     @Column private Boolean invoiceEnabled;
     @Column(length = 64) private String companyId;
     @Column(length = 64) private String taxItemId;

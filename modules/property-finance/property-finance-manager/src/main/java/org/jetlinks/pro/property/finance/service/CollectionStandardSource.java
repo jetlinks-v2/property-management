@@ -29,12 +29,12 @@ public class CollectionStandardSource {
                                 .where("projectId", project).and("subjectId", id)
                                 .and("deleted", false).fetchOne()
                                 .switchIfEmpty(Mono.error(error("setting_subject_unavailable", 409))))
-                        .thenReturn(subject));
+                        .map(relation -> relation.projectView(subject)));
     }
 
     Flux<SubjectEntity> issuedSubjects(String project) {
         return issued.createQuery().where("projectId", project).and("deleted", false).fetch()
-                .concatMap(relation -> subjects.subject(relation.getSubjectId(), false))
+                .concatMap(relation -> subjects.subject(relation.getSubjectId(), false).map(relation::projectView))
                 .filter(subject -> Boolean.TRUE.equals(subject.getEnabled()));
     }
 
@@ -43,7 +43,7 @@ public class CollectionStandardSource {
         return issuedSubject(project, subjectId, false)
                 .flatMapMany(subject -> standards.createQuery().where("projectId", project)
                         .and("subjectId", subject.getId()).and("deleted", false)
-                        .in("billingMethod", methods).fetch());
+                        .in("billingMethod", methods).fetch().filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation())));
     }
 
     Mono<StandardEntity> current(String project, String id, String company) {
@@ -54,6 +54,7 @@ public class CollectionStandardSource {
                 .and("projectId", project)
                 .and("deleted", false)
                 .fetchOne()
+                .filter(row -> !Boolean.TRUE.equals(row.getPendingConfirmation()))
                 .filter(row -> row.getCompanyId() == null || row.getCompanyId().equals(company))
                 .switchIfEmpty(Mono.error(error("setting_standard_unavailable", 409)))
                 .flatMap(

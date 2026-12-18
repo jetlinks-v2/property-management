@@ -11,6 +11,7 @@ import org.jetlinks.pro.smartpark.repair.api.*;
 import org.jetlinks.pro.smartpark.repair.service.*;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Flux;
+import java.util.List;
 import java.util.function.Function;
 /** 工单/配置查询保留框架 QueryParam、分页与资产注入，并限定可信应用范围。 */
 @RestController @AllArgsConstructor @RequestMapping("/repair/orders")
@@ -36,12 +37,13 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
    .flatMap(scoped -> tenantScope.injectQuery(scoped,getAssetType(),getAssetProperty())));
  }
  @PostMapping("/_exports") @ResourceAction(id="export",name="导出报事")
- public Mono<RepairExportEntity> export(@RequestBody QueryParamEntity query,
+ public Mono<RepairExportEntity> export(@RequestBody RepairReviewRequest query,
    @RequestParam(defaultValue="orders") RepairExportType type,@RequestParam(defaultValue="xlsx") String format,
    @RequestParam(required=false) Integer reviewStatus,@RequestParam(required=false) String reviewKind){
-  return injectQueryParam(query).flatMap(scoped->exports.create(scoped,type,format,reviewStatus,reviewKind));
+  var filter=query.reviewFilter(reviewStatus,reviewKind);
+  return injectQueryParam(query).flatMap(scoped->exports.create(scoped,type,format,filter));
  }
- @PostMapping("/_exports/_query") @ResourceAction(id="export",name="导出报事")
+ @PostMapping("/_exports/_query") @QueryAction
  public Mono<org.hswebframework.web.api.crud.entity.PagerResult<RepairExportEntity>> exportHistory(@RequestBody QueryParamEntity query){
   return exports.query(query);
  }
@@ -54,8 +56,8 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  }
  /** 统计与列表共用同一查询注入边界，客户端OR条件不能放宽租户与应用范围。 */
  @PostMapping("/_statistics") @QueryAction
- public Flux<RepairReportRow> statistics(@RequestBody QueryParamEntity query){
-  return injectQueryParam(query).flatMapMany(reports::summary);
+ public Flux<RepairReportRow> statistics(@RequestBody QueryParamEntity query,@RequestParam(defaultValue="summary") RepairExportType type){
+  return injectQueryParam(query).flatMapMany(scoped->reports.summary(scoped,type));
  }
  /** 页签统计沿用列表的完整应用、租户、资产条件注入。 */
  @PostMapping("/_status-counts") @QueryAction
@@ -63,13 +65,18 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
   return injectQueryParam(query).flatMapMany(reports::statusCounts);
  }
  @PostMapping("/_reviews/_query") @QueryAction
- public Mono<org.hswebframework.web.api.crud.entity.PagerResult<RepairReviewOrderRow>> queryReviews(@RequestBody QueryParamEntity query,
+ public Mono<org.hswebframework.web.api.crud.entity.PagerResult<RepairReviewOrderRow>> queryReviews(@RequestBody RepairReviewRequest query,
    @RequestParam(required=false) Integer reviewStatus,@RequestParam(required=false) String reviewKind){
-  return injectQueryParam(query).flatMap(scoped->reviewQueries.query(scoped,reviewStatus,reviewKind));
+  var filter=query.reviewFilter(reviewStatus,reviewKind);
+  return injectQueryParam(query).flatMap(scoped->reviewQueries.query(scoped,filter));
  }
  @PostMapping("/_devices/{businessProjectId}/_query") @ResourceAction(id="create",name="发起报事")
  public Mono<org.hswebframework.web.api.crud.entity.PagerResult<RepairDeviceOption>> queryDevices(@PathVariable String businessProjectId,@RequestBody QueryParamEntity query){
   return devices.query(businessProjectId,query);
+ }
+ @PostMapping("/_intake-options/{businessProjectId}") @ResourceAction(id="create",name="发起报事")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> staffIntakeOptions(@PathVariable String businessProjectId) {
+  return manager.staffIntakeOptions(businessProjectId);
  }
  @PostMapping("/_dashboard") @QueryAction
  public Mono<RepairDashboard> dashboard(@RequestBody QueryParamEntity query,@RequestParam(defaultValue="day") String interval){
@@ -81,6 +88,16 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<RepairOrderEntity> getById(@PathVariable String id){return manager.read(id);}
  @GetMapping("/{id}/history") @QueryAction
  public Flux<RepairProcessEntity> history(@PathVariable String id){return manager.history(id);}
+ @GetMapping("/{id}/actions/follow/options") @ResourceAction(id="follow",name="跟进")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> followOptions(@PathVariable String id){return manager.staffActionOptions(id,"follow");}
+ @GetMapping("/{id}/actions/changeLevel/options") @ResourceAction(id="changeLevel",name="等级变更")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> changeLevelOptions(@PathVariable String id){return manager.staffActionOptions(id,"changeLevel");}
+ @GetMapping("/{id}/actions/finish/options") @ResourceAction(id="finish",name="完结")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> finishOptions(@PathVariable String id){return manager.staffActionOptions(id,"finish");}
+ @GetMapping("/{id}/actions/close/options") @ResourceAction(id="close",name="非正常关单申请")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> closeOptions(@PathVariable String id){return manager.staffActionOptions(id,"close");}
+ @GetMapping("/{id}/actions/quote/options") @ResourceAction(id="quote",name="提交费用待签字")
+ public Mono<List<RepairFormOptionsService.StaffChoice>> quoteOptions(@PathVariable String id){return manager.staffActionOptions(id,"quote");}
  @GetMapping("/{id}/assignees") @ResourceAction(id="dispatch",name="分派")
  public Flux<RepairAssignee> assignees(@PathVariable String id,@RequestParam(defaultValue="") String search,@RequestParam(defaultValue="0") int limit){return manager.assignees(id,search,limit);}
  @PostMapping("/{id}/actions/dispatch") @ResourceAction(id="dispatch",name="分派")
@@ -121,6 +138,8 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<RepairOrderEntity> toPaid(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"toPaid",request);}
  @PostMapping("/{id}/actions/quote") @ResourceAction(id="quote",name="提交费用待签字")
  public Mono<RepairOrderEntity> quote(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"quote",request);}
+ @PostMapping("/{id}/actions/collectCash") @ResourceAction(id="collectCash",name="登记现金收款")
+ public Mono<RepairOrderEntity> collectCash(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"collectCash",request);}
  @PostMapping("/{id}/actions/sign") @ResourceAction(id="sign",name="登记业主签字")
  public Mono<RepairOrderEntity> sign(@PathVariable String id,@jakarta.validation.Valid @RequestBody RepairActionRequest request){return manager.action(id,"sign",request);}
  @PostMapping("/{id}/actions/ownerEvaluate") @ResourceAction(id="ownerEvaluate",name="登记业主评价")

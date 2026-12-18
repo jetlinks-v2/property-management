@@ -39,7 +39,8 @@ public class OwnerPrepayService {
                 || input.settingId() == null
                 || input.settingId().length() > 64
                 || input.paidMonths() < 1
-                || input.paidMonths() > 12
+                // 普通预存限一年，活动由 prepareOwner 复核有效期、房屋范围和完整档位。
+                || input.paidMonths() > (input.activityId() == null ? 12 : 1200)
                 || input.giftMonths() < 0
                 || input.giftMonths() > 1200
                 || input.activityId() != null && input.activityId().length() > 64

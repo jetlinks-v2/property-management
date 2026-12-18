@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>维修价目表 · 报事配置</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.55 "Microsoft YaHei UI","PingFang SC",sans-serif;color:#202d44;background:#f2f5f9;--blue:#1465e5}
+header,.line,.tools,.actions,footer,form,.page-title{display:flex;align-items:center;gap:12px}
+header{height:60px;background:white;border-bottom:1px solid #e2e7ef;padding:0 3%;color:#56637a}
+svg{width:18px;height:18px;vertical-align:middle;flex-shrink:0}
+.logo{display:grid;place-items:center;width:32px;height:32px;border-radius:9px;background:var(--blue);color:white}
+header strong{font-size:16px;margin-right:10px;color:#1d2e48}header i{height:18px;width:1px;background:#dde2ec;margin-right:8px}
+main{max-width:1560px;margin:26px auto;padding:0 3%}
+h1,h2,p{margin:0}h1{font-size:22px;letter-spacing:.3px}h2{font-size:18px}
+.push{margin-left:auto}.muted,small{color:#617087;font-size:13px}.trail{color:#a1afc3}
+.panel{background:white;border-radius:10px;border:1px solid #e1e7ef;box-shadow:0 2px 6px #26395304;margin-top:18px;padding:20px 22px 0}
+input,button,select{font:inherit;color:inherit;background:white;border:1px solid #d6dee9;border-radius:6px;min-width:0;height:35px;padding:0 12px}
+input::placeholder{color:#93a0b5}button,select{cursor:pointer}button:hover,select:hover{border-color:var(--blue);color:var(--blue)}
+input:focus,button:focus-visible,select:focus-visible{outline:3px solid #dcecff;border-color:var(--blue)}
+#project{font-weight:600;border:none;padding-left:4px}
+form{flex-wrap:wrap;gap:12px 22px;margin-bottom:20px}label{display:flex;align-items:center;gap:10px}
+form select{min-width:136px}#keyword{width:220px}
+.primary,.primary:hover{background:var(--blue);color:white;border-color:var(--blue);padding:0 18px}.primary:hover{background:#0957cc}
+.scroll{overflow:auto;border:1px solid #e1e7ef;border-radius:8px}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:left;padding:0 16px;height:59px;border-bottom:1px solid #ebeff5}
+th{background:#f5f7fb;height:44px;font-weight:500;font-size:13px;color:#526179}
+tbody tr:last-child td{border-bottom:none}tbody tr:hover{background:#f6faff}
+td.subject,td.formula{color:#47576e;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.num{text-align:left;font-variant-numeric:tabular-nums}.price{font-family:"Segoe UI",sans-serif;font-size:16px}
+.unit{color:#65768e;margin-left:5px;font-size:13px}
+.status{display:inline-flex;align-items:center;gap:7px;color:#0d7c62;font-size:13px}
+.status:before{content:'';height:7px;width:7px;background:#12aa83;border-radius:50%}
+.wait{color:#a5600e}.wait:before{background:#ec9b2e}
+.link{background:none;padding:0;border:0;color:var(--blue)}.hint{color:#965c11;font-size:12px;margin-left:8px}.formula{font-size:14px}
+footer{padding:16px 0;color:#566781;font-size:13px;justify-content:space-between;flex-wrap:wrap}
+.note{display:flex;gap:7px;align-items:center}.note svg{width:16px;color:#74859f}
+dialog{margin:auto;border:0;color:inherit;border-radius:12px;width:min(570px,94%);padding:0;box-shadow:0 20px 80px #141f4233}
+dialog::backdrop{background:#0c193f55}
+dialog .bar{padding:15px 24px;border-bottom:1px solid #e6ebf2}
+dialog .content{padding:20px 24px 0}
+dialog .status{flex:none}
+dialog .meta{margin:4px 0 16px;color:#617087;font-size:13px}
+dialog .rule{background:#f2f7ff;border-radius:6px;padding:12px 14px;display:flex;gap:18px;align-items:center}
+.rule strong{color:#164da7;font-weight:600}
+dialog h3{font-size:15px;margin:22px 0 10px}
+dialog table{white-space:normal}dialog td,dialog th{padding:9px 12px;height:42px;text-align:left}
+dialog :is(td,th):nth-child(-n+2){white-space:nowrap;width:1%}
+dialog td:first-child{font-weight:500}dialog td:last-child{color:#526179;font-size:13px}
+dialog .required{color:#b13e2c;font-weight:500}
+dialog .provided{color:#53657e;font-size:13px;margin:14px 0}
+dialog .warning{color:#995408;line-height:1.65;margin-top:12px;font-size:13px}
+dialog footer{border-top:1px solid #e6ebf2;padding:13px 24px}
+dialog #close{color:#566781;width:26px}
+@media(max-width:540px){dialog .content{padding:16px 14px 0}dialog .bar,dialog footer{padding:10px 14px}dialog td,dialog th{padding:7px}dialog .rule{gap:10px;flex-wrap:wrap}}
+.empty{text-align:center;color:#68788e;height:160px}
+@media(max-width:800px){header{gap:6px}.crumb,header i{display:none}.page-title,form{flex-wrap:wrap}.page-title .push{width:100%}.panel{padding:14px 12px 0}form label{width:100%}form input,form select{flex:1}th,td{padding:0 12px}main{margin:16px auto}h1{font-size:19px}.actions{margin-left:auto}}
+</style>
+<header><span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 21h20M5 21V6l9-3v18m0-12 5 2v10M8 9h3m-3 4h3m-3 4h3"/></svg></span><strong>物业管理</strong><i></i><span class="crumb">报事管理　<span class="trail">/</span>　报事配置　<span class="trail">/</span>　维修价目表</span>
+<div class="line push"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 10c0 5-8 12-8 12s-8-7-8-12a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></svg><select aria-label="项目" id="project"><option>时代都会</option><option>阳光新都</option></select></div></header>
+<main>
+<div class="page-title"><h1>维修价目表</h1><span class="muted">收费科目　<strong id="subjectName"></strong></span><span class="push muted">示例数据 · 仅供预览</span></div>
+<section class="panel">
+<form id="filters">
+<label>维修项目<input type="search" id="keyword" placeholder="搜索维修项目名称"></label>
+<label>计费方式<select id="method"><option value="">全部方式</option><option>按数量</option><option>按次</option><option>按工时</option></select></label>
+<label>生效状态<select id="status"><option value="">全部状态</option><option>已生效</option><option>待核价</option></select></label>
+<div class="actions"><button class="primary">搜索</button><button type="reset">重置</button></div></form>
+<div class="scroll"><table><thead><tr><th>收费科目</th><th>维修项目</th><th class="num">人工单价</th><th>计费方式</th><th>计费公式</th><th>来源</th><th>生效状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<footer><span class="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>材料费按实际发生额填写，每笔只加一次。待核价项目由财务在收费标准中确认。</span><span id="count" aria-live="polite"></span></footer>
+</section></main>
+<dialog id="params" aria-labelledby="title">
+<div class="line bar"><h2 id="title">收费参数</h2><button class="link push" id="close" aria-label="关闭弹窗"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path d="M5 5l14 14M5 19 19 5"/></svg></button></div>
+<div class="content">
+<div class="line"><h2 id="itemName"></h2><span id="itemState" class="status"></span></div>
+<p id="meta" class="meta"></p>
+<div class="rule"><span class="muted">计费公式</span><strong id="formula"></strong></div>
+<p id="warning" class="warning" hidden>当前单价仅供参考，待财务核价后才能在工单中报价。</p>
+<h3>工单填写要求</h3>
+<div class="scroll"><table aria-label="工单填写要求"><thead><tr><th>参数</th><th>是否必填</th><th>填写规则</th></tr></thead><tbody id="fields"></tbody></table></div>
+<p class="provided" id="provided"></p>
+</div><footer><button class="primary push" id="done">关闭</button></footer>
+</dialog>
+<script>
+const $=id=>document.getElementById(id)
+const subject={name:'有偿维修费'}
+$('subjectName').textContent=subject.name
+const items=[
+['水龙头更换',50,'个'],['下水道疏通',80,'次'],['门锁更换',120,'把'],
+['开关/灯具更换',40,'个'],['空调清洗',100,'台'],['其他上门维修',50,'小时'],['纱窗维修',35,'扇']]
+function render(){
+ const other=$('project').selectedIndex===1
+ const rows=items.slice(0,other?6:7).map(([name,price,unit],i)=>{
+ const mode=unit==='次'?'按次':unit==='小时'?'按工时':'按数量'
+ const formula='单价'+(mode==='按次'?'':' × '+mode.slice(1))+' + 材料费'
+ const inputParams=mode==='按次'?[]:[{name:mode.slice(1),required:true,scale:mode==='按数量'?0:4}]
+ return {name,price,unit,mode,formula,inputParams,source:i===6?'项目新增':'系统内置',state:other||i===1?'待核价':'已生效'}
+ }).filter(r=>r.name.includes($('keyword').value.trim())&&(!$('method').value||r.mode===$('method').value)&&(!$('status').value||r.state===$('status').value))
+ $('rows').innerHTML=rows.map((r,i)=>{
+ const pending=r.state==='待核价'
+ return '<tr><td class="subject" title="'+subject.name+'">'+subject.name+'</td><td>'+r.name+'</td><td class="num"><span class="price">'+r.price.toFixed(2)+'</span><span class="unit">元/'+r.unit+'</span>'+(pending?'<span class="hint">参考</span>':'')+'</td><td>'+r.mode+'</td><td class="formula" title="'+r.formula+'">'+r.formula+'</td><td class="muted">'+r.source+'</td><td><span class="status '+(pending?'wait':'')+'">'+r.state+'</span></td><td><button class="link" data-row="'+i+'">查看参数</button></td></tr>'
+ }).join('')||'<tr><td colspan="8" class="empty">没有符合条件的维修项目，请调整筛选条件</td></tr>'
+ $('count').textContent='共 '+rows.length+' 项'
+ $('rows').onclick=e=>{if(e.target.dataset.row!==undefined)showParams(rows[Number(e.target.dataset.row)])}
+}
+function showParams(row){
+ const pending=row.state==='待核价'
+ $('itemName').textContent=row.name
+ $('itemState').textContent=row.state
+ $('itemState').className=pending?'status wait':'status'
+ $('meta').textContent=[$('project').value,subject.name,row.mode].join('　/　')
+ $('formula').textContent=row.formula
+ $('warning').hidden=!pending
+ const fields=$('fields')
+ fields.replaceChildren()
+ function addField(name,required,rule){
+  const tr=fields.insertRow()
+  tr.insertCell().textContent=name
+  const flag=tr.insertCell()
+  flag.textContent=required?'必填':'选填'
+  flag.className=required?'required':'muted'
+  tr.insertCell().textContent=rule
+ }
+ for(const param of row.inputParams){
+  const rule=param.scale===0?'填写正整数':'大于 0，最多 '+param.scale+' 位小数'
+  addField(param.name+'（'+row.unit+'）',param.required,rule)
+ }
+ addField('材料费（元）',false,'按整笔填写，不能为负，最多 2 位小数，未填按 0 元计算。')
+ $('provided').textContent=(pending?'参考单价':'人工单价')+' '+row.price.toFixed(2)+' 元/'+row.unit+'，由收费标准提供。'+(row.mode==='按次'?'按次收取，无需填写数量或工时。':'')
+ $('params').showModal()
+}
+$('filters').onsubmit=e=>{e.preventDefault();render()}
+$('filters').onreset=e=>{e.preventDefault();$('keyword').value='';$('method').value='';$('status').value='';render()}
+$('project').onchange=()=>$('filters').reset()
+$('close').onclick=$('done').onclick=()=>$('params').close()
+render()
+</script></html>

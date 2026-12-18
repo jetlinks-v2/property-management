@@ -15,6 +15,8 @@ import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.List;
+import org.jetlinks.pro.property.base.space.ProjectInitializer;
 
 /** 校验租约后锁定状态行，镜像增改、软删除及统计在同一事务内提交，不触碰本地业务表。 */
 @Service
@@ -23,6 +25,8 @@ public class SpaceSyncWriter {
     private final ReactiveRepository<PropertySpaceEntity, String> spaces;
     private final SpaceOrganizationAssets organizationAssets;
     private final ReactiveRepository<SpaceSyncStateEntity, String> states;
+
+    private final List<ProjectInitializer> initializers;
 
     @Transactional
     public Mono<SpaceSyncResult> apply(String owner, Map<String, PropertySpaceEntity> snapshot) {
@@ -112,6 +116,15 @@ public class SpaceSyncWriter {
         return inserts.thenMany(
                         Flux.fromIterable(updated).concatMap(entity -> updateSource(entity, now)))
                 .then(removals)
+                .thenMany(Flux.fromIterable(snapshot.values())
+                        .filter(node -> node.getParentId() == null)
+                        .filter(node -> {
+                            var old = existing.get(node.getId());
+                            return old == null || old.getParentId() != null || Boolean.TRUE.equals(old.getDeleted());
+                        })
+                        .concatMap(node -> Flux.fromIterable(initializers)
+                                .concatMap(initializer -> initializer.initializeProject(node.getId()))))
+                .then()
                 .then(Mono.defer(() -> organizationAssets.synchronize(existing, snapshot)))
                 .then(
                         Mono.defer(

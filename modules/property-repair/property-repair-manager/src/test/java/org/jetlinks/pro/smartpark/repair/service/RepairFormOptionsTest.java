@@ -51,4 +51,13 @@ class RepairFormOptionsTest {
         RepairConfigurationRules.validate(config);assertEquals("project-a",config.getFormOptionsProject());
         config.setKind("channel");RepairConfigurationRules.validate(config);assertNull(config.getFormOptionsProject());
     }
+
+    @Test void staffIntakeKeepsOnlyTheSelectedPositionAndAllowsFreeTextWithoutTags() {
+        var options=RepairFormOptions.from(Map.of());var input=new CreateRepairRequest();
+        input.setPositionType(2);input.setLocation("旧公区位置");
+        assertThrows(BusinessException.class,()->options.normalizeStaff(input));
+        input.setSpaceId("room");options.normalizeStaff(input);assertNull(input.getLocation());
+        input.setPositionType(1);options.normalizeStaff(input);assertNull(input.getSpaceId());
+        assertThrows(BusinessException.class,()->RepairFormOptions.from(Map.of("showProblemDescription",false)).normalizeStaff(input));
+    }
 }

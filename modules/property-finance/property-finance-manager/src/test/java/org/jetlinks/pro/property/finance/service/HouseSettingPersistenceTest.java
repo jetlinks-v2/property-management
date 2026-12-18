@@ -366,6 +366,8 @@ class HouseSettingPersistenceTest {
         request.setVariableValues(Map.of("PARKING_MINUTES", "120", "SHARED_AMOUNT", "5.60"));
         var saved = createApproved(project, request, DATE).contextWrite(allowed()).block(WAIT);
         var bill = bills.createQuery().where("settingId", saved.setting().getId()).fetchOne().block(WAIT);
+        assertNull(bill.getWriteOffAmount());
+        assertNull(bill.getBeforeWriteOffAmount());
         assertEquals(new BigDecimal("8.06"), bill.getActualReceivableAmount());
     }
 
@@ -2316,8 +2318,8 @@ class HouseSettingPersistenceTest {
                         .getOutputTaxAmount());
         taxDocument(row, project, "INVOICE", "100.00", "6.00");
         var blue = presentation.views(List.of(row), "测试项目", false).block(WAIT).get(0);
-        assertEquals("6.00", blue.getOutputTaxAmount().toPlainString());
-        assertEquals("94.00", blue.getIncomeExcludingTax().toPlainString());
+        assertEquals("6.000000", blue.getOutputTaxAmount().toPlainString());
+        assertEquals("94.000000", blue.getIncomeExcludingTax().toPlainString());
         assertEquals("测试项目", blue.getProjectName());
         taxDocument(row, project, "INVOICE", "-100.00", "-6.00");
         assertNull(
@@ -2328,8 +2330,8 @@ class HouseSettingPersistenceTest {
                         .getOutputTaxAmount());
         taxDocument(row, project, "INVOICE", "100.00", "3.00");
         var reissued = presentation.views(List.of(row), "测试项目", false).block(WAIT).get(0);
-        assertEquals("3.00", reissued.getOutputTaxAmount().toPlainString());
-        assertEquals("97.00", reissued.getIncomeExcludingTax().toPlainString());
+        assertEquals("3.000000", reissued.getOutputTaxAmount().toPlainString());
+        assertEquals("97.000000", reissued.getIncomeExcludingTax().toPlainString());
     }
 
     private void taxDocument(
@@ -2342,7 +2344,7 @@ class HouseSettingPersistenceTest {
         doc.setCreatorId("user");
         doc.setDocumentType(type);
         doc.setChannel("SIMULATED");
-        doc.setStatus("ISSUED");
+        doc.setStatus("INVOICE".equals(type) ? "SIMULATED_ISSUED" : "ISSUED");
         doc.setDocumentNumber(doc.getId());
         doc.setRootDocumentId(doc.getId());
         doc.setReopenCount(0);
@@ -3597,7 +3599,8 @@ class HouseSettingPersistenceTest {
                 .expectErrorMatches(
                         error ->
                                 TaxItemPersistenceTest.status(error, 409)
-                                        && error.getMessage().contains("task_tenant_invalid"))
+                                        && error instanceof org.hswebframework.web.exception.BusinessException ex
+                                        && "error.property_finance_task_tenant_invalid".equals(ex.getI18nCode()))
                 .verify(WAIT);
         assertEquals(
                 before,
