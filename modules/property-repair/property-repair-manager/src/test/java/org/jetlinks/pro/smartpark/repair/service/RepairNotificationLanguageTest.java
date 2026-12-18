@@ -31,10 +31,13 @@ class RepairNotificationLanguageTest {
     @Test
     void notificationLanguageFollowsTheRequestAcrossAsyncWorkAndDelivery() throws Exception {
         // 平台 MessageSource 只能初始化一次，使用独立 JVM 避免改变其他单元测试的全局环境。
+        var classPath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var args = java.nio.file.Files.createTempFile("repair-notification-", ".args");
+        args.toFile().deleteOnExit();
+        java.nio.file.Files.writeString(args, "-cp \"" + classPath.replace('\\', '/') + "\"");
         var process = new ProcessBuilder(
             Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-            "-Duser.language=en", "-Duser.country=US", "-cp",
-            System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+            "-Duser.language=en", "-Duser.country=US", "@" + args,
             getClass().getName()
         ).inheritIO().start();
         try {
@@ -72,7 +75,7 @@ class RepairNotificationLanguageTest {
             return Mono.just(1);
         });
         var service = new RepairNotificationService(store, orders, mock(RepairConfigurationService.class),
-            mock(RepairReviewService.class), mock(RepairDirectory.class), roles);
+            mock(RepairReviewService.class), mock(RepairDirectory.class), roles, mock(org.jetlinks.pro.property.base.message.PropertyInbox.class));
         StepVerifier.create(service.record(process("dispatch")).contextWrite(LocaleUtils.useLocale(locale)))
             .verifyComplete();
         var entry = snapshot.get();
@@ -83,10 +86,11 @@ class RepairNotificationLanguageTest {
         assertEquals(locale.toLanguageTag(), entry.getDetail().get("locale"));
         // 投递发生在另一个请求或后台线程时，必须使用已保存的语言。
         LocaleUtils.doWith(chinese ? Locale.US : Locale.SIMPLIFIED_CHINESE, ignored -> {
-            var command = RepairNotificationService.command(entry);
-            assertEquals(chinese ? "报事报修通知" : "Issue and repair notifications", command.getTopicName());
-            assertEquals(entry.getMessage(), command.getMessage());
-            assertEquals("dispatch", command.getCode());
+            var command = RepairNotificationService.command(entry, "project");
+            assertEquals(chinese ? "报事报修通知" : "Issue and repair notifications", command.title());
+            assertEquals(entry.getMessage(), command.content());
+            assertEquals("todo", command.category());
+            assertEquals("employee", command.receiverType());
         });
     }
 
@@ -110,7 +114,7 @@ class RepairNotificationLanguageTest {
             .thenReturn(Mono.just(true));
         var store = mock(RepairNotificationStore.class);
         when(store.insert(any(RepairNotificationEntity.class))).thenReturn(Mono.just(1));
-        var service = new RepairNotificationService(store, orders, mock(RepairConfigurationService.class), reviews, directory, roles);
+        var service = new RepairNotificationService(store, orders, mock(RepairConfigurationService.class), reviews, directory, roles, mock(org.jetlinks.pro.property.base.message.PropertyInbox.class));
         var process = process("follow");
         process.setBeforeStatus(7);
         process.setActorId("worker");
@@ -154,10 +158,11 @@ class RepairNotificationLanguageTest {
                 String expected = chinese ? "[业务项目]工单BS-EXAMPLE：" + text[0]
                     : "[业务项目] Order BS-EXAMPLE: " + text[1];
                 assertEquals(expected, entry.getMessage(), action);
-                var command = RepairNotificationService.command(entry);
-                assertEquals(chinese ? "报事报修通知" : "Issue and repair notifications", command.getTopicName());
-                assertEquals(expected, command.getMessage());
-                assertEquals(action, command.getCode());
+                var command = RepairNotificationService.command(entry, "project");
+                assertEquals(chinese ? "报事报修通知" : "Issue and repair notifications", command.title());
+                assertEquals(expected, command.content());
+                assertEquals("process", command.eventId());
+                assertEquals("order", command.businessId());
             }));
         }
     }
@@ -169,12 +174,12 @@ class RepairNotificationLanguageTest {
         detail.remove("locale");
         entry.setDetail(detail);
         LocaleUtils.doWith(Locale.SIMPLIFIED_CHINESE, ignored -> {
-            var command = RepairNotificationService.command(entry);
-            assertEquals(entry.getMessage(), command.getMessage());
-            assertEquals("报事报修通知", command.getTopicName());
+            var command = RepairNotificationService.command(entry, "project");
+            assertEquals(entry.getMessage(), command.content());
+            assertEquals("报事报修通知", command.title());
         });
         entry.setDetail(null);
-        assertEquals(entry.getMessage(), RepairNotificationService.command(entry).getMessage());
+        assertEquals(entry.getMessage(), RepairNotificationService.command(entry, "project").content());
     }
 
     private static RepairProcessEntity process(String action) {

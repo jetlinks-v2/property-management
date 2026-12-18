@@ -10,12 +10,14 @@ import org.hswebframework.web.authorization.exception.AccessDenyException;
 import reactor.core.publisher.*;
 import reactor.test.StepVerifier;
 class FacilityTaskMessagesTest {
+  final FacilityMail mail = mock(FacilityMail.class);
   final NotificationStore store = mock(NotificationStore.class);
   final FacilityDirectory directory = mock(FacilityDirectory.class);
   final FacilityExecution execution = mock(FacilityExecution.class);
   final FacilityNotificationPolicies policies = mock(FacilityNotificationPolicies.class);
-  final FacilityTaskMessages service = spy(new FacilityTaskMessages(mock(TaskStore.class), store, execution, directory, mock(FacilityRecords.class), policies, mock(FacilityTaskReminders.class)));
-  @org.junit.jupiter.api.BeforeEach void setupPolicies() { when(policies.enabled(any(), anyString())).thenReturn(Mono.just(true)); }
+  final FacilityTaskMessages service = spy(new FacilityTaskMessages(mock(TaskStore.class), store, execution, directory, mock(FacilityRecords.class), policies, mock(FacilityTaskReminders.class), mail));
+  @org.junit.jupiter.api.BeforeEach void setupPolicies() { doCallRealMethod().when(store).insertMessage(any(),any());
+    when(mail.deliver(any())).thenReturn(Mono.empty()); when(policies.enabled(any(), anyString())).thenReturn(Mono.just(true)); }
   TaskEntity task() {
     var task = new TaskEntity(); task.setId("parent"); task.setTenantId("tenant"); task.setApplicationId("app");
     task.setCreatorId("creator"); task.setProjectId("project"); task.setName("水泵巡检"); task.setKind("inspection");
@@ -76,7 +78,7 @@ class FacilityTaskMessagesTest {
       assertTrue(c.getOrDefault("rule-owner",false)); return Mono.just("warning");
     }));
     when(directory.taskAssignee(current,"worker")).thenReturn(Mono.empty());
-    var manager=new FacilityTaskMessages(tasks,store,execution,directory,records,policies,reminders);
+    var manager=new FacilityTaskMessages(tasks,store,execution,directory,records,policies,reminders,mail);
     StepVerifier.create(manager.eligible(current,"worker","warning")).expectNext(true).verifyComplete();
     when(reminders.category(eq(current),anyLong())).thenReturn(Mono.just(""));
     StepVerifier.create(manager.eligible(current,"worker","warning")).expectNext(false).verifyComplete();

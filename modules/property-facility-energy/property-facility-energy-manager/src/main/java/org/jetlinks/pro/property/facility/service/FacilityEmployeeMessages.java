@@ -23,6 +23,11 @@ public class FacilityEmployeeMessages {
   private final FaultStore faults;
   private final TaskStore tasks;
   private final FacilityNotificationPolicies policies;
+  private final FacilityMail mail;
+
+  Mono<Void> sendInside(NotificationEntity row) {
+    return mail.deliver(row);
+  }
 
   public Mono<Void> fault(FaultEntity fault, String action) {
     if (Set.of("start", "claim").contains(action)) return Mono.empty();
@@ -133,6 +138,6 @@ public class FacilityEmployeeMessages {
 
   private Mono<Void> insert(NotificationEntity row) {
     // 唯一键竞争不可继续使用已失败的数据库事务；正常事件重放先读同一稳定ID。
-    return store.findById(row.getId()).switchIfEmpty(Mono.defer(() -> store.insert(row).thenReturn(row))).then();
+    return store.findById(row.getId()).switchIfEmpty(Mono.defer(() -> store.insertMessage(row,mail))).then();
   }
 }

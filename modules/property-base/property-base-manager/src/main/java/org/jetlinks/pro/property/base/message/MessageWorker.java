@@ -173,7 +173,7 @@ class MessageWorker {
                         Mono.defer(
                                         () ->
                                                 channels.submit(
-                                                        d,
+                                                        row, d,
                                                         item.target(),
                                                         p.routes(),
                                                         p.template(),

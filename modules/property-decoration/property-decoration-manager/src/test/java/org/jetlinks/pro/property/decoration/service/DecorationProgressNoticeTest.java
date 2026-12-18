@@ -26,18 +26,17 @@ class DecorationProgressNoticeTest {
         row.setDecorationId("decoration");row.setStep("pay");row.setTitle("装修办理提醒");row.setEvent("reviewed");row.setCreateTime(100L);
         row.setMessage("资料已全部通过审核，请进行费用缴纳。");row.setDetailUrl("/decoration-h5/?applicationScope=app&side=owner&decorationId=decoration&step=pay");
         var command=DecorationInsideMailSender.command(row);
-        assertEquals("owner",command.getUserId());assertEquals(java.util.List.of("inside-mail"),command.getChannelProviders());
-        assertEquals("property-decoration",command.getTopicProvider());assertEquals("history-id",command.getDataId());
-        assertEquals(row.getMessage(),command.getMessage());assertEquals(row.getDetailUrl(),((Map<?,?>)command.getDetail()).get("url"));
-        assertEquals(java.util.Set.of("decorationId","applicationId","step","url"),((Map<?,?>)command.getDetail()).keySet());
+        assertEquals("owner",command.receiverType());
+        assertEquals("decoration",command.module());assertEquals("history-id",command.eventId());
+        assertEquals(row.getMessage(),command.content());assertEquals(row.getDecorationId(),command.businessId());
     }
     @Test void staffNotificationPayloadLocatesTaskWithoutCredentials(){
         var notice=new DecorationNotificationEntity();notice.setId("notice");notice.setUserId("staff");notice.setApplicationId("app");
         notice.setDecorationId("application");notice.setRecipientSide("staff");notice.setTaskId("task");notice.setStep("task");notice.setCreateTime(1L);
         notice.setDetailUrl("/decoration-h5/?applicationScope=app&side=staff&decorationId=application&step=task&taskId=task");
-        var detail=(Map<?,?>)DecorationInsideMailSender.command(notice).getDetail();
-        assertEquals("staff",detail.get("side"));assertEquals("task",detail.get("taskId"));
-        assertEquals(java.util.Set.of("applicationId","decorationId","side","taskId","step","url"),detail.keySet());
+        var message=DecorationInsideMailSender.command(notice);
+        assertEquals("employee",message.receiverType());assertEquals("task",message.businessId());
+        assertEquals("decoration_task",message.businessType());
     }
 
 }

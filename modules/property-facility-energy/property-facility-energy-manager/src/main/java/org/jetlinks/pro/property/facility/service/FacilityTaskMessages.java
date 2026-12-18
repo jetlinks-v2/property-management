@@ -26,6 +26,7 @@ public class FacilityTaskMessages {
   private final FacilityRecords records;
   private final FacilityNotificationPolicies policies;
   private final FacilityTaskReminders reminders;
+  private final FacilityMail mail;
   private final AtomicBoolean polling = new AtomicBoolean();
 
   public Mono<Void> poll() {
@@ -85,7 +86,7 @@ public class FacilityTaskMessages {
   Mono<Void> store(TaskEntity task, String type, String userId) {
     var row = message(task, type, userId);
     return notifications.findById(row.getId())
-      .switchIfEmpty(Mono.defer(() -> notifications.insert(row).thenReturn(row))
+      .switchIfEmpty(Mono.defer(() -> notifications.insertMessage(row,mail))
         // 唯一索引处理集群重放；仅吞重复键，真实写入故障保留给下一轮重试。
         .onErrorResume(error -> duplicate(error)
           ? notifications.findById(row.getId()).switchIfEmpty(Mono.error(error)) : Mono.error(error)))

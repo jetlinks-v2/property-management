@@ -4,13 +4,9 @@ import static org.jetlinks.pro.property.base.message.MessageModels.*;
 
 import lombok.RequiredArgsConstructor;
 
-import org.jetlinks.pro.command.CommandServices;
-import org.jetlinks.pro.notify.command.NotifyCommandSupportTypes;
-import org.jetlinks.pro.notify.command.SendUserNotificationCommand;
 import org.jetlinks.pro.property.base.entity.MessageDelivery;
 import org.jetlinks.pro.property.base.message.MessageAccess.Actor;
 import org.jetlinks.pro.property.base.message.MessageAudience.Target;
-import org.jetlinks.sdk.server.SdkServices;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Mono;
@@ -23,6 +19,7 @@ class MessageChannels {
     private final MessageStore store;
     private final PropertyWechat wechat;
     private final SmsCredentials credentials;
+    private final PropertyInbox inbox;
 
     record Routes(AliyunSms sms, String appId, Mono<String> token) {}
 
@@ -66,6 +63,7 @@ class MessageChannels {
     }
 
     Mono<String> submit(
+            org.jetlinks.pro.property.base.entity.MessageEntry batch,
             MessageDelivery d,
             Target t,
             Routes routes,
@@ -81,25 +79,11 @@ class MessageChannels {
                                     token ->
                                             wechat.send(
                                                     token, t.contact().openId(), template, vars));
-            case "app" -> {
-                var cmd =
-                        new SendUserNotificationCommand()
-                                .withUserId(t.userId())
-                                .withChannelProvider("inside-mail")
-                                .withTopicProvider("property-message")
-                                .withTopicName(template.name())
-                                .withSubscribeId("property-message")
-                                .withCode(template.scene())
-                                .withDataId(d.getId())
-                                .withNotifyTime(d.getCreateTime())
-                                .withMessage(d.getContent())
-                                .withDetail(Map.of("batchId", d.getBatchId()));
-                yield CommandServices.getReactive(
-                                SdkServices.notifyService, NotifyCommandSupportTypes.notification)
-                        .filterWhen(s -> s.commandIsSupported(cmd).defaultIfEmpty(false))
-                        .switchIfEmpty(Mono.error(new IllegalStateException()))
-                        .flatMap(s -> s.execute(cmd).thenReturn(d.getId()));
-            }
+            case "app" -> inbox.send(new PropertyInbox.Letter(
+                    new PropertyInbox.Scope(batch.getTenantId(), batch.getApplicationId(), batch.getProjectId()),
+                    "owner", "debt".equals(template.scene()) ? "finance" : "base", "notice",
+                    batch.getId() + ":" + d.getSpaceId(), template.name(), d.getContent(),
+                    template.scene(), d.getId(), d.getSpaceId(), null, d.getCreateTime()), t.userId());
             default -> Mono.error(new IllegalArgumentException());
         };
     }

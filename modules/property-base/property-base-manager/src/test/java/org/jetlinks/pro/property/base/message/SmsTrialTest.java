@@ -108,8 +108,8 @@ class SmsTrialTest {
         var response = mock(SendSmsResponse.class);
         when(response.getBody()).thenReturn(SendSmsResponseBody.builder().code("OK").build());
         when(client.sendSms(any())).thenReturn(CompletableFuture.completedFuture(response));
-        var sender = new MessageChannels(store, null, null);
-        StepVerifier.create(routes.sms().withClient(sender.submit(delivery, target, routes, t, target.values(actor, Map.of()))))
+        var sender = new MessageChannels(store, null, null, null);
+        StepVerifier.create(routes.sms().withClient(sender.submit(null, delivery, target, routes, t, target.values(actor, Map.of()))))
                 .expectNext("test-delivery").verifyComplete();
         var sent = ArgumentCaptor.forClass(SendSmsRequest.class);
         verify(client).sendSms(sent.capture());
