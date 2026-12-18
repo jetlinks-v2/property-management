@@ -50,6 +50,11 @@ class PropertyMessageTest {
         var values = target.values(a, Map.of("管家姓名", "$王"));
         assertEquals("周女士 30.60 31 $王", render("{{业主姓名}} {{欠费金额}} {{逾期天数}} {{管家姓名}}", values));
         assertEquals("138****0001", target.display().phone());
+        assertEquals("13800000001", MessageAudience.phone(List.of(target), "r"));
+        assertThrows(BusinessException.class, () -> MessageAudience.phone(List.of(target), "other"));
+        assertThrows(BusinessException.class, () -> MessageAudience.phone(List.of(), "r"));
+        var invalid = new MessageAudience.Target(target.display(), "u", "13800000001#123", null);
+        assertThrows(BusinessException.class, () -> MessageAudience.phone(List.of(invalid), "r"));
         assertThrows(BusinessException.class, () -> target.values(a, Map.of("欠费金额", "100")));
         assertThrows(BusinessException.class, () -> render("{{活动名称}}", values));
     }

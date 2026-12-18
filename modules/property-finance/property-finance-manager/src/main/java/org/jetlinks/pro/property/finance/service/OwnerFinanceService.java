@@ -274,39 +274,25 @@ public class OwnerFinanceService {
                                                                         limit(rows, 10000);
                                                                         return page(
                                                                                 rows.stream()
-                                                                                        .map(
-                                                                                                row -> {
-                                                                                                    var
-                                                                                                            payment =
-                                                                                                                    byId
-                                                                                                                            .get(
-                                                                                                                                    row
-                                                                                                                                            .getPaymentId());
-                                                                                                    return new Record(
-                                                                                                            row
-                                                                                                                    .getId(),
-                                                                                                            row
-                                                                                                                    .getCalcStartDate(),
-                                                                                                            row
-                                                                                                                    .getCalcEndDate(),
-                                                                                                            payment
-                                                                                                                    .getPaidAt(),
-                                                                                                            row
-                                                                                                                    .getMethodText(),
-                                                                                                            payment
-                                                                                                                    .getStatus(),
-                                                                                                            money(
-                                                                                                                    row
-                                                                                                                            .getAmount()),
-                                                                                                            money(
-                                                                                                                    row
-                                                                                                                            .getRefundedAmount()));
-                                                                                                })
+                                                                                        .map(row -> paymentRecord(row, byId.get(row.getPaymentId())))
                                                                                         .toList(),
                                                                                 page,
                                                                                 size);
                                                                     });
                                                 }));
+    }
+
+    static Record paymentRecord(PaymentAllocationEntity line, PaymentEntity payment) {
+        return new Record(
+                line.getId(),
+                line.getSubjectName(),
+                line.getCalcStartDate(),
+                line.getCalcEndDate(),
+                payment.getPaidAt(),
+                line.getMethodText(),
+                payment.getStatus(),
+                money(line.getAmount()),
+                money(line.getRefundedAmount()));
     }
 
     static boolean visible(ReceivableEntity row, String customer) {
@@ -411,6 +397,7 @@ public class OwnerFinanceService {
 
     public record Record(
             String id,
+            String subjectName,
             String start,
             String end,
             String paidAt,

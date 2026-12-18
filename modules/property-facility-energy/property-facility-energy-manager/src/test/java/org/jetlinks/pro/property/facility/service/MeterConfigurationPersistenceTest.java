@@ -128,6 +128,36 @@ class MeterConfigurationPersistenceTest {
     assertEquals(List.of("water","gas"),result.stream().map(DeviceEntity::getMeterType).toList());
     for (var row : result) { assertEquals("room",row.getSpaceId()); assertEquals(100L,row.getAllocationSince()); }
   }
+
+  @Test void allocationWorkbookEntriesAreAtomicAndBlankTypeSyncsAsOrdinaryDevice() {
+    var firstSource = sourceDevice(UUID.randomUUID().toString());
+    var secondSource = sourceDevice(UUID.randomUUID().toString());
+    when(cloud.snapshot(null)).thenReturn(Mono.just(List.of(firstSource, secondSource)));
+    var template = catalog.template().block(WAIT);
+    assertEquals(2, template.size());
+    var first = template.get(0);
+    var second = template.get(1);
+    var water = new FacilityAllocations.ImportRow(2,
+      new FacilityDevices.Allocation(first.getId(), first.getVersion(), project, "water", null, false));
+    var stale = new FacilityAllocations.ImportRow(3,
+      new FacilityDevices.Allocation(second.getId(), second.getVersion() + 1, project, "device", null, false));
+    StepVerifier.create(catalog.importAllocations(List.of(water, stale)))
+      .expectError(org.hswebframework.web.exception.BusinessException.class).verify(WAIT);
+    var unchanged = catalogStore.findById(first.getId()).block(WAIT);
+    assertNull(unchanged.getProjectId());
+    assertNull(unchanged.getMeterType());
+    assertEquals(first.getVersion(), unchanged.getVersion());
+
+    var ordinary = new FacilityAllocations.ImportRow(3,
+      new FacilityDevices.Allocation(second.getId(), second.getVersion(), project, "device", null, false));
+    assertEquals(2L, catalog.importAllocations(List.of(water, ordinary)).block(WAIT));
+    var waterAllocation = catalogStore.findById(first.getId()).block(WAIT);
+    var ordinaryAllocation = catalogStore.findById(second.getId()).block(WAIT);
+    syncDevice.apply(waterAllocation, firstSource, List.of(), 1000L).block(WAIT);
+    syncDevice.apply(ordinaryAllocation, secondSource, List.of(), 1000L).block(WAIT);
+    assertEquals("water", devices.findById(first.getId()).block(WAIT).getMeterType());
+    assertEquals("device", devices.findById(second.getId()).block(WAIT).getMeterType());
+  }
   @Test void energyConfigurationOwnsMeterTypeAndStaleUpdatesCannotChangeIt() {
     var device=device(UUID.randomUUID().toString());
     device.setEnergyEnabled(true); devices.save(device).block(WAIT);
@@ -437,7 +467,7 @@ class MeterConfigurationPersistenceTest {
     var row = new org.jetlinks.sdk.server.device.DeviceInfo(); row.setId(id); row.setName(id); return row;
   }
   @Import({FacilityPersistenceTest.Config.class,MeterChargeStore.class,FacilityMeterCharges.class,
-    FacilityAllocations.class,DeviceAllocationStore.class,FacilitySync.class,FacilitySyncWriter.class,
+    FacilityAllocations.class,FacilitySync.class,FacilitySyncWriter.class,
     FacilitySyncDevice.class,FacilityDeviceMoves.class,MeterBillStore.class,FacilityReplacements.class})
   static class Config {}
 }

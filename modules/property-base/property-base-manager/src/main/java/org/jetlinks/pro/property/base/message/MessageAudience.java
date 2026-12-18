@@ -46,6 +46,44 @@ class MessageAudience {
         }
     }
 
+    public record FollowUp(long time, List<String> channels, String status) {}
+
+    public record DebtTask(Audience owner, FollowUp last) {}
+
+    Flux<DebtTask> tasks(Actor actor) {
+        return resolve(actor, "debt", false).flatMapMany(targets -> {
+            if (targets.isEmpty()) return Flux.empty();
+            var latest = new HashMap<String, FollowUp>();
+            var visible = targets.stream().map(t -> t.display().relationId()).collect(Collectors.toSet());
+            return store.list(actor, "batch")
+                    .filter(row -> "debt".equals(row.getScene()) && !"skipped".equals(row.getStatus()))
+                    .doOnNext(row -> {
+                        var batch = store.read(row, MessageModels.Batch.class);
+                        var request = batch.request();
+                        if (request.relationIds() == null || request.businessId().startsWith("plan:")) return;
+                        var channels = request.channels().stream()
+                                .filter(c -> !"sms".equals(c) || !SmsTrial.CODE.equals(batch.template().smsTemplate()))
+                                .toList();
+                        if (channels.isEmpty()) return;
+                        var last = new FollowUp(row.getModifyTime(), channels, row.getStatus());
+                        for (var id : request.relationIds()) {
+                            if (visible.contains(id)) latest.merge(id, last, (a, b) -> a.time() >= b.time() ? a : b);
+                        }
+                    })
+                    .thenMany(Flux.fromIterable(targets)
+                            .map(t -> new DebtTask(t.display(), latest.get(t.display().relationId()))));
+        });
+    }
+
+    static String phone(List<Target> targets, String relationId) {
+        check(text(relationId), "recipient");
+        var match = targets.stream().filter(t -> relationId.equals(t.display().relationId())).toList();
+        check(match.size() == 1, "recipient");
+        var number = Objects.toString(match.get(0).telephone(), "").trim().replaceFirst("^\\+?86", "");
+        check(number.matches("1[3-9]\\d{9}|0\\d{9,11}"), "phone");
+        return number;
+    }
+
     Flux<PropertyHouseholdInfo> owners(Actor a) {
         var q = new QueryPropertyHouseholdsCommand();
         q.setProjectId(a.project());
