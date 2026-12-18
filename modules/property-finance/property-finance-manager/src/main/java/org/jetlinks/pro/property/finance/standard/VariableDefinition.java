@@ -38,7 +38,7 @@ public record VariableDefinition(
                     system("SHARED_AMOUNT", "本户分摊金额", "分配尾差后本户的实际应收金额（元）", 170),
                     system("REPAIR_QUANTITY", "数量", "报事维修的实际数量，按收费标准的计费单位填写正整数", 180),
                     system("REPAIR_HOURS", "工时", "报事维修的实际小时数，正数，最多四位小数", 190),
-                    system("REPAIR_MATERIAL_AMOUNT", "材料费", "报事整笔材料费（元），选填，默认 0，按单加收一次", 200));
+                    system("REPAIR_MATERIAL_AMOUNT", "材料费", "内置标准由收费端配置，按数量逐件计费，按次或工时每单计一次。自定义公式仅作单笔加项", 200));
 
     public enum Applicability { GENERAL, HOUSE, ENERGY, PARKING, SHARED, REPAIR }
 

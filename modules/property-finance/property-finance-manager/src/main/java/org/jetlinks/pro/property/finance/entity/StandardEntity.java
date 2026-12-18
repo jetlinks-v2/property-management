@@ -86,6 +86,11 @@ public class StandardEntity extends FinanceEntity {
     @Column(precision = 20, scale = 2, nullable = false)
     private BigDecimal price;
 
+    /** 按数量为每单位材料费，按次、按工时为每笔材料费。 */
+    @JsonSerialize(using = ToStringSerializer.class)
+    @Column(precision = 20, scale = 2)
+    private BigDecimal materialPrice;
+
     @Column(nullable = false)
     private Integer chargeRoundType;
 

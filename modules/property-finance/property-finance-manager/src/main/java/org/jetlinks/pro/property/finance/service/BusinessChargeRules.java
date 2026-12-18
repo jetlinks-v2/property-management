@@ -79,6 +79,7 @@ class BusinessChargeRules {
         var matches = context.customers().stream().filter(c -> input.customerId().equals(c.customerId())).toList();
         if (matches.size() != 1) throw error("cashier_payer_invalid", 409);
         var customer = matches.get(0);
+        ProjectFeeDefaults.resolveRepair(standard);
         var definitions = StandardSnapshots.variables(standard.getVariablesSnapshotJson());
         if (!BusinessParameter.supports(standard, definitions)
                 || !"EFFECTIVE".equals(StandardRules.effectiveStatus(standard, date)))
@@ -93,33 +94,37 @@ class BusinessChargeRules {
                 throw error("business_variables", 400);
             values.put(param.code(), value.stripTrailingZeros());
         }
-        values.put("STANDARD_PRICE", standard.getPrice());
+        boolean configured = standard.getMaterialPrice() != null;
+        boolean materialOnly = configured && !"REPAIR_HOURLY".equals(standard.getBillingMethod());
+        if (configured && input.materialAmount() != null) throw error("business_variables", 400);
+        if (!materialOnly) values.put("STANDARD_PRICE", standard.getPrice());
         if (definitions.stream().anyMatch(v -> "BILLING_AREA".equals(v.variableCode()))) {
             if (house.billingArea() == null || house.billingArea().signum() <= 0)
                 throw error("business_area", 409);
             values.put("BILLING_AREA", house.billingArea());
         }
-        var material = material(input);
+        var material = configured ? standard.getMaterialPrice().setScale(2) : material(input);
         boolean includesMaterial = definitions.stream().anyMatch(BusinessParameter::isMaterial);
-        // 材料费按单精确到分。只对人工费应用标准舍入规则，快照保留实际材料费。
-        if (includesMaterial) values.put("REPAIR_MATERIAL_AMOUNT", BigDecimal.ZERO);
-        BigDecimal service;
+        if (includesMaterial) values.put("REPAIR_MATERIAL_AMOUNT", configured ? material : BigDecimal.ZERO);
+        BigDecimal calculated;
         try {
             var expression = parser.parse(standard.getFormulaExpression(), SettingRules.names(standard));
-            service = evaluator.evaluate(expression, values, standard.getChargeRoundType(),
+            calculated = evaluator.evaluate(expression, values, standard.getChargeRoundType(),
                     SettingRules.rounding(standard)).setScale(2);
         } catch (ArithmeticException | IllegalArgumentException failure) {
             throw error("business_variables", 400);
         }
-        if (includesMaterial) values.put("REPAIR_MATERIAL_AMOUNT", material);
-        var total = SettingRules.money(service.add(material));
+        if (includesMaterial && !configured) values.put("REPAIR_MATERIAL_AMOUNT", material);
+        var total = SettingRules.money(configured ? calculated : calculated.add(material));
+        if (materialOnly) material = total;
+        var service = total.subtract(material);
         if (service.signum() < 0 || total.signum() <= 0) throw error("business_invalid", 400);
         String token = digest(tenant, project, date.toString(), house.spaceId(), house.version(),
                 customer.customerId(), customer.relationshipId(), customer.relationshipVersion(),
                 customer.customerVersion(), standard.getId(), standard.getVersion(), standard.getFormulaExpression(),
                 standard.getCompanyId(), standard.getSubjectId(), values, service, material, total);
         return new Quote(standard, house, customer, values, new Preview(standard.getStandardName(),
-                standard.getSubjectName(), standard.getPrice().toPlainString(), service.toPlainString(),
+                standard.getSubjectName(), materialOnly ? null : standard.getPrice().toPlainString(), service.toPlainString(),
                 material.toPlainString(), total.toPlainString(), token));
     }
 }

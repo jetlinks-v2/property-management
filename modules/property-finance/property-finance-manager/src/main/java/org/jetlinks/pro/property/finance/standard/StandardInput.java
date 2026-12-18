@@ -18,6 +18,7 @@ public class StandardInput {
     private String formulaExpression;
     private String formulaDisplay;
     private String price;
+    private String materialPrice;
     private Integer chargeRoundType;
     private Integer mantissa;
     private String settlementMethod;

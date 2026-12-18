@@ -344,6 +344,8 @@ public class StandardService {
         // 编码为稳定身份，旧客户端传入的编码及人工历史编码都不参与普通编辑。
         if (Boolean.TRUE.equals(old.getPendingConfirmation()) && !Boolean.TRUE.equals(input.getConfirmPrice()))
             throw error("standard_confirm_price", 400);
+        if (ProjectFeeDefaults.builtinRepair(old) && RepairBillingMode.CODES.contains(next.getBillingMethod())
+                && next.getMaterialPrice() == null) throw error("standard_invalid_amount", 400);
         next.setPendingConfirmation(false);
         next.setFormulaVersion(old.getFormulaVersion() + 1);
         var update = audit(standards.createUpdate(), auth, version);

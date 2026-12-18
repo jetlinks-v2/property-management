@@ -37,6 +37,7 @@ public class StandardView extends StandardEntity {
 
     private String effectiveStatus;
     private boolean builtin;
+    private boolean builtinRepair;
     private boolean tieredPricing;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<TierPrice> meterTiers;
@@ -50,11 +51,14 @@ public class StandardView extends StandardEntity {
         var view = new StandardView();
         BeanUtils.copyProperties(entity, view);
         view.setBuiltin(ProjectFeeDefaults.isBuiltinStandard(entity));
+        view.setBuiltinRepair(ProjectFeeDefaults.builtinRepair(entity));
+        ProjectFeeDefaults.resolveRepair(view);
+        if (view.getMaterialPrice() != null && !"REPAIR_HOURLY".equals(view.getBillingMethod())) view.setPrice(null);
         view.setEffectiveStatus(StandardRules.effectiveStatus(entity, date));
-        view.setVariablesSnapshot(StandardSnapshots.variables(entity.getVariablesSnapshotJson()));
-        view.setBusinessChargeSupported(BusinessParameter.supports(entity, view.getVariablesSnapshot()));
+        view.setVariablesSnapshot(StandardSnapshots.variables(view.getVariablesSnapshotJson()));
+        view.setBusinessChargeSupported(BusinessParameter.supports(view, view.getVariablesSnapshot()));
         if (view.isBusinessChargeSupported())
-            view.setInputParams(BusinessParameter.inputs(entity, view.getVariablesSnapshot()));
+            view.setInputParams(BusinessParameter.inputs(view, view.getVariablesSnapshot()));
 
         return view;
     }

@@ -169,6 +169,36 @@ class BusinessReceivablePersistenceTest {
     }
 
     @Test
+    void builtinMaterialsComeFromProjectAndAreChargedOnce() {
+        for (var mode : RepairBillingMode.values()) {
+            var preset = ProjectFeeDefaults.PRICES.stream().filter(p -> p.method().equals(mode.name())).findFirst().orElseThrow();
+            standards.createUpdate().set("billingMethod", mode.name()).set("billingUnit", mode.unit)
+                    .set("builtinTemplateId", preset.idFor(fixture.project)).set("price", new BigDecimal(preset.price()))
+                    .where("id", fixture.standardId).execute().block();
+            var vars = switch (mode) {
+                case REPAIR_ONCE -> Map.<String, BigDecimal>of();
+                case REPAIR_QUANTITY -> Map.of("REPAIR_QUANTITY", BigDecimal.valueOf(2));
+                case REPAIR_HOURLY -> Map.of("REPAIR_HOURS", new BigDecimal("1.25"));
+            };
+            input = new Input("room", "customer", fixture.standardId, vars, null);
+            var quote = preview();
+            boolean hourly = mode == RepairBillingMode.REPAIR_HOURLY;
+            assertEquals(hourly ? "50.00" : null, quote.price());
+            assertEquals(hourly ? "62.50" : "0.00", quote.serviceAmount());
+            assertEquals(hourly ? "10.00" : vars.isEmpty() ? "80.00" : "100.00", quote.materialAmount());
+            var expected = hourly ? "72.50" : quote.materialAmount();
+            assertEquals(expected,quote.totalAmount());
+            client.get().uri(path + "/repair-price-list").exchange().expectStatus().isOk().expectBody()
+                    .jsonPath("$.standards[0].materialPrice").isEqualTo(hourly ? "10.00" : vars.isEmpty() ? "80.00" : "50.00");
+            var bill = create(request(mode.name(),quote.previewToken()));
+            assertEquals(expected,bill.amount());
+            assertEquals(expected,bills.findById(bill.receivableId()).block().getActualReceivableAmount().toPlainString());
+            input = new Input("room", "customer", fixture.standardId, vars, BigDecimal.ONE);
+            client.post().uri(path + "/_preview").bodyValue(input).exchange().expectStatus().isBadRequest();
+        }
+    }
+
+    @Test
     void repairVariablesAreQuotedAndBilledWithOneMaterialCharge() {
         for (var mode : RepairBillingMode.values()) {
             var formula = mode.formula();
