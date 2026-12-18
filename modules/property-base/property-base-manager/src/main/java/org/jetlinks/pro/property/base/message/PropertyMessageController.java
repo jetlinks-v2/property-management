@@ -31,8 +31,6 @@ public class PropertyMessageController {
     private final PropertyMessages messages;
     private final MessageAudience audience;
     private final MessageStore store;
-    private final org.jetlinks.pro.property.base.command.PropertyOwnerHouseCommandSupport
-            ownerHouses;
 
     private Mono<MessageAccess.Actor> require(String p, String action) {
         return access.require(p, "property-message", action);
@@ -76,6 +74,23 @@ public class PropertyMessageController {
                 .flatMap(a -> audience.resolve(a, scene, false))
                 .flatMapIterable(list -> list)
                 .map(MessageAudience.Target::display);
+    }
+
+    @GetMapping("/debt/tasks")
+    @Operation(summary = "当前可催缴房屋及最近一次手动催缴批次状态")
+    @ResourceAction(id = "query", name = "查看")
+    public Flux<MessageAudience.DebtTask> debtTasks(@PathVariable String projectId) {
+        return require(projectId, "query").flatMapMany(audience::tasks);
+    }
+
+    @PostMapping("/debt/phone")
+    @Operation(summary = "按当前欠费关系获取单户拨号号码")
+    @ResourceAction(id = "send", name = "发送")
+    public Mono<Map<String, String>> debtPhone(
+            @PathVariable String projectId, @RequestParam String relationId) {
+        return require(projectId, "send")
+                .flatMap(a -> audience.resolve(a, "debt", false))
+                .map(targets -> Map.of("phone", MessageAudience.phone(targets, relationId)));
     }
 
     @GetMapping("/sms-trial")
@@ -151,58 +166,5 @@ public class PropertyMessageController {
                                                                                         row,
                                                                                         "details",
                                                                                         details))));
-    }
-
-    @GetMapping("/banners")
-    @Operation(summary = "当前项目有效业主端轮播图")
-    @ResourceAction(id = "banners", name = "查看本人项目轮播图")
-    public Flux<Banner> banners(@PathVariable String projectId) {
-        var now = System.currentTimeMillis();
-        var query = new org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand();
-        query.setProjectId(projectId);
-        return ownerHouses
-                .current(query)
-                .filter(
-                        homes ->
-                                homes.stream()
-                                        .anyMatch(
-                                                h ->
-                                                        projectId.equals(
-                                                                        h.context()
-                                                                                .house()
-                                                                                .projectId())
-                                                                && h.context().customers().stream()
-                                                                        .anyMatch(
-                                                                                c ->
-                                                                                        "owner"
-                                                                                                .equals(
-                                                                                                        c
-                                                                                                                .nature()))))
-                .switchIfEmpty(
-                        Mono.error(
-                                new org.hswebframework.web.authorization.exception
-                                        .AccessDenyException()))
-                .then(org.jetlinks.pro.tenant.holder.TenantHolder.currentId())
-                .switchIfEmpty(
-                        Mono.error(
-                                new org.hswebframework.web.authorization.exception
-                                        .AccessDenyException()))
-                .flatMapMany(
-                        tenant ->
-                                store.rows
-                                        .createQuery()
-                                        .where("tenantId", tenant)
-                                        .and("projectId", projectId)
-                                        .and("kind", "banner")
-                                        .and("deleted", false)
-                                        .and("status", "enabled")
-                                        .fetch())
-                .filter(r -> "enabled".equals(r.getStatus()))
-                .map(r -> store.read(r, Banner.class))
-                .filter(
-                        b ->
-                                (b.start() == null || b.start() <= now)
-                                        && (b.end() == null || b.end() > now))
-                .sort(Comparator.comparingInt(Banner::sort));
     }
 }

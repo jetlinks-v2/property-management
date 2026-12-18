@@ -43,7 +43,12 @@ public final class MessageModels {
             Map<String, String> mapping) {}
 
     public record Banner(
-            String name, String image, String target, String url, Long start, Long end, int sort) {}
+            String name, String image, String target, String url, Long start, Long end, int sort,
+            String style, String activityId, String subtitle, String button, String content) {
+        boolean visible(long now) {
+            return (start == null || start <= now) && (end == null || end > now);
+        }
+    }
 
     public record Plan(
             String name,
