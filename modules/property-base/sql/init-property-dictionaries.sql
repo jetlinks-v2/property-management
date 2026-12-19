@@ -1,18 +1,19 @@
 -- 物业基础模块默认字典（PostgreSQL，UTF-8）。
--- 按 2026-11-04 当前字典整理：4 类、17 项；不包含账号或业务档案。
+-- 5 类、28 项，不包含账号或业务档案。
 -- 先启动物业后端完成 EasyORM 建表，再连接物业后端使用的数据库执行。
 -- 默认 schema 为 public；使用其他 schema 时统一替换本文件中的 public.。
 -- 仅补缺项，不覆盖已有名称、排序、说明、启停或逻辑删除状态。
 -- ID 遵循 PropertyDictionaryService.identity 的 UUID v3 规则；新记录重新生成审计时间。
 BEGIN;
 
--- 字典分类：4 条。
+-- 字典分类
 WITH defaults (id, code, name, enabled, sort_index, description) AS (
     VALUES
     ('e02856a9-6db6-3058-bba9-cc8e90e68493', 'house-type', '房屋类型', true, 10, NULL),
     ('db9468c7-d869-3087-8cb1-fb3499576daf', 'house-state', '房态', true, 20, NULL),
     ('5963416e-0db1-3062-aebf-44caba16e0ce', 'customer-nature', '客户性质', true, 30, NULL),
-    ('8816f303-8194-33c1-96cd-9aee47e1ad0d', 'certificate-type', '证件类型', true, 40, NULL)
+    ('8816f303-8194-33c1-96cd-9aee47e1ad0d', 'certificate-type', '证件类型', true, 40, NULL),
+    ('92d1f963-2677-3072-85d6-1bfcfc16c7c5', 'property-space-type', '物业空间分类', true, 50, NULL)
 )
 INSERT INTO public.pm_dictionary_type (
     id, code, name, enabled, sort_index, description,
@@ -29,7 +30,7 @@ WHERE NOT EXISTS (
 )
 ON CONFLICT DO NOTHING;
 
--- 字典选项：17 条。
+-- 字典选项
 WITH defaults (id, type_code, value, text, enabled, sort_index, description) AS (
     VALUES
     ('de95d569-4c7f-36eb-972f-332a0ed3b828', 'certificate-type', 'id-card', '居民身份证', true, 10, NULL),
@@ -48,7 +49,18 @@ WITH defaults (id, type_code, value, text, enabled, sort_index, description) AS 
     ('08bdc2f0-f87c-30d1-b76e-ea0e595ef855', 'house-type', 'shop', '商铺', true, 20, NULL),
     ('39ad149d-f8f1-31b6-a7e3-0c8e24a31bff', 'house-type', 'office', '办公', true, 30, NULL),
     ('93cb2d65-259f-3fb6-a5ca-dc48fff78ac4', 'house-type', 'parking', '车位', true, 40, ''),
-    ('5b8ead7e-3c60-347f-9295-ca1734637fcf', 'house-type', 'hotel', '酒店', true, 50, '')
+    ('5b8ead7e-3c60-347f-9295-ca1734637fcf', 'house-type', 'hotel', '酒店', true, 50, ''),
+    ('4ff06a85-6a19-38b7-9105-c2b817942c16', 'property-space-type', 'community', '小区', true, 10, NULL),
+    ('0e3e2f6d-daca-3099-a586-a565ef671132', 'property-space-type', 'zone', '分区', true, 20, NULL),
+    ('f71ce4c3-090a-3aef-bcff-dd4659ff74b5', 'property-space-type', 'building', '楼栋', true, 30, NULL),
+    ('8d54f3c1-116d-36bc-8cfd-1605dc042906', 'property-space-type', 'unit', '单元', true, 40, NULL),
+    ('78495b57-64fe-316c-8f8e-b5b10e9046ef', 'property-space-type', 'floor', '楼层', true, 50, NULL),
+    ('69a499a1-c5b5-3543-9ead-1baac56ef3a1', 'property-space-type', 'room', '户室', true, 60, NULL),
+    ('1a966b25-7601-38a6-821e-4e06c2f60f55', 'property-space-type', 'garage', '地下车库', true, 70, NULL),
+    ('7d24ec22-540b-367c-9ba4-12f5f6532af8', 'property-space-type', 'garageFloor', '车库楼层', true, 80, NULL),
+    ('2f41128a-eae4-3981-b732-2e88af7c03f6', 'property-space-type', 'parkingSpace', '车位', true, 90, NULL),
+    ('bfaaa8e8-9325-3673-9142-adedc6286045', 'property-space-type', 'publicArea', '公共区域', true, 100, NULL),
+    ('d5e69d12-e43f-332a-b3f2-1c111692cdda', 'property-space-type', 'other', '其他', true, 110, NULL)
 )
 INSERT INTO public.pm_dictionary_item (
     id, type_code, value, text, enabled, sort_index, description,

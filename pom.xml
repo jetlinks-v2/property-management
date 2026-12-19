@@ -34,6 +34,7 @@
         <module>modules/property-facility-energy</module>
         <module>modules/property-handover</module>
         <module>modules/property-warehouse</module>
+        <module>modules/property-oa</module>
         <module>modules/property-runtime-support</module>
         <module>services/property-management-service</module>
     </modules>

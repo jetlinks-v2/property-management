@@ -86,7 +86,7 @@ class PropertyManagementStartupTest {
     @Autowired AssetBindManager assetBindings;
 
     @Test
-    void eightModulesUseOneDatabaseAndPublishTheirOriginalProtectedApis() {
+    void modulesUseOneDatabaseAndPublishTheirOriginalProtectedApis() {
         assertEquals(1, context.getBeansOfType(ConnectionFactory.class).size());
         assertEquals(1, context.getBeansOfType(OrgIncludeParentAssetsAccessSupport.class).size());
         assertEquals(1, context.getBeansOfType(OrgIncludeChildrenAssetsAccessSupport.class).size());
@@ -94,10 +94,11 @@ class PropertyManagementStartupTest {
                 .map((row, metadata) -> row.get("table_name", String.class)).all().collectList()
                 .block(Duration.ofSeconds(20));
         assertNotNull(tables);
-        for (var table : List.of("pm_organization", "pm_fin_house_setting", "pm_fin_standard", "fe_standard",
+        for (var table : List.of("pm_oa_entry", "pm_organization", "pm_fin_house_setting", "pm_fin_standard", "fe_standard",
                 "pd_application", "pt_task", "sp_repair_order", "pq_task", "fe_device", "sp_handover_problem")) {
             assertTrue(tables.contains(table), table);
         }
+        web.get().uri("/property/oa").exchange().expectStatus().isUnauthorized();
         web.get().uri("/property/organization/_tree").exchange().expectStatus().isUnauthorized();
         web.get().uri("/property/handover/problem/_query").exchange().expectStatus().isUnauthorized();
         for (var path : List.of("/property/finance/subjects/_query", "/property/facility-energy/tasks/_query",

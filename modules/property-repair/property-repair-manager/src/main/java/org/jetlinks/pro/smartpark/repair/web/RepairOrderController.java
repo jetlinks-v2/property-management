@@ -22,6 +22,7 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  private final RepairOrderService service;
  private final RepairOrderManager manager;
  private final RepairReportService reports;
+ private final RepairOperationsService operations;
  private final RepairExportService exports;
  private final RepairReviewQueryService reviewQueries;
  private final RepairDeviceService devices;
@@ -81,6 +82,11 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  @PostMapping("/_dashboard") @QueryAction
  public Mono<RepairDashboard> dashboard(@RequestBody QueryParamEntity query,@RequestParam(defaultValue="day") String interval){
   return injectQueryParam(query).flatMap(scoped->reports.dashboard(scoped,interval));
+ }
+ /** 客户端只选周期和项目，时间范围由服务端分别应用到各指标。 */
+ @PostMapping("/_operations") @QueryAction
+ public Mono<RepairOperations> operations(@RequestBody(required=false) RepairOperations.Request request){
+  return injectQueryParam(new QueryParamEntity()).flatMap(scoped->operations.report(scoped,request));
  }
  @PostMapping @ResourceAction(id="create",name="发起报事")
  public Mono<RepairOrderEntity> create(@jakarta.validation.Valid @RequestBody CreateRepairRequest request){return manager.create(request);}

@@ -145,6 +145,8 @@ public class SpaceSyncWriter {
                         .set(PropertySpaceEntity::getLeaf, entity.getLeaf())
                         .set(PropertySpaceEntity::getDeleted, false)
                         .set(PropertySpaceEntity::getSourceUpdateTime, now);
+        if (entity.getSourceCode() == null) update.setNull(PropertySpaceEntity::getSourceCode);
+        else update.set(PropertySpaceEntity::getSourceCode, entity.getSourceCode());
         if (entity.getSpaceTypeId() == null) update.setNull(PropertySpaceEntity::getSpaceTypeId);
         else update.set(PropertySpaceEntity::getSpaceTypeId, entity.getSpaceTypeId());
         if (entity.getSpaceTypeName() == null)

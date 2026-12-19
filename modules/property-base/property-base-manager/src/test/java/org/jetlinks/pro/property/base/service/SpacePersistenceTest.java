@@ -129,6 +129,18 @@ class SpacePersistenceTest {
     }
 
     @Test
+    void sourceCodeCanChangeOrBeClearedWithoutChangingIdentity() {
+        var root = node("a", null, "项目");
+        var tower = node("tower", "a", "楼栋");
+        for (var code : new String[]{"BLD-1", "BLD-2", null}) {
+            tower.setCode(code);
+            snapshot(root, tower);
+            sync.synchronize().block(TIMEOUT);
+            assertEquals(code, spaces.findById("tower").block(TIMEOUT).getSourceCode());
+        }
+    }
+
+    @Test
     void removedSourceSortIndexIsPersistedAsNull() {
         var root = node("a", null, "独栋");
         root.setSortIndex(10L);

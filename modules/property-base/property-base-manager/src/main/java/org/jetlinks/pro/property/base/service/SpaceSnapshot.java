@@ -22,6 +22,7 @@ final class SpaceSnapshot {
             var entity = new PropertySpaceEntity();
             entity.setId(source.getId());
             entity.setName(source.getName());
+            entity.setSourceCode(source.getCode());
             entity.setParentId(
                     source.getParentId() == null || source.getParentId().isBlank()
                             ? null
@@ -82,6 +83,7 @@ final class SpaceSnapshot {
     static boolean changed(PropertySpaceEntity before, PropertySpaceEntity after) {
         return Boolean.TRUE.equals(before.getDeleted())
                 || !Objects.equals(before.getName(), after.getName())
+                || !Objects.equals(before.getSourceCode(), after.getSourceCode())
                 || !Objects.equals(before.getParentId(), after.getParentId())
                 || !Objects.equals(before.getRootId(), after.getRootId())
                 || !Objects.equals(before.getFullName(), after.getFullName())

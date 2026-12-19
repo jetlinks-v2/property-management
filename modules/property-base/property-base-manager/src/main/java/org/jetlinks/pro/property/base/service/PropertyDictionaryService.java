@@ -18,7 +18,9 @@ import static org.jetlinks.pro.property.base.service.ArchiveScope.error;
 @RequiredArgsConstructor
 public class PropertyDictionaryService {
     private static final Set<String> BOUND_TYPES =
-            Set.of("house-type", "house-state", "customer-nature", "certificate-type");
+            Set.of("house-type", "house-state", "customer-nature", "certificate-type",
+                    PropertySpaceProfileService.DICTIONARY);
+    private final ReactiveRepository<PropertySpaceProfileEntity, String> profiles;
     private final ReactiveRepository<PropertyDictionaryTypeEntity, String> types;
     private final ReactiveRepository<PropertyDictionaryItemEntity, String> items;
     private final ReactiveRepository<PropertyHouseEntity, String> houses;
@@ -284,7 +286,7 @@ public class PropertyDictionaryService {
     }
 
     private Mono<Void> assertTypeDeletable(String code) {
-        // 这四个分类已经绑定业务字段，即使业务表暂时为空也不能改变编码的含义。
+        // 已绑定业务字段的分类，即使业务表暂时为空也不能改变编码的含义。
         if (BOUND_TYPES.contains(code)) return Mono.error(error("dictionary_type_bound", 409));
         return items.createQuery()
                 .where("typeCode", code)
@@ -301,6 +303,8 @@ public class PropertyDictionaryService {
         // 历史和逻辑删除资料同样需要解析原名称，因此引用检查不能过滤 deleted 或 endTime。
         Mono<Integer> references =
                 switch (item.getTypeCode()) {
+                    case PropertySpaceProfileService.DICTIONARY ->
+                            profiles.createQuery().where("spaceType", item.getValue()).count();
                     case "house-type" ->
                             houses.createQuery().where("houseType", item.getValue()).count();
                     case "house-state" ->

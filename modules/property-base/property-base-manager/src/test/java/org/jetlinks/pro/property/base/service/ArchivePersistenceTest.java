@@ -16,6 +16,7 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.base.web.PropertyHouseController;
+import org.jetlinks.pro.property.base.service.PropertySpaceProfileService.Change;
 import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.command.*;
 import org.jetlinks.pro.property.base.organization.OrganizationType;
@@ -54,6 +55,8 @@ class ArchivePersistenceTest {
     }
 
     @Autowired ArchiveScope scope;
+    @Autowired PropertySpaceProfileService classification;
+    @Autowired ReactiveRepository<PropertySpaceProfileEntity, String> profiles;
     @Autowired PropertySpaceService spaceService;
     @Autowired PropertyOrganizationService organizationService;
     @Autowired PropertyHouseService houseService;
@@ -414,6 +417,7 @@ class ArchivePersistenceTest {
 
     @BeforeEach
     void prepare() {
+        profiles.deleteById(profiles.createQuery().fetch().map(PropertySpaceProfileEntity::getId)).block(WAIT);
         customers
                 .deleteById(customers.createQuery().fetch().map(PropertyCustomerEntity::getId))
                 .block(WAIT);
@@ -1356,6 +1360,83 @@ class ArchivePersistenceTest {
                 1, signals.stream().filter(signal -> status(signal.getThrowable(), 409)).count());
     }
 
+    @Test
+    void profilesKeepHouseDataAndCheckSourceVersionProjectAndRoot() {
+        houseService.save("tower", "room", write("room", 0L, "30.00")).contextWrite(all()).block(WAIT);
+        var floor = new Change("middle", "garageFloor", -1, 0L, null);
+        var slot = new Change("room", "parkingSpace", null, 0L, null);
+        classification.save("tower", List.of(floor, slot)).contextWrite(all()).block(WAIT);
+        var result = classification.list("tower").contextWrite(all()).block(WAIT);
+        assertEquals(11, result.options().size());
+        assertTrue(result.nodes().stream().anyMatch(row -> row.spaceId().equals("tower")
+                && row.spaceType().equals("community") && !row.writable()));
+        assertEquals(-1, profiles.findById("middle").block(WAIT).getFloorNumber());
+        assertEquals(1L, profiles.findById("room").block(WAIT).getVersion());
+        assertEquals("residential", houses.findById("room").block(WAIT).getHouseType());
+        var update = new Change("middle", "building", null, 1L, null);
+        assertThrows(BusinessException.class, () -> classification.save("tower", List.of(update, slot))
+                .contextWrite(all()).block(WAIT));
+        assertEquals(-1, profiles.findById("middle").block(WAIT).getFloorNumber());
+        classification.save("tower", List.of(update)).contextWrite(all()).block(WAIT);
+        assertNull(profiles.findById("middle").block(WAIT).getFloorNumber());
+        spaces.createUpdate().set("sourceUpdateTime", 22L).set("name", "新名称")
+                .where("id", "middle").execute().block(WAIT);
+        assertThrows(BusinessException.class, () -> classification.save("tower",
+                List.of(new Change("middle", "", null, 2L, null))).contextWrite(all()).block(WAIT));
+        assertEquals("building", profiles.findById("middle").block(WAIT).getSpaceType());
+        spaces.createUpdate().set("rootId", "other").set("parentId", "other")
+                .where("id", "room").execute().block(WAIT);
+        var moved = classification.list("other").contextWrite(all()).block(WAIT).nodes().stream()
+                .filter(row -> row.spaceId().equals("room")).findFirst().orElseThrow();
+        assertNull(moved.spaceType());
+        assertEquals(0L, moved.version());
+        classification.save("other", List.of(slot)).contextWrite(all()).block(WAIT);
+        assertEquals("other", profiles.findById("room").block(WAIT).getProjectId());
+    }
+
+    @Test
+    void competingProfileUpdatesCannotOverwriteAnotherEditorsChanges() {
+        var save = classification.save("tower", List.of(new Change("middle", "floor", 2, 0L, null)))
+                .contextWrite(all());
+        var results = Flux.merge(save.materialize(), save.materialize()).collectList().block(WAIT);
+        assertEquals(1, results.stream().filter(Signal::isOnComplete).count());
+        assertEquals(1, results.stream().filter(result -> result.getThrowable() instanceof BusinessException).count());
+        assertEquals(1L, profiles.findById("middle").block(WAIT).getVersion());
+    }
+
+    @Test
+    void classificationRejectsInvalidOrUnauthorizedBatchesAndProtectsDictionaryReferences() {
+        var building = new Change("middle", "building", null, 0L, null);
+        for (var invalid : List.of(
+                building, new Change("tower", "other", null, 0L, null),
+                new Change("room", "community", null, 0L, null),
+                new Change("room", "room", 1, 0L, null),
+                new Change("room", "floor", 0, 0L, null),
+                new Change("room", "garageFloor", null, 0L, null),
+                new Change("room", "unknown", null, 0L, null))) {
+            assertThrows(BusinessException.class, () -> classification.save("tower", List.of(building, invalid))
+                    .contextWrite(all()).block(WAIT));
+        }
+        assertThrows(AccessDenyException.class, () -> classification.save("tower", List.of(building))
+                .contextWrite(access(SPACE_IDS, ORG_IDS, Set.of(CrudAssetPermission.read))).block(WAIT));
+        assertThrows(AccessDenyException.class, () -> classification.save("tower",
+                List.of(building, new Change("room", "room", null, 0L, null)))
+                .contextWrite(access(Set.of("tower", "middle"), ORG_IDS)).block(WAIT));
+        assertEquals(0, profiles.createQuery().count().block(WAIT));
+        var code = PropertySpaceProfileService.DICTIONARY;
+        dictionary.createType(type(code, true, null)).contextWrite(all()).block(WAIT);
+        var item = dictionary.createItem(code, item("building", true, null)).contextWrite(all()).block(WAIT);
+        dictionary.createItem(code, item("room", false, null)).contextWrite(all()).block(WAIT);
+        assertThrows(BusinessException.class, () -> classification.save("tower",
+                List.of(new Change("room", "room", null, 0L, null))).contextWrite(all()).block(WAIT));
+        classification.save("tower", List.of(building)).contextWrite(all()).block(WAIT);
+        classification.save("tower", List.of(new Change("middle", "", null, 1L, null)))
+                .contextWrite(all()).block(WAIT);
+        assertTrue(profiles.findById("middle").block(WAIT).getDeleted());
+        assertThrows(BusinessException.class, () -> dictionary.deleteItem(item.getId(), item.getVersion())
+                .contextWrite(all()).block(WAIT));
+    }
+
     private static Context all() {
         return access(SPACE_IDS, ORG_IDS);
     }
@@ -1368,6 +1449,11 @@ class ArchivePersistenceTest {
     private static Context access(Set<String> allowedSpaces, Set<String> allowedOrganizations,
                                   Set<CrudAssetPermission> permissions) {
         var holder = mock(AssetsHolder.class);
+        // 集合重载通过 assertPermission0 进行一次批量鉴权，单节点走字符串重载。
+        when(holder.assertPermission0(eq(ArchiveScope.SPACE), anyCollection(), any()))
+                .thenAnswer(call -> allowedSpaces.containsAll(call.<Collection<String>>getArgument(1))
+                        && permissions.contains(call.getArgument(2))
+                        ? Mono.empty() : Mono.error(new AccessDenyException.NoStackTrace()));
         when(holder.assertPermission(anyString(), anyCollection(), any()))
                 .thenAnswer(
                         call -> {
@@ -1403,7 +1489,7 @@ class ArchivePersistenceTest {
         return Context.of(AssetsHolder.class, holder, Authentication.class, auth);
     }
 
-    @Import({CustomerPersistenceTest.Config.class, PropertySpaceService.class, PropertyHouseCommandSupport.class, PropertyDictionaryCommandSupport.class, PropertySpaceCommandSupport.class})
+    @Import({CustomerPersistenceTest.Config.class, PropertySpaceService.class, PropertyHouseCommandSupport.class, PropertyDictionaryCommandSupport.class, PropertySpaceCommandSupport.class, PropertySpaceProfileService.class})
     static class Config {
         @org.springframework.context.annotation.Bean
         SpaceOrganizationAssets organizationAssets() {

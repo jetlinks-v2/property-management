@@ -1,6 +1,6 @@
 # 物业管理后端
 
-基于 JetLinks SaaS 2.20，基础档案、财务收费、装修管理、智能巡更、报事报修、品质核查、设施能源和承接查验由一个启动工程统一运行，共用一个 PostgreSQL 数据库及 schema。业务模块、接口路径、命令契约、应用模板和资产权限边界保持独立。
+基于 JetLinks SaaS 2.20，基础档案、财务收费、装修管理、智能巡更、报事报修、品质核查、设施能源、承接查验、仓库管理和协同办公由一个启动工程统一运行，共用一个 PostgreSQL 数据库及 schema。业务模块、接口路径、命令契约、应用模板和资产权限边界保持独立。
 
 ## 工程结构
 
@@ -16,6 +16,7 @@ property-management/
 │   ├── property-facility-energy/
 │   ├── property-handover/
 │   ├── property-warehouse/
+│   ├── property-oa/                        协同办公，包含 core 和 manager
 │   └── property-runtime-support/           跨模块权限装配，无启动类
 ├── services/property-management-service/   本仓本地开发启动工程
 ├── deploy/                                启动脚本、部署配置及应用模板
@@ -95,3 +96,25 @@ docker compose --env-file /absolute/path/to/property.env -f deploy/compose.yml u
 聚合 UAT 环境通过其已有 `applications-service` 装配物业 manager 与 `property-runtime-support`，不复制本仓启动工程。跨模块权限装配代码集中在 `modules/property-runtime-support`，不放入宿主启动工程或基础 manager。
 
 设施告警使用平台装配的 EventBus，平台总线与 SaaS 告警源处于同一事件命名空间时启用实时订阅，否则按周期同步。聚合运行时，`property-runtime-support` 继续提供 `namespacedEventBusFactory`，供已接入该工厂的园区版本使用。
+
+## 协同办公
+
+OA 共用物业服务、SaaS 登录和项目资产权限。接口前缀为 `/property/oa`，OpenAPI 分组为 `property-oa`。租户内由 OA 维护物业公司，关联基础模块返回的物业项目。花名册中的工号与平台账号独立，绑定账号后才可作为申请人或审批人。跨小区同日一个班次，夜班归上班日。请假按班次交集计时，按小区分别申请，终审通过才影响出勤。离职生效后保留原档案、审批单和历史考勤，不提供物理删除接口。
+
+### 今日全域人员汇总
+
+`GET /property/oa/reports/workforce` 使用已有的 `property-oa:reports` 统计报表权限。只汇总当前租户内账号可见的项目，返回上海时区排班日 `day`、在职人数 `active`、应出勤人数 `scheduled`、已打卡人数 `punched`，不返回个人信息。
+
+按绑定账号跨项目、跨公司去重，无账号时按公司和员工档案 ID 统计。应出勤按当日有效排班，扣除休息及已批准的整班请假，夜班计入开始日。应出勤人员有任一有效上班或下班记录即计入已打卡，包括补卡和迟到打卡。打卡进度与考勤正常率分别统计。
+
+### 对接其他业务
+
+统一进程内通过 `property-oa-core` 的 `OfficeOperations` 接口调用，传递调用人的认证和租户上下文。调用方禁止直接使用 OA 表或 manager 内部服务。
+
+- 仓库调用 `submit` 传入公司、小区、类型、原单号和表单值。类型使用 `purchase`、`in`、`dispatch`、`out`，预置表单包含 `quantity` 和 `amount`，按字符串传输。原单号在公司、小区、类型范围内用于去重。通过 `status` 回查，申请人可通过 `revoke` 撤回待审单。只有 `approved` 可触发仓库自身的业务动作。
+- 巡更通过 `schedules` 查询指定公司和小区的排班，日期格式为 YYYY-MM-DD，首尾均包含，每次最多 93 天。员工 ID 来自 OA 花名册。
+- 事务提交后通过 Spring 应用事件发布 `OfficeOperations.Notice`。类型 `approval` 的 key 为申请 ID，类型 `schedule` 的 key 为员工 ID 与排班日期（以 / 分隔）。事件为进程内提示，不提供持久化重试。对接方须按业务唯一键幂等处理并按权限回查。库存和巡更任务由各自模块负责。
+
+### 本地验证
+
+在仓库根目录使用 Maven 执行 `mvn -pl :property-oa-manager -am test`。集成测试依赖 Docker 的 PostgreSQL 测试容器。统一服务启动测试额外使用 Redis 测试容器。在 Windows 上打包前需要先释放正在运行的目标 JAR，或使用独立构建目录。
