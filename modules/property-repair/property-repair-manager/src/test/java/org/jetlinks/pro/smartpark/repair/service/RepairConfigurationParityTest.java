@@ -25,7 +25,7 @@ class RepairConfigurationParityTest {
         var manager=mock(RepairConfigurationManager.class);
         var rating=config("satisfied","satisfaction",Map.of("score",80L));rating.setName("满意");
         when(manager.enabled("satisfied","satisfaction","project",context)).thenReturn(Mono.just(rating));
-        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager);
+        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager,null);
         var request=new RepairActionRequest();request.setSatisfactionId("satisfied");request.setOwnerName("业主");request.setOwnerPhone("13800000000");
         request.setSatisfactionName("伪造快照");var order=order();
         StepVerifier.create(service.prepare("ownerEvaluate",order,request,context)).verifyComplete();
@@ -37,7 +37,7 @@ class RepairConfigurationParityTest {
         var manager=mock(RepairConfigurationManager.class);
         when(manager.enabled("good","satisfaction","project",context)).thenReturn(Mono.just(config("good","satisfaction",Map.of("score",90))));
         when(manager.enabled("bad-label","evaluationLabel","project",context)).thenReturn(Mono.just(config("bad-label","evaluationLabel",Map.of("satisfactionId","poor"))));
-        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager);
+        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager,null);
         var input=new RepairActionRequest();input.setSatisfactionId("good");input.setSatisfaction(1L);
         var order=order();
         StepVerifier.create(service.prepare("evaluate",order,input,context)).expectError(BusinessException.class).verify();
@@ -49,7 +49,7 @@ class RepairConfigurationParityTest {
     @Test void callbackStoresRatingSnapshotWithoutSettingEitherEvaluationSide() {
         var manager=mock(RepairConfigurationManager.class);
         when(manager.enabled("zero","satisfaction","project",context)).thenReturn(Mono.just(config("zero","satisfaction",Map.of("score",0))));
-        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager);
+        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager,null);
         var input=new RepairActionRequest();input.setSatisfactionId("zero");var order=order();
         StepVerifier.create(service.prepare("callback",order,input,context)).verifyComplete();
         assertEquals(0L,input.getSatisfaction());assertNull(order.getOwnerEvaluated());assertNull(order.getStaffEvaluated());
@@ -57,7 +57,7 @@ class RepairConfigurationParityTest {
     @Test void replyResolvesTextAndRejectsAnotherProcessingNode() {
         var manager=mock(RepairConfigurationManager.class);
         when(manager.enabled("reply","reply","project",context)).thenReturn(Mono.just(config("reply","reply",Map.of("staticNode",5,"content","已到现场，正在处理"))));
-        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager);
+        var service=new RepairCommerceService(mock(RepairConfigurationService.class),manager,null);
         var input=new RepairActionRequest();input.setReplyId("reply");input.setReply("伪造正文");
         StepVerifier.create(service.prepare("follow",order(),input,context)).verifyComplete();
         assertEquals("已到现场，正在处理",input.getReply());

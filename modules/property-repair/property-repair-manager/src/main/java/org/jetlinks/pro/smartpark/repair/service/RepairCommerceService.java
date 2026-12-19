@@ -11,6 +11,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jetlinks.pro.property.finance.business.RepairReceivables;
+import org.jetlinks.pro.property.finance.business.BusinessReceivables.*;
 
 /** 有偿费用及双侧评价；由工单事务调用，登记员工始终取可信上下文。 */
 @Service
@@ -18,15 +21,19 @@ import java.util.Map;
 public class RepairCommerceService {
     private final RepairConfigurationService configurations;
     private final RepairConfigurationManager configurationManager;
+    private final RepairReceivables finance;
 
     public Mono<Void> prepare(String action, RepairOrderEntity order, RepairActionRequest input, RepairContext context) {
         return switch (action) {
             case "toPaid" -> { order.setPaid(true); yield Mono.empty(); }
             case "quote" -> {
+                if (input.getFinanceQuote() != null) yield financeQuote(order, input);
+                RepairFlowRules.require(order.getFinanceRequestId() == null && !Boolean.TRUE.equals(input.getFeeOnly()),
+                    "finance_quote_required");
                 Mono<Void> item=input.getPriceId()==null?Mono.empty():configurationManager
                     .enabled(input.getPriceId(),"repairPrice",order.getBusinessProjectId(),context)
                     .doOnNext(price->applyPrice(order,input,price)).then();
-                yield item.then(Mono.defer(()->quote(order,input))).then(reply("finish", order, input, context));
+                yield item.then(Mono.defer(()->quote(order,input))).then(Mono.defer(()->reply("finish", order, input, context)));
             }
             case "collectCash" -> Mono.fromRunnable(()->{
                 order.setCashAmount(order.getTotalAmount());order.setCashTime(System.currentTimeMillis());
@@ -42,13 +49,59 @@ public class RepairCommerceService {
                 order.setSignatureRecorderId(context.userId());
                 order.setSignatureRecorderName(context.userName());
                 order.setSignatureTime(System.currentTimeMillis());
-                yield Mono.empty();
+                yield createReceivable(order);
             }
             case "evaluate", "ownerEvaluate" -> evaluate(action, order, input, context);
             case "callback" -> satisfaction(order, input, context).then();
             case "follow", "finish", "close" -> reply(action, order, input, context);
             default -> Mono.empty();
         };
+    }
+
+    public Mono<Status> paymentStatus(RepairOrderEntity order) {
+        RepairFlowRules.require(order.getFinanceRequestId() != null, "finance_quote_required");
+        return finance.repairStatus(order.getBusinessProjectId(), order.getId(), order.getFinanceRequestId());
+    }
+
+    private Mono<Void> financeQuote(RepairOrderEntity order, RepairActionRequest action) {
+        var draft = action.getFinanceQuote();
+        var variables = draft.variables() == null ? Map.<String,BigDecimal>of() : draft.variables();
+        var input = new Input(draft.spaceId(), draft.customerId(), draft.standardId(), variables, draft.materialAmount());
+        return finance.previewRepair(order.getBusinessProjectId(), input).flatMap(preview -> {
+            RepairFlowRules.require(Objects.equals(preview.previewToken(), draft.previewToken()), "finance_quote_changed");
+            action.setFeeOnly(true);
+            action.setMaterialAmount(new BigDecimal(preview.materialAmount()));
+            action.setArtificialAmount(new BigDecimal(preview.serviceAmount()));
+            var snapshot = new java.util.LinkedHashMap<String,Object>();
+            snapshot.put("spaceId", input.spaceId());
+            snapshot.put("customerId", input.customerId());
+            snapshot.put("standardId", input.standardId());
+            snapshot.put("variables", variables);
+            if (input.materialAmount() != null) snapshot.put("materialAmount", input.materialAmount());
+            snapshot.put("previewToken", preview.previewToken());
+            order.setFinanceQuote(snapshot);
+            order.setFinanceRequestId(action.getRequestId());
+            order.setRepairItemName(preview.standardName());
+            order.setPaid(true);
+            return quote(order, action);
+        });
+    }
+
+    private Mono<Void> createReceivable(RepairOrderEntity order) {
+        if (order.getFinanceRequestId() == null) return Mono.empty();
+        var quote = order.getFinanceQuote();
+        var variables = new java.util.LinkedHashMap<String,BigDecimal>();
+        ((Map<?,?>) quote.get("variables")).forEach((key, value) ->
+            variables.put(key.toString(), new BigDecimal(value.toString())));
+        var amount = quote.get("materialAmount");
+        var submission = new Submission("REPAIR", order.getId(), order.getNumber(), order.getFinanceRequestId(),
+            (String) quote.get("spaceId"), (String) quote.get("customerId"), (String) quote.get("standardId"),
+            variables, amount == null ? null : new BigDecimal(amount.toString()), (String) quote.get("previewToken"), null);
+        return finance.createRepair(order.getBusinessProjectId(), submission)
+            .switchIfEmpty(Mono.error(new IllegalStateException("Finance did not return a receivable"))).doOnNext(bill -> {
+            order.setFinanceReceivableId(bill.receivableId());
+            order.setFinanceReceivableNo(bill.receivableNo());
+        }).then();
     }
 
     static void applyPrice(RepairOrderEntity order,RepairActionRequest input,

@@ -72,6 +72,9 @@ public class RepairOrderManager {
   return contexts.current().flatMap(ctx -> ownedOrder(id,ctx))
    .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,order.getId(),CrudAssetPermission.read).thenReturn(order));
  }
+ public Mono<org.jetlinks.pro.property.finance.business.BusinessReceivables.Status> paymentStatus(String id){
+  return read(id).flatMap(commerce::paymentStatus);
+ }
  public Flux<RepairProcessEntity> history(String id){
   // 同一次动作的自动归档与完结可能同毫秒落库，按工单版本与动作顺序展示，不能按随机 ID 排序。
   return read(id).flatMapMany(order->processes.createQuery().where(RepairProcessEntity::getOrderId,id).fetch())
@@ -238,7 +241,7 @@ public class RepairOrderManager {
   process.setDescription(description);process.setAttachmentIds(attachments);process.setCreateTime(System.currentTimeMillis());
   if(request!=null){
    Map<String,Object> details=org.hswebframework.web.bean.FastBeanCopier.copy(request,new java.util.LinkedHashMap<>());
-   details.values().removeIf(Objects::isNull);details.remove("requestId");details.remove("version");process.setDetails(details);
+   details.values().removeIf(Objects::isNull);details.remove("requestId");details.remove("version");details.remove("financeQuote");process.setDetails(details);
   }
   if(order.getCandidateRoleId()!=null){
    Map<String,Object> details=process.getDetails()==null?new java.util.LinkedHashMap<>():new java.util.LinkedHashMap<>(process.getDetails());

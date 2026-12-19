@@ -43,7 +43,7 @@ final class RepairExportTables {
         number("材料费",RepairOrderEntity::getMaterialAmount), number("人工费",RepairOrderEntity::getArtificialAmount),
         number("合计费用",RepairOrderEntity::getTotalAmount),
         new Column<>("维修项目",RepairOrderEntity::getRepairItemName),new Column<>("单位",RepairOrderEntity::getRepairUnit),
-        new Column<>("收费状态",o->!Boolean.TRUE.equals(o.getPaid())?"无偿":o.getCashTime()!=null?"已收款":Boolean.TRUE.equals(o.getSigned())?"未登记收款":Boolean.TRUE.equals(o.getSignatureRequested())?"待签字":"待报价"),
+        new Column<>("收费状态",o->!Boolean.TRUE.equals(o.getPaid())?"无偿":o.getFinanceRequestId()!=null&&Boolean.TRUE.equals(o.getSigned())?"已出账":o.getCashTime()!=null?"已收款":Boolean.TRUE.equals(o.getSigned())?"未登记收款":Boolean.TRUE.equals(o.getSignatureRequested())?"待签字":"待报价"),
         number("现金实收",RepairOrderEntity::getCashAmount),new Column<>("收款人",RepairOrderEntity::getCashUserName),
         new Column<>("收款时间",o->RepairCsv.time(o.getCashTime())), number("责任人抽佣",RepairOrderEntity::getPersonAmount),
         number("供方抽佣",RepairOrderEntity::getProviderAmount), number("物业抽佣",RepairOrderEntity::getPropertyAmount),

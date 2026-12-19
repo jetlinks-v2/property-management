@@ -23,7 +23,7 @@ import reactor.core.publisher.Mono;
         webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class BusinessReceivablePersistenceTest {
     @Configuration
-    @Import({FundsPersistenceTest.Config.class, BusinessChargeRules.class, BusinessReceivableService.class})
+    @Import({FundsPersistenceTest.Config.class, BusinessChargeRules.class, BusinessReceivableService.class, BillingJobProperties.class})
     static class Config {}
 
     @DynamicPropertySource
@@ -131,6 +131,22 @@ class BusinessReceivablePersistenceTest {
                 .contextWrite(TenantHolder.makeCurrent("tenant-b")).contextWrite(fixture.allowed())
                 .block(HouseSettingPersistenceTest.WAIT);
         assertEquals("NOT_BILLED", other.payStatus());
+    }
+
+    @Test
+    void repairFacadeReusesTheSameReceivableAndReadsItsCurrentPaymentState() {
+        var quote = service.previewRepair(fixture.project, input).contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        var submission = request("repair-signed-request", quote.previewToken());
+        var bill = service.createRepair(fixture.project, submission).contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        var retry = service.createRepair(fixture.project, submission).contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT);
+        assertEquals(bill.receivableId(), retry.receivableId());
+        assertEquals(1, bills.createQuery().where("projectId", fixture.project).count().block());
+        assertEquals("UNPAID", service.repairStatus(fixture.project, submission.businessId(), submission.requestId())
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT).payStatus());
+        bills.createUpdate().set("paidAmount", new BigDecimal(bill.amount())).set("arrears", BigDecimal.ZERO)
+                .where("id", bill.receivableId()).execute().block();
+        assertEquals("PAID", service.repairStatus(fixture.project, submission.businessId(), submission.requestId())
+                .contextWrite(fixture.allowed()).block(HouseSettingPersistenceTest.WAIT).payStatus());
     }
 
     @Test

@@ -92,6 +92,13 @@ public class RepairOrderEntity extends ExtendableEntity<String> implements org.h
  @Column private Long cashTime;
  @Column private Boolean signatureRequested;
  @Column private Boolean signed;
+ @Column(length=64) private String financeRequestId;
+ @Column(length=64) private String financeReceivableId;
+ @Column(length=64) private String financeReceivableNo;
+ @com.fasterxml.jackson.annotation.JsonIgnore
+ @Column @JsonCodec @ColumnType(jdbcType=JDBCType.LONGVARCHAR,javaType=String.class)
+ private Map<String,Object> financeQuote;
+
  @Column(precision=16,scale=2) private java.math.BigDecimal materialAmount;
  @Column(precision=16,scale=2) private java.math.BigDecimal artificialAmount;
  @Column(precision=16,scale=2) private java.math.BigDecimal totalAmount;

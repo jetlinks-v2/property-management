@@ -25,6 +25,16 @@ class RepairActionFormParityTest {
         assertDoesNotThrow(() -> RepairWorkflowService.validateForm("follow", input));
     }
 
+    @Test void feeOnlyQuoteCanBeSignedBeforeSubmittingFinishContent() {
+        var input = new RepairActionRequest();
+        assertThrows(BusinessException.class, () -> RepairWorkflowService.validateForm("quote", input));
+        input.setFeeOnly(true);
+        assertDoesNotThrow(() -> RepairWorkflowService.validateForm("quote", input));
+        assertThrows(BusinessException.class, () -> RepairWorkflowService.validateForm("finish", input));
+        input.setDescription("已处理漏水问题");
+        assertDoesNotThrow(() -> RepairWorkflowService.validateForm("finish", input));
+    }
+
     @Test void actionContentsKeepOriginalEightHundredAndTwoHundredLimits() {
         var input = new RepairActionRequest();
         for (String action : List.of("follow", "finish", "quote", "close", "review")) {

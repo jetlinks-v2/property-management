@@ -35,7 +35,9 @@ public class RepairCompletionService {
             return processes.createQuery()
                 .where(RepairProcessEntity::getOrderId, order.getId()).and(RepairProcessEntity::getAction, "quote")
                 .orderBy(SortOrder.desc(RepairProcessEntity::getOrderVersion), SortOrder.desc(RepairProcessEntity::getId))
-                .fetchOne().doOnNext(quote -> restore(input, quote, order))
+                .fetchOne()
+                .filter(quote -> quote.getDetails() == null || !Boolean.TRUE.equals(quote.getDetails().get("feeOnly")))
+                .doOnNext(quote -> restore(input, quote, order))
                 .map(quote -> true).defaultIfEmpty(false);
         });
     }

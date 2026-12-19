@@ -52,7 +52,8 @@ public class RepairWorkflowService {
         };
     }
     static void validateForm(String action,RepairActionRequest input){
-        if(Set.of("follow","finish","quote","close","callback","review").contains(action)){
+        boolean feeOnlyQuote = "quote".equals(action) && Boolean.TRUE.equals(input.getFeeOnly());
+        if(!feeOnlyQuote && Set.of("follow","finish","quote","close","callback","review").contains(action)){
             RepairFlowRules.require(input.getDescription()!=null&&!input.getDescription().isBlank(),"description_required");
         }
         int descriptionLimit=switch(action){

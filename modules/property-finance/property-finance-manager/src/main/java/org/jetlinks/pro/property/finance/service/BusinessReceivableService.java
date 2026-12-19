@@ -13,6 +13,7 @@ import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.business.BusinessReceivables.*;
+import org.jetlinks.pro.property.finance.business.RepairReceivables;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.standard.BusinessParameter;
 import org.jetlinks.pro.property.finance.standard.StandardView;
@@ -23,7 +24,8 @@ import reactor.core.publisher.Mono;
 
 @Service
 @RequiredArgsConstructor
-public class BusinessReceivableService {
+public class BusinessReceivableService implements RepairReceivables {
+    private final BillingJobProperties billing;
     private final FinanceScope scope;
     private final FinancialPeriodGate periods;
     private final ReactiveRepository<ReceivableEntity, String> bills;
@@ -34,6 +36,22 @@ public class BusinessReceivableService {
     private final HouseArchiveSource archive;
     private final BusinessChargeRules rules;
     private final ProjectSubjectService projectSubjects;
+
+    @Override
+    public Mono<Preview> previewRepair(String project, Input input) {
+        return preview(project, input, LocalDate.now(java.time.ZoneId.of(billing.getZone())));
+    }
+
+    @Override
+    @Transactional
+    public Mono<Bill> createRepair(String project, Submission submission) {
+        return create(project, submission, LocalDate.now(java.time.ZoneId.of(billing.getZone())));
+    }
+
+    @Override
+    public Mono<Status> repairStatus(String project, String orderId, String requestId) {
+        return status(project, "REPAIR", orderId, requestId);
+    }
 
     public record RepairPriceList(String projectId, RepairSubject subject, List<RepairPrice> standards) {}
     public record RepairSubject(String id, String name, String builtinCode, boolean enabled) {}

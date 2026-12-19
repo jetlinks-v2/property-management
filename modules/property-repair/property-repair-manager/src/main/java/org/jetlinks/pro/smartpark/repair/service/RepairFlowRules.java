@@ -26,9 +26,16 @@ public final class RepairFlowRules {
    case "evaluate" -> {require(Set.of(2,8,5).contains(status),"invalid_state");require(!Boolean.TRUE.equals(order.getStaffEvaluated()),"already_evaluated");yield status;}
    case "ownerEvaluate" -> {require(Set.of(2,8,5).contains(status),"invalid_state");require(!Boolean.TRUE.equals(order.getOwnerEvaluated()),"owner_already_evaluated");yield status;}
    case "toPaid" -> {require(status==1,"invalid_state");require(Objects.equals(actor,order.getAssignedUserId()),"not_assignee");require(!Boolean.TRUE.equals(order.getPaid()),"already_paid");yield status;}
-   case "quote" -> {require(status==1&&Boolean.TRUE.equals(order.getPaid()),"invalid_state");require(Objects.equals(actor,order.getAssignedUserId()),"not_assignee");require(!Boolean.TRUE.equals(order.getSignatureRequested()),"quote_already_submitted");yield status;}
+   case "quote" -> {
+    require(status==1&&(Boolean.TRUE.equals(order.getPaid())||request.getFinanceQuote()!=null),"invalid_state");
+    require(Objects.equals(actor,order.getAssignedUserId()),"not_assignee");
+    require(!Boolean.TRUE.equals(order.getSignatureRequested())||request.getFinanceQuote()!=null
+     &&!Boolean.TRUE.equals(order.getSigned()),"quote_already_submitted");
+    yield status;
+   }
    case "collectCash" -> {
     require(Set.of(1,2,5,8,9).contains(status)&&Boolean.TRUE.equals(order.getPaid())&&Boolean.TRUE.equals(order.getSigned()),"invalid_state");
+    require(order.getFinanceRequestId()==null,"finance_payment_managed");
     require(order.getCashTime()==null,"cash_already_recorded");
     require(request.getCashAmount()!=null&&request.getCashAmount().signum()>0&&order.getTotalAmount()!=null
      &&request.getCashAmount().compareTo(order.getTotalAmount())==0,"cash_amount_mismatch");

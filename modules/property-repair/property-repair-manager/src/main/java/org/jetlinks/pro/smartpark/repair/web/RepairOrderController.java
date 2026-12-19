@@ -94,6 +94,10 @@ public class RepairOrderController implements CorrelatesAssetsHolderQueryControl
  public Mono<RepairOrderEntity> getById(@PathVariable String id){return manager.read(id);}
  @GetMapping("/{id}/history") @QueryAction
  public Flux<RepairProcessEntity> history(@PathVariable String id){return manager.history(id);}
+ @GetMapping("/{id}/payment-status") @QueryAction
+ public Mono<org.jetlinks.pro.property.finance.business.BusinessReceivables.Status> paymentStatus(@PathVariable String id){
+  return manager.paymentStatus(id);
+ }
  @GetMapping("/{id}/actions/follow/options") @ResourceAction(id="follow",name="跟进")
  public Mono<List<RepairFormOptionsService.StaffChoice>> followOptions(@PathVariable String id){return manager.staffActionOptions(id,"follow");}
  @GetMapping("/{id}/actions/changeLevel/options") @ResourceAction(id="changeLevel",name="等级变更")
