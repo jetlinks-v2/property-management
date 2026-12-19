@@ -43,6 +43,16 @@ class ArchiveCustomerImportTest {
     }
 
     @Test
+    void missingMoveInDateStopsTheEntireFileBeforeCreation() {
+        var incomplete = person("未填日期");
+        incomplete.remove("moveInDate");
+        org.junit.jupiter.api.Assertions.assertThrows(org.hswebframework.web.exception.BusinessException.class,
+                () -> service.importCustomers("project", "person",
+                        file("person", List.of(person("第一行"), incomplete))).block());
+        org.mockito.Mockito.verify(customers, org.mockito.Mockito.never()).importCustomers(org.mockito.ArgumentMatchers.anyString(), anyList());
+    }
+
+    @Test
     void personalFileConvertsNamesAndDictionaryBeforeSingleDomainCall() {
         service.importCustomers("project", "person", file("person", List.of(person("张三")))).block();
         verify(customers)
@@ -53,6 +63,7 @@ class ArchiveCustomerImportTest {
                                     var row = rows.get(0);
                                     assertNull(row.getUserId());
                                     assertEquals("张三", row.getName());
+                                    assertEquals("2026-02-01", row.getMoveInDate());
                                     assertEquals("101", row.getSpaceId());
                                     assertEquals("owner", row.getNature());
                                     assertEquals("001", row.getTelephone());
@@ -71,18 +82,18 @@ class ArchiveCustomerImportTest {
                         file(
                                 "company",
                                 List.of(
-                                        Map.of(
-                                                "spacePath",
-                                                "园区/101",
-                                                "companyName",
-                                                "测试企业",
-                                                "companyTelephone",
-                                                "002",
-                                                "creditCode",
-                                                "000001",
-                                                "contactName", "经办人", "contactMobile", "003",
-                                                "initialPassword", "example-only", "confirmPassword", "example-only",
-                                                "industry", "新业态", "customerStatus", "在营"))))
+                                        Map.ofEntries(
+                                                Map.entry("spacePath", "园区/101"),
+                                                Map.entry("companyName", "测试企业"),
+                                                Map.entry("companyTelephone", "002"),
+                                                Map.entry("creditCode", "000001"),
+                                                Map.entry("contactName", "经办人"),
+                                                Map.entry("contactMobile", "003"),
+                                                Map.entry("initialPassword", "example-only"),
+                                                Map.entry("confirmPassword", "example-only"),
+                                                Map.entry("industry", "新业态"),
+                                                Map.entry("customerStatus", "在营"),
+                                                Map.entry("entryDate", "2026-03-01")))))
                 .block();
         verify(customers)
                 .importCustomers(
@@ -92,6 +103,7 @@ class ArchiveCustomerImportTest {
                                     var row = rows.get(0);
                                     assertNull(row.getUserId());
                                     assertEquals("测试企业", row.getName());
+                                    assertEquals("2026-03-01", row.getMoveInDate());
                                     assertEquals("new-code", row.getIndustry());
                                     assertEquals("operating", row.getCustomerStatus());
                                     assertEquals("003", row.getAccount().getUsername());
@@ -216,6 +228,7 @@ class ArchiveCustomerImportTest {
         row.put("initialPassword", "example-only");
         row.put("confirmPassword", "example-only");
         row.put("nature", "业主");
+        row.put("moveInDate", "2026-02-01");
         row.put("address", "补充地址");
         return row;
     }

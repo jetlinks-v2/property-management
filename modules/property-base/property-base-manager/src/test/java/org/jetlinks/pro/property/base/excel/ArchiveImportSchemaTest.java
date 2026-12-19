@@ -112,8 +112,8 @@ class ArchiveImportSchemaTest {
         var required =
                 Map.of(
                         "house", Set.of("完整房屋路径", "房屋类型", "房态", "计费面积（㎡）"),
-                        "person", Set.of("完整房屋路径", "客户名称", "联系电话", "客户性质", "初始密码", "确认密码"),
-                        "company", Set.of("完整房屋路径", "企业名称", "企业联系电话", "经办人 / 店长姓名", "经办人手机号", "初始密码", "确认密码"));
+                        "person", Set.of("完整房屋路径", "客户名称", "入住日期", "联系电话", "客户性质", "初始密码", "确认密码"),
+                        "company", Set.of("完整房屋路径", "企业名称", "入驻日期", "企业联系电话", "经办人 / 店长姓名", "经办人手机号", "初始密码", "确认密码"));
         for (var type : required.keySet()) {
             var columns = ArchiveImportSchema.columns(type);
             var document =

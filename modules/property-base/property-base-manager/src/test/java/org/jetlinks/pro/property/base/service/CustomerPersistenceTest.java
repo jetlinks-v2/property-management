@@ -162,6 +162,21 @@ class CustomerPersistenceTest {
     }
 
     @Test
+    void occupancyDateIsRequiredForBothCustomerTypes() {
+        var link = new CustomerRequests.Link();
+        link.setSpaceId("one");
+        link.setNature("owner");
+        org.junit.jupiter.api.Assertions.assertThrows(org.hswebframework.web.exception.BusinessException.class,
+                () -> PropertyCustomerService.validateLink("person", link));
+        link.setNature(null);
+        link.setMoveInDate(" ");
+        org.junit.jupiter.api.Assertions.assertThrows(org.hswebframework.web.exception.BusinessException.class,
+                () -> PropertyCustomerService.validateLink("company", link));
+        link.setMoveInDate("2026-02-28");
+        PropertyCustomerService.validateLink("company", link);
+    }
+
+    @Test
     void pcRegistersCoOwnersWithSeparateRolesAndKeepsHistory() {
         var first = person(null, "one");
         first.setPrimaryContact(true);
@@ -350,6 +365,7 @@ class CustomerPersistenceTest {
     private static CustomerRequests.Link link(String spaceId) {
         var request = new CustomerRequests.Link();
         request.setSpaceId(spaceId);
+        request.setMoveInDate("2026-01-01");
         request.setNature("owner");
         return request;
     }
@@ -464,6 +480,7 @@ class CustomerPersistenceTest {
         request.setRelationshipId(created.getRelationships().get(0).getId());
         request.setRelationshipVersion(0L);
         request.setNature("tenant");
+        request.setMoveInDate("2026-02-03");
         request.setFaceFileIds("photo1");
         request.setDocumentFileIds("doc1,doc2");
         service.update("root", created.getId(), request).contextWrite(all()).block(WAIT);
@@ -743,6 +760,7 @@ class CustomerPersistenceTest {
         request.setName("补充姓名");
         request.setTelephone("123");
         request.setSpaceId(space);
+        request.setMoveInDate("2026-01-01");
         request.setNature("owner");
         return request;
     }

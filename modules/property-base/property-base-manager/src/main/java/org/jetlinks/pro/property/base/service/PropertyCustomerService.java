@@ -1012,6 +1012,9 @@ public class PropertyCustomerService {
     }
 
     static void validateLink(String type, CustomerRequests.Link request) {
+        if (request != null && StringUtils.isBlank(request.getMoveInDate())) {
+            throw error("company".equals(type) ? "entry_date_required" : "move_in_date_required", 400);
+        }
         if (request != null && (!validFileIds(request.getDocumentFileIds())
                 || !validFileIds(request.getFaceFileIds())
                 || ("company".equals(type) && request.getFaceFileIds() != null)))

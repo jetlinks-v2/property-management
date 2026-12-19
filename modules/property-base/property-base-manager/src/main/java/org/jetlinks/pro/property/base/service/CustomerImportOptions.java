@@ -90,7 +90,8 @@ final class CustomerImportOptions {
             row.put("parkingAreaId", garage.getSpaceId());
             row.put("parkingSpaceId", slot.getSpaceId());
         }
-        for (var key : List.of("birthDate", "moveInDate", "entryDate", "leaseStart", "leaseEnd")) {
+        date(row, "company".equals(row.get("customerType")) ? "entryDate" : "moveInDate", line, true);
+        for (var key : List.of("birthDate", "leaseStart", "leaseEnd")) {
             if (row.containsKey(key)) date(row, key, line, true);
         }
         if ("company".equals(row.get("customerType"))) text(row, "companyTelephone", line, true);

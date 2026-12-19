@@ -16,6 +16,8 @@ public final class ArchiveImportSchema {
                     "personName",
                     "companyName",
                     "telephone",
+                    "moveInDate",
+                    "entryDate",
                     "initialPassword",
                     "confirmPassword",
                     "companyTelephone",

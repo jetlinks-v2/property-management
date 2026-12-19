@@ -433,6 +433,7 @@ class ArchiveExcelServiceTest {
         row.setTelephone("001");
         row.setSpaceId(space);
         row.setNature("owner");
+        row.setMoveInDate("2026-01-01");
         return row;
     }
 
