@@ -2,7 +2,6 @@ package org.jetlinks.pro.smartpark.repair.service;
 
 import lombok.AllArgsConstructor;
 import org.hswebframework.web.exception.NotFoundException;
-import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.space.PropertySpaceInfo;
@@ -35,7 +34,7 @@ public class RepairQrConfigurationService {
         return unique.then(reference(Objects.toString(data.get("channelId")),"channel",input,context))
             .thenMany(Flux.fromIterable(RepairQrRules.ids(data,"categoryIds"))
                 .concatMap(id -> reference(id,"category",input,context))).then()
-            .then(AssetsHolder.assertPermission(AssetType.of("space"),referencedSpaces,CrudAssetPermission.read))
+            // 项目空间命令已校验小区权限，逐项校验引用节点属于该项目及配置范围。
             .thenMany(spaces.spaces(input.getBusinessProjectId()).collectMap(PropertySpaceInfo::getId)
                 .flatMapMany(tree -> Flux.fromIterable(referencedSpaces).concatMap(id -> spaceUnderRoot(id,roots,tree,0))))
             .then();

@@ -31,7 +31,7 @@ public class PropertyHouseholdCommandSupport {
     @CommandHandler(name = "查询有效客户房屋关系")
     public Flux<PropertyHouseholdInfo> query(QueryPropertyHouseholdsCommand command) {
         return directory.assertProject(command.getProjectId()).then(scope.authenticated())
-            .flatMapMany(auth -> scope.customerSpaces(command.getProjectId(), command.getSpaceId(), CrudAssetPermission.read)
+            .flatMapMany(auth -> scope.spaces(command.getProjectId(), command.getSpaceId(), CrudAssetPermission.read)
                 .flatMapMany(spaces -> {
                     if (spaces.isEmpty()) return Flux.empty();
                     var names = spaces.stream().collect(Collectors.toMap(s -> s.getId(), s -> s.getFullName()));

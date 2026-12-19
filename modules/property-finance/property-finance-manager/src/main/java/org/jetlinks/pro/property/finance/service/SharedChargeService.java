@@ -93,7 +93,6 @@ public class SharedChargeService {
 
     public Mono<PropertyHouseContext> house(String project, String space) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(AssetsHolder.assertPermission(SPACE, space, CrudAssetPermission.read))
                 .then(houses.context(project, space, false));
     }
 
@@ -143,7 +142,6 @@ public class SharedChargeService {
 
     private Mono<Draft> draft(String project, SharedChargeInput input, boolean lock) {
         var targets = validate(input);
-        var permission = lock ? CrudAssetPermission.save : CrudAssetPermission.read;
         return standards.createQuery().where("id", input.standardId()).and("projectId", project)
                 .and("deleted", false).in("billingMethod", SharedChargeMode.CODES).fetchOne()
                 .switchIfEmpty(Mono.error(error("shared_standard", 409)))
@@ -160,7 +158,9 @@ public class SharedChargeService {
                             || (standard.getCancelDate() != null && standard.getCancelDate().compareTo(input.periodEnd().toString()) < 0))
                         return Mono.error(error("shared_standard", 409));
                     return Flux.fromIterable(targets)
-                            .concatMap(target -> AssetsHolder.assertPermission(SPACE, target.spaceId(), permission)
+                            .concatMap(target -> (lock
+                                    ? AssetsHolder.assertPermission(SPACE, target.spaceId(), CrudAssetPermission.save)
+                                    : Mono.<Void>empty())
                                     .then(houses.context(project, target.spaceId(), lock))
                                     .switchIfEmpty(Mono.error(error("shared_house", 409)))
                                     .map(context -> select(project, target, context)))

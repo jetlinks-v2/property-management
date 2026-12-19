@@ -406,7 +406,7 @@ class ArchiveExcelServiceTest {
         var domain =
                 new PropertyCustomerService(
                         customerRepo, relationRepo, userRepo, scope, dictionary, houses);
-        when(scope.customerSpaces("project", null, CrudAssetPermission.save))
+        when(scope.spaces("project", null, CrudAssetPermission.save))
                 .thenReturn(Mono.just(List.of()));
         when(scope.lock("project")).thenReturn(Mono.empty());
         var auth = new org.hswebframework.web.authorization.simple.SimpleAuthentication();

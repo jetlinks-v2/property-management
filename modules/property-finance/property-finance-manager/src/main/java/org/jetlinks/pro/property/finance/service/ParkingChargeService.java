@@ -193,7 +193,6 @@ public class ParkingChargeService {
 
     public Mono<PropertyHouseContext> house(String project, String space) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(AssetsHolder.assertPermission(SPACE, space, CrudAssetPermission.read))
                 .then(houses.context(project, space, false));
     }
 

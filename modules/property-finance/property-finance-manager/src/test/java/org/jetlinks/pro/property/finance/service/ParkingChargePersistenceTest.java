@@ -53,6 +53,11 @@ class ParkingChargePersistenceTest {
     @MockitoBean InvoiceCompanyService companies;
     private HouseSettingPersistenceTest fixture;
 
+    private reactor.util.context.Context tenantAccess() {
+        return fixture.allowed().delete(org.jetlinks.pro.assets.scope.AssetScopeContext.class)
+                .putAll(org.jetlinks.pro.tenant.holder.TenantHolder.makeCurrent("tenant-a").readOnly());
+    }
+
     @BeforeEach
     void prepare() {
         fixture = new HouseSettingPersistenceTest();
@@ -86,10 +91,10 @@ class ParkingChargePersistenceTest {
         assertEquals(saved.row().getId(), save(input).row().getId());
         assertEquals(1, bills.createQuery().where("projectId", fixture.project).count().block(WAIT));
         assertEquals("PARKING", bills.findById(saved.row().getReceivableId()).block(WAIT).getSourceType());
-        var page = service.query(fixture.project, new QueryParamEntity(), false).contextWrite(fixture.allowed()).block(WAIT);
+        var page = service.query(fixture.project, new QueryParamEntity(), false).contextWrite(tenantAccess()).block(WAIT);
         assertEquals("UNPAID", page.getData().get(0).paymentState());
         assertEquals(0, service.query(fixture.project, new QueryParamEntity(), true)
-                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+                .contextWrite(tenantAccess()).block(WAIT).getTotal());
         assertThrows(RuntimeException.class, () -> save(booking(Kind.OWNED, "渝A98765", "B-018")));
         assertThrows(RuntimeException.class, () -> save(booking(Kind.OWNED, "渝A12345", "B-019")));
         var check = inspect(saved.row().getId());
@@ -99,14 +104,14 @@ class ParkingChargePersistenceTest {
 
     @Test
     void bookingRequiresAnIssuedSubjectMatchingTheSelectedStandard() {
-        var subject = service.subjectOptions(fixture.project).single().contextWrite(fixture.allowed()).block(WAIT);
+        var subject = service.subjectOptions(fixture.project).single().contextWrite(tenantAccess()).block(WAIT);
         assertEquals(fixture.subjectId, subject.id());
         var choice = service.standardOptions(fixture.project, subject.id()).single()
-                .contextWrite(fixture.allowed()).block(WAIT);
+                .contextWrite(tenantAccess()).block(WAIT);
         assertEquals(subject.id(), choice.subjectId());
         assertEquals(fixture.standardId, choice.id());
         assertThrows(RuntimeException.class, () -> service.standardOptions(fixture.project, "foreign")
-                .collectList().contextWrite(fixture.allowed()).block(WAIT));
+                .collectList().contextWrite(tenantAccess()).block(WAIT));
         var wrong = new BookingInput(key(), "room", "link", "13800000000", "渝A12345", "B1", "B-018",
                 Kind.MONTHLY, null, null, ParkingRules.today(), 2, new BigDecimal("120.00"), "foreign", choice.id(), null, null);
         var error = assertThrows(org.hswebframework.web.exception.BusinessException.class, () -> save(wrong));
@@ -119,14 +124,14 @@ class ParkingChargePersistenceTest {
         assertThrows(RuntimeException.class, () -> save(booking(Kind.OWNED, "渝A12345", "B-018")));
         configure(Kind.OWNED);
         assertEquals("PARKING_OWNED", service.standardOptions(fixture.project, fixture.subjectId).single()
-                .contextWrite(fixture.allowed()).block(WAIT).billingMethod());
+                .contextWrite(tenantAccess()).block(WAIT).billingMethod());
         assertThrows(RuntimeException.class, () -> save(booking(Kind.OWNED, "渝A12345", "foreign")));
         var owned = save(booking(Kind.OWNED, "渝A12345", "B-018")).row();
         assertEquals("地下车库", owned.getGarage());
         assertNull(owned.getEndsOn());
         assertNull(owned.getMonths());
         var open = service.availableSlots(fixture.project, "B1", ParkingRules.today().plusYears(10), null)
-                .contextWrite(fixture.allowed()).block(WAIT);
+                .contextWrite(tenantAccess()).block(WAIT);
         assertEquals(List.of("B-019"), open.stream().map(PropertyParkingOption::id).toList());
         var bill = bills.findById(owned.getReceivableId()).block(WAIT);
         assertEquals(new BigDecimal("120.00"), bill.getActualReceivableAmount());
@@ -152,7 +157,7 @@ class ParkingChargePersistenceTest {
         assertEquals(90, snapshot.getJSONObject("values").getIntValue("PARKING_MINUTES"));
         assertEquals(temp.getEnteredAt(), snapshot.getJSONObject("parkingInterval").getString("enteredAt"));
         assertEquals(temp.getExitedAt(), snapshot.getJSONObject("parkingInterval").getString("exitedAt"));
-        assertEquals(90L, service.detail(fixture.project, temp.getId()).contextWrite(fixture.allowed())
+        assertEquals(90L, service.detail(fixture.project, temp.getId()).contextWrite(tenantAccess())
                 .block(WAIT).row().getParkingMinutes());
         standards.createUpdate().where("id", fixture.standardId).set("price", BigDecimal.TEN).execute().block(WAIT);
         assertThrows(RuntimeException.class, () -> save(booking(Kind.TEMPORARY, "渝A12347", null)));
@@ -164,21 +169,21 @@ class ParkingChargePersistenceTest {
         var id = saved.row().getId();
         assertNull(saved.row().getReceivableId());
         assertEquals(1, service.query(fixture.project, new QueryParamEntity(), true)
-                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+                .contextWrite(tenantAccess()).block(WAIT).getTotal());
         var check = inspect(id);
         change(saved, Action.TRANSFER, check, "B-019", true);
-        var moved = service.detail(fixture.project, id).contextWrite(fixture.allowed()).block(WAIT);
+        var moved = service.detail(fixture.project, id).contextWrite(tenantAccess()).block(WAIT);
         assertEquals("B-019", moved.row().getSlotId());
         assertEquals("019", moved.row().getSlot());
         assertThrows(RuntimeException.class, () -> change(moved, Action.TERMINATION, check, null, true));
         save(booking(Kind.WHITELIST, "渝A98765", "B-018"));
         change(moved, Action.TERMINATION, inspect(id), null, true);
-        var closed = service.detail(fixture.project, id).contextWrite(fixture.allowed()).block(WAIT);
+        var closed = service.detail(fixture.project, id).contextWrite(tenantAccess()).block(WAIT);
         assertEquals("TERMINATED", closed.vehicleState());
         save(booking(Kind.WHITELIST, "渝A12345", "B-019"));
         for (var action : Action.values()) {
             var history = service.history(fixture.project, action, new QueryParamEntity())
-                    .contextWrite(fixture.allowed()).block(WAIT);
+                    .contextWrite(tenantAccess()).block(WAIT);
             assertEquals(1, history.getTotal());
         }
     }
@@ -215,9 +220,9 @@ class ParkingChargePersistenceTest {
         var id = saved.row().getId();
         change(saved, Action.TRANSFER, inspect(id), "B-019", false);
         assertTrue(service.availableSlots(fixture.project, "B1", ParkingRules.today(), null)
-                .contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+                .contextWrite(tenantAccess()).block(WAIT).isEmpty());
         assertThrows(RuntimeException.class, () -> save(booking(Kind.WHITELIST, "渝A98765", "B-018")));
-        var moved = service.detail(fixture.project, id).contextWrite(fixture.allowed()).block(WAIT);
+        var moved = service.detail(fixture.project, id).contextWrite(tenantAccess()).block(WAIT);
         change(moved, Action.TERMINATION, inspect(id), null, true);
         save(booking(Kind.WHITELIST, "渝A98765", "B-018"));
     }
@@ -232,7 +237,7 @@ class ParkingChargePersistenceTest {
         when(holder.assertPermission(anyString(), anyCollection(), any())).thenAnswer(call ->
                 call.<java.util.Collection<String>>getArgument(1).contains("room")
                         ? Mono.error(FinanceScope.error("permission_denied", 403)) : Mono.empty());
-        var restricted = fixture.allowed().put(AssetsHolder.class, holder);
+        var restricted = tenantAccess().put(AssetsHolder.class, holder);
         for (boolean activeOnly : new boolean[] {false, true}) {
             assertEquals(0, service.query(fixture.project, new QueryParamEntity(), activeOnly)
                     .contextWrite(restricted).block(WAIT).getTotal());
@@ -249,17 +254,17 @@ class ParkingChargePersistenceTest {
     }
 
     private Booking save(BookingInput input) {
-        return service.create(fixture.project, input).contextWrite(fixture.allowed()).block(WAIT);
+        return service.create(fixture.project, input).contextWrite(tenantAccess()).block(WAIT);
     }
 
     private Inspection inspect(String id) {
-        return service.inspect(fixture.project, id).contextWrite(fixture.allowed()).block(WAIT);
+        return service.inspect(fixture.project, id).contextWrite(tenantAccess()).block(WAIT);
     }
 
     private void change(Booking booking, Action action, Inspection check, String slot, boolean release) {
         service.change(fixture.project, booking.row().getId(), action,
                 new ChangeInput(key(), booking.row().getVersion(), check.fingerprint(), "B1", slot, release, "测试"))
-                .contextWrite(fixture.allowed()).block(WAIT);
+                .contextWrite(tenantAccess()).block(WAIT);
     }
 
     private static String key() {

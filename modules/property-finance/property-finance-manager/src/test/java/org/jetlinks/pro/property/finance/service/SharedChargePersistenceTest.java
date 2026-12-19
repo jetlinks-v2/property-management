@@ -55,6 +55,11 @@ class SharedChargePersistenceTest {
     @MockitoBean InvoiceCompanyService companies;
     private HouseSettingPersistenceTest fixture;
 
+    private reactor.util.context.Context tenantAccess() {
+        return fixture.allowed().delete(org.jetlinks.pro.assets.scope.AssetScopeContext.class)
+                .putAll(org.jetlinks.pro.tenant.holder.TenantHolder.makeCurrent("tenant-a").readOnly());
+    }
+
     @BeforeEach
     void prepare() {
         fixture = new HouseSettingPersistenceTest();
@@ -75,20 +80,20 @@ class SharedChargePersistenceTest {
 
     @Test
     void issuedEnabledSubjectsAreVisibleBeforeSharedStandardsAreConfigured() {
-        var choices = service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT);
+        var choices = service.subjects(fixture.project).collectList().contextWrite(tenantAccess()).block(WAIT);
         assertEquals(List.of(fixture.subjectId), choices.stream().map(SubjectEntity::getId).toList());
-        assertTrue(service.options(fixture.project, fixture.subjectId).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+        assertTrue(service.options(fixture.project, fixture.subjectId).collectList().contextWrite(tenantAccess()).block(WAIT).isEmpty());
 
         method(SharedChargeMode.SHARED_FIXED);
         assertThrows(RuntimeException.class, () -> service.options(fixture.project, "foreign")
-                .collectList().contextWrite(fixture.allowed()).block(WAIT));
-        var available = service.options(fixture.project, fixture.subjectId).collectList().contextWrite(fixture.allowed()).block(WAIT);
+                .collectList().contextWrite(tenantAccess()).block(WAIT));
+        var available = service.options(fixture.project, fixture.subjectId).collectList().contextWrite(tenantAccess()).block(WAIT);
         assertEquals(List.of(fixture.standardId), available.stream().map(StandardEntity::getId).toList());
 
         subjects.createUpdate().where("id", fixture.subjectId).set("enabled", false).execute().block(WAIT);
         assertThrows(RuntimeException.class, () -> service.options(fixture.project, fixture.subjectId)
-                .collectList().contextWrite(fixture.allowed()).block(WAIT));
-        assertTrue(service.subjects(fixture.project).collectList().contextWrite(fixture.allowed()).block(WAIT).isEmpty());
+                .collectList().contextWrite(tenantAccess()).block(WAIT));
+        assertTrue(service.subjects(fixture.project).collectList().contextWrite(tenantAccess()).block(WAIT).isEmpty());
     }
 
     @Test
@@ -104,13 +109,13 @@ class SharedChargePersistenceTest {
     void persistsBillsAndReplaysConfirmationAndRejectsOverlappingPeriods() {
         method(SharedChargeMode.SHARED_TOTAL);
         var input = input(START, END, "280.00", null, "room", "job", "failed-job");
-        var quote = service.preview(fixture.project, input).contextWrite(fixture.allowed()).block(WAIT);
+        var quote = service.preview(fixture.project, input).contextWrite(restricted()).block(WAIT);
         assertEquals(new BigDecimal("280.00"), quote.batch().getAmount());
         assertEquals(3, quote.batch().getReceivableCount());
         var submit = new SharedChargeInput(input.standardId(), START, END, END, END, input.totalAmount(),
                 null, input.houses(), UUID.randomUUID().toString().replace("-", ""), quote.fingerprint());
-        String batch = service.create(fixture.project, submit).contextWrite(fixture.allowed()).block(WAIT).batch().getId();
-        assertEquals(batch, service.create(fixture.project, submit).contextWrite(fixture.allowed()).block(WAIT).batch().getId());
+        String batch = service.create(fixture.project, submit).contextWrite(tenantAccess()).block(WAIT).batch().getId();
+        assertEquals(batch, service.create(fixture.project, submit).contextWrite(tenantAccess()).block(WAIT).batch().getId());
         var created = bills.createQuery().where("sharedChargeId", batch).fetch().collectList().block(WAIT);
         assertEquals(3, created.size());
         for (var bill : created) {
@@ -125,9 +130,9 @@ class SharedChargePersistenceTest {
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
         assertTrue(created.stream().allMatch(row -> "SHARED_CHARGE".equals(row.getSourceType()) && row.getBillNo() != null));
         assertEquals(1, service.query(fixture.project, new QueryParamEntity(), "园区/1栋")
-                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+                .contextWrite(tenantAccess()).block(WAIT).getTotal());
         assertEquals(0, service.query(fixture.project, new QueryParamEntity(), "园区/2栋")
-                .contextWrite(fixture.allowed()).block(WAIT).getTotal());
+                .contextWrite(tenantAccess()).block(WAIT).getTotal());
         assertEquals(0, service.query(fixture.project, new QueryParamEntity(), null)
                 .contextWrite(restricted()).block(WAIT).getTotal());
         assertEquals(0, service.query(fixture.project, new QueryParamEntity(), null)
@@ -135,23 +140,23 @@ class SharedChargePersistenceTest {
         assertThrows(RuntimeException.class, () -> service.detail(fixture.project, batch)
                 .contextWrite(restricted()).block(WAIT));
         var overlap = input(END, END.plusDays(10), "100.00", null, "room");
-        assertThrows(RuntimeException.class, () -> service.preview(fixture.project, overlap).contextWrite(fixture.allowed()).block(WAIT));
+        assertThrows(RuntimeException.class, () -> service.preview(fixture.project, overlap).contextWrite(tenantAccess()).block(WAIT));
     }
 
     @Test
     void stalePreviewWritesNothingAndTinyAmountOnlyCreatesOneReceivable() {
         method(SharedChargeMode.SHARED_TOTAL);
         var input = input(START, END, "0.01", null, "room", "job");
-        var quote = service.preview(fixture.project, input).contextWrite(fixture.allowed()).block(WAIT);
+        var quote = service.preview(fixture.project, input).contextWrite(tenantAccess()).block(WAIT);
         assertEquals(1, quote.batch().getReceivableCount());
         var requestId = UUID.randomUUID().toString().replace("-", "");
         var stale = new SharedChargeInput(input.standardId(), START, END, END, END, "0.02",
                 null, input.houses(), requestId, quote.fingerprint());
-        assertThrows(RuntimeException.class, () -> service.create(fixture.project, stale).contextWrite(fixture.allowed()).block(WAIT));
+        assertThrows(RuntimeException.class, () -> service.create(fixture.project, stale).contextWrite(tenantAccess()).block(WAIT));
         assertEquals(0, bills.createQuery().where("projectId", fixture.project).count().block(WAIT));
         var valid = new SharedChargeInput(input.standardId(), START, END, END, END, input.totalAmount(),
                 null, input.houses(), requestId, quote.fingerprint());
-        var saved = service.create(fixture.project, valid).contextWrite(fixture.allowed()).block(WAIT);
+        var saved = service.create(fixture.project, valid).contextWrite(tenantAccess()).block(WAIT);
         assertEquals(2, saved.lines().size());
         assertEquals(1, bills.createQuery().where("sharedChargeId", saved.batch().getId()).count().block(WAIT));
     }
@@ -160,11 +165,11 @@ class SharedChargePersistenceTest {
     void usageAndFixedAreCalculatedFromStandardPrice() {
         method(SharedChargeMode.SHARED_USAGE);
         var usage = service.preview(fixture.project, input(START, END, null, "68.4", "room", "job", "failed-job"))
-                .contextWrite(fixture.allowed()).block(WAIT);
+                .contextWrite(tenantAccess()).block(WAIT);
         assertEquals(new BigDecimal("171.00"), usage.batch().getAmount());
         method(SharedChargeMode.SHARED_FIXED);
         var fixed = service.preview(fixture.project, input(START, END, null, null, "room", "job"))
-                .contextWrite(fixture.allowed()).block(WAIT);
+                .contextWrite(tenantAccess()).block(WAIT);
         assertEquals(new BigDecimal("70.00"), fixed.batch().getAmount());
         assertTrue(fixed.lines().stream().allMatch(row -> row.getAmount().equals(new BigDecimal("35.00"))));
     }
@@ -175,10 +180,10 @@ class SharedChargePersistenceTest {
             method(mode);
             var fixed = mode == SharedChargeMode.SHARED_FIXED;
             var input = input(START, END, null, fixed ? null : "68.4", fixed ? "room" : "job");
-            var quote = service.preview(fixture.project, input).contextWrite(fixture.allowed()).block(WAIT);
+            var quote = service.preview(fixture.project, input).contextWrite(tenantAccess()).block(WAIT);
             var submit = new SharedChargeInput(input.standardId(), START, END, END, END, null, input.usage(),
                     input.houses(), UUID.randomUUID().toString().replace("-", ""), quote.fingerprint());
-            var saved = service.create(fixture.project, submit).contextWrite(fixture.allowed()).block(WAIT);
+            var saved = service.create(fixture.project, submit).contextWrite(tenantAccess()).block(WAIT);
             var bill = bills.findById(saved.lines().get(0).getReceivableId()).block(WAIT);
             var values = com.alibaba.fastjson.JSON.parseObject(bill.getSnapshotJson()).getJSONObject("values");
             assertEquals(mode.formula().variablesSnapshot().stream().map(v -> v.variableCode())
@@ -218,6 +223,6 @@ class SharedChargePersistenceTest {
         when(holder.filter(any(Flux.class), any(AssetType.class), any(java.util.function.Function.class),
                 any(org.jetlinks.pro.assets.AssetPermission[].class))).thenAnswer(call ->
                 call.<Flux<String>>getArgument(0).filter(allowedSpace::equals));
-        return fixture.allowed().put(AssetsHolder.class, holder);
+        return tenantAccess().put(AssetsHolder.class, holder);
     }
 }

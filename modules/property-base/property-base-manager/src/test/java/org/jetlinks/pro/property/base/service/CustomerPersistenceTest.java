@@ -193,11 +193,12 @@ class CustomerPersistenceTest {
                 .filter(row -> "alice".equals(row.getUserId())).findFirst().orElseThrow().getSpaceIds()));
         var restricted = directory.query(query)
                 .contextWrite(access(Set.of("one"), Set.of("alice"))).collectList().block(WAIT);
-        assertEquals(1, restricted.size());
-        assertEquals(List.of("one"), restricted.get(0).getSpaceIds());
+        assertEquals(2, restricted.size());
+        assertEquals(Set.of("one", "two"), new HashSet<>(restricted.stream()
+                .filter(row -> "alice".equals(row.getUserId())).findFirst().orElseThrow().getSpaceIds()));
         query.setSpaceId("two");
         StepVerifier.create(directory.query(query).contextWrite(access(Set.of("one"), Set.of("alice"))))
-                .expectError(AccessDenyException.class).verify();
+                .expectNextCount(2).verifyComplete();
         query.setSpaceId("one");
         var relation = alice.getRelationships().get(0);
         service.deleteRelationship("root", relation.getId(), relation.getVersion()).contextWrite(all()).block(WAIT);
@@ -408,11 +409,44 @@ class CustomerPersistenceTest {
     }
 
     @Test
-    void inaccessibleSpaceCannotBeEditedDeletedReusedOrReadInHistory() {
+    void customerListInheritsProjectReadAndLimitsResultsToSelectedSpace() {
+        service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
+        service.create("root", person("bob", "two")).contextWrite(all()).block(WAIT);
+        var projectOnly = access(Set.of("root"), Set.of());
+        StepVerifier.create(service.query("root", "one", new QueryParamEntity()).contextWrite(projectOnly))
+                .assertNext(page -> {
+                    assertEquals(1, page.getTotal());
+                    assertEquals("one", page.getData().get(0).getRelationships().get(0).getSpaceId());
+                }).verifyComplete();
+        StepVerifier.create(service.query("root", null, new QueryParamEntity()).contextWrite(projectOnly))
+                .assertNext(page -> assertEquals(2, page.getTotal())).verifyComplete();
+        var foreign = new PropertySpaceEntity();
+        foreign.setId("foreign");
+        foreign.setRootId("other");
+        foreign.setParentId("other");
+        foreign.setSpaceKind("space-room");
+        foreign.setName("outside");
+        foreign.setFullName("other/outside");
+        foreign.setLeaf(true);
+        foreign.setDeleted(false);
+        spaces.insert(foreign).block(WAIT);
+        StepVerifier.create(service.query("root", "foreign", new QueryParamEntity()).contextWrite(projectOnly))
+                .expectErrorMatches(ex -> ex instanceof org.hswebframework.web.exception.BusinessException
+                        && ex.getMessage().contains("space_not_found")).verify();
+        StepVerifier.create(service.export("root", "one", new QueryParamEntity()).contextWrite(projectOnly))
+                .assertNext(rows -> assertEquals(1, rows.size())).verifyComplete();
+        StepVerifier.create(service.boundSpaceIds("root").contextWrite(projectOnly))
+                .expectNext(Set.of("one", "two")).verifyComplete();
+    }
+
+    @Test
+    void projectReadIncludesProfileAndHistoryWithoutGrantingRelationshipWrites() {
         var created =
                 service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
         var record = created.getRelationships().get(0);
         var restricted = access(Set.of("two"), Set.of("alice"));
+        StepVerifier.create(service.detail("root", created.getId()).contextWrite(restricted))
+                .assertNext(row -> assertEquals("one", row.getRelationships().get(0).getSpaceId())).verifyComplete();
         StepVerifier.create(
                         service.deleteRelationship("root", record.getId(), 0)
                                 .contextWrite(restricted))
@@ -423,14 +457,14 @@ class CustomerPersistenceTest {
                 .expectError()
                 .verify();
         assertEquals(
-                0,
+                1,
                 service.profiles("root", new QueryParamEntity())
                         .contextWrite(restricted)
                         .block(WAIT)
                         .getTotal());
         service.deleteRelationship("root", record.getId(), 0).contextWrite(all()).block(WAIT);
         assertEquals(
-                0,
+                1,
                 service.history("root", null, new QueryParamEntity())
                         .contextWrite(restricted)
                         .block(WAIT)

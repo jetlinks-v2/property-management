@@ -52,7 +52,7 @@ class PropertyHouseholdPersistenceTest {
         var root=new PropertySpaceBindingEntity();root.setId("root");root.setOrganizationId("project");root.setVersion(0L);root.setDeleted(false);bindings.insert(root).block();
         spaces.insert(SpaceSnapshot.from(List.of(SpaceSnapshotTest.node("root", null, "项目"))).get("root")).block();
         for(String id:List.of("house","denied")){
-            var space=new PropertySpaceEntity(); space.setSpaceKind(ArchiveScope.COMMUNITY);space.setId(id);space.setName(id);space.setFullName(id);space.setRootId("root");space.setLeaf(true);space.setDeleted(false);spaces.insert(space).block();
+            var space=new PropertySpaceEntity(); space.setSpaceKind("space-room");space.setParentId("root");space.setId(id);space.setName(id);space.setFullName(id);space.setRootId("root");space.setLeaf(true);space.setDeleted(false);spaces.insert(space).block();
             var house=new PropertyHouseEntity();house.setId(id);house.setProjectId("root");house.setRootId("root");house.setHouseType("residential");house.setHouseState("delivered");house.setBillingArea(BigDecimal.TEN);house.setVersion(0L);house.setDeleted(false);houses.insert(house).block();
         }
         person("alice");person("bob");relationship("alice-live","alice","house",false,null,1L);relationship("bob-live","bob","house",false,null,1L);
@@ -62,8 +62,9 @@ class PropertyHouseholdPersistenceTest {
     @Test void mineUsesUserIdAndOnlyActiveAuthorizedHouse(){
         var command=command(true);
         var result=support.query(command).contextWrite(access("alice",Set.of("house"))).collectList().block();
-        assertEquals(1,result.size());assertEquals("alice-live",result.get(0).relationshipId());assertEquals("alice",result.get(0).userId());
-        assertEquals(2,support.query(command(false)).contextWrite(access("alice",Set.of("house"))).count().block());
+        assertEquals(Set.of("alice-live","alice-denied"),result.stream().map(row -> row.relationshipId()).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(result.stream().allMatch(row -> "alice".equals(row.userId())));
+        assertEquals(3,support.query(command(false)).contextWrite(access("alice",Set.of("house"))).count().block());
         assertEquals(0,support.query(command(true)).contextWrite(access("stranger",Set.of("house"))).count().block());
     }
     @Test void customerToHousesAndHouseToCustomersUseTheSameCurrentRelations() {
@@ -75,8 +76,10 @@ class PropertyHouseholdPersistenceTest {
             .map(h->h.customerId()).collect(java.util.stream.Collectors.toSet()).block());
         query.setCustomerId("alice"); assertEquals(1,support.query(query).contextWrite(access("admin",Set.of("house"))).count().block());
         query.setCustomerId("missing");assertEquals(0,support.query(query).contextWrite(access("admin",Set.of("house"))).count().block());
+        query.setCustomerId(null);
         query.setSpaceId("denied");
-        StepVerifier.create(support.query(query).contextWrite(access("admin",Set.of("house")))).expectError(AccessDenyException.class).verify();
+        StepVerifier.create(support.query(query).contextWrite(access("admin",Set.of())))
+            .expectNextMatches(row -> "alice".equals(row.customerId())).verifyComplete();
     }
     @Test void httpControllersPreserveProjectAndDirection() {
         var customer = new PropertyCustomerController(null, null, support);

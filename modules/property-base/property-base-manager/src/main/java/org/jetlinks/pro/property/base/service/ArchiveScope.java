@@ -220,17 +220,6 @@ public class ArchiveScope {
 
     public Mono<List<PropertySpaceEntity>> spaces(
             Project project, String spaceId, CrudAssetPermission permission) {
-        return nodes(project, spaceId, permission, permission == CrudAssetPermission.read);
-    }
-
-    /** 客户身份及住户关系按原节点授权读取，避免空间导航权限扩大个人资料范围。 */
-    public Mono<List<PropertySpaceEntity>> customerSpaces(
-            String projectId, String spaceId, CrudAssetPermission permission) {
-        return project(projectId).flatMap(project -> nodes(project, spaceId, permission, false));
-    }
-
-    private Mono<List<PropertySpaceEntity>> nodes(
-            Project project, String spaceId, CrudAssetPermission permission, boolean inheritRead) {
         return spaces.createQuery().where("rootId", project.root().getId())
                 .and("deleted", false).fetch()
                 .take(20001)
@@ -255,7 +244,7 @@ public class ArchiveScope {
                             var nodes = Flux.fromIterable(all)
                                     .filter(node -> selected.isEmpty() || selected.contains(node.getId()));
                             // 小区已按人员、组织和根空间授权。下级空间继承读取权限，写操作仍逐节点校验。
-                            if (inheritRead) return nodes.collectList();
+                            if (permission == CrudAssetPermission.read) return nodes.collectList();
                             Mono<Void> check = selected.isEmpty()
                                     ? Mono.empty()
                                     : AssetsHolder.assertPermission(SPACE, spaceId, permission);

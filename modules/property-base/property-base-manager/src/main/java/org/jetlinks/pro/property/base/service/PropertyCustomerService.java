@@ -100,7 +100,7 @@ public class PropertyCustomerService {
     }
 
     private Mono<List<CustomerView>> current(String projectId, String spaceId) {
-        return scope.customerSpaces(projectId, spaceId, CrudAssetPermission.read)
+        return scope.spaces(projectId, spaceId, CrudAssetPermission.read)
                 .flatMap(
                         spaces ->
                                 scopedRelations(projectId, spaces)
@@ -141,7 +141,7 @@ public class PropertyCustomerService {
 
     /** 已有客户选择按资料去重；有权历史记录仍是复用资料的访问依据。 */
     public Mono<PagerResult<CustomerView>> profiles(String projectId, QueryParamEntity query) {
-        return scope.customerSpaces(projectId, null, CrudAssetPermission.read)
+        return scope.spaces(projectId, null, CrudAssetPermission.read)
                 .flatMap(
                         spaces ->
                                 scopedRelations(projectId, spaces)
@@ -179,7 +179,7 @@ public class PropertyCustomerService {
     }
 
     private Mono<List<RelationshipView>> historical(String projectId, String spaceId) {
-        return scope.customerSpaces(projectId, spaceId, CrudAssetPermission.read)
+        return scope.spaces(projectId, spaceId, CrudAssetPermission.read)
                 .flatMap(
                         spaces ->
                                 scopedRelations(projectId, spaces)
@@ -216,7 +216,7 @@ public class PropertyCustomerService {
         return authorizedCustomer(projectId, id, CrudAssetPermission.read, false)
                 .flatMap(
                         customer ->
-                                scope.customerSpaces(projectId, null, CrudAssetPermission.read)
+                                scope.spaces(projectId, null, CrudAssetPermission.read)
                                         .flatMap(
                                                 spaces ->
                                                         scopedRelations(projectId, spaces)
@@ -250,7 +250,7 @@ public class PropertyCustomerService {
     /** 所有读取先以统一空间资产范围缩小关系，再定位主档；已结束关系也可授权历史主档。 */
     private Mono<PropertyCustomerEntity> authorizedCustomer(
             String projectId, String id, CrudAssetPermission permission, boolean deletedAllowed) {
-        return scope.customerSpaces(projectId, null, permission)
+        return scope.spaces(projectId, null, permission)
                 .flatMap(spaces -> scopedRelations(projectId, spaces))
                 .filter(rows -> rows.stream().anyMatch(row -> id.equals(row.getCustomerId())))
                 .switchIfEmpty(Mono.error(error("not_found", 404)))
@@ -716,7 +716,7 @@ public class PropertyCustomerService {
 
     private Mono<PropertyCustomerRelationshipEntity> authorizedRelationship(
             String projectId, String id, CrudAssetPermission permission) {
-        return scope.customerSpaces(projectId, null, permission)
+        return scope.spaces(projectId, null, permission)
                 .flatMap(spaces -> scopedRelations(projectId, spaces))
                 .flatMap(
                         rows ->
@@ -733,7 +733,7 @@ public class PropertyCustomerService {
 
     private Mono<RelationshipView> relationshipDetail(
             String projectId, PropertyCustomerRelationshipEntity row) {
-        return scope.customerSpaces(projectId, row.getSpaceId(), CrudAssetPermission.read)
+        return scope.spaces(projectId, row.getSpaceId(), CrudAssetPermission.read)
                 .flatMap(
                         spaces ->
                                 customerMap(List.of(row))
@@ -751,7 +751,7 @@ public class PropertyCustomerService {
     }
 
     private Mono<Void> writeLock(String projectId, CrudAssetPermission permission) {
-        return scope.customerSpaces(projectId, null, permission).then(scope.lock(projectId));
+        return scope.spaces(projectId, null, permission).then(scope.lock(projectId));
     }
 
     private Mono<Map<String, PropertyCustomerEntity>> customerMap(
