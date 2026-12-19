@@ -104,7 +104,7 @@ class PropertyManagementStartupTest {
             assertFalse(tables.contains(table), table);
         }
         web.get().uri("/property/warehouse/projects").exchange().expectStatus().isUnauthorized();
-        for (var path : List.of("/property/finance/subjects/_query", "/property/facility-energy/tasks/_query",
+        for (var path : List.of("/property/finance/subjects/_query?organizationId=test-org", "/property/facility-energy/tasks/_query",
                 "/repair/orders/_query")) {
             web.post().uri(path).bodyValue(java.util.Map.of()).exchange().expectStatus().isUnauthorized();
         }
