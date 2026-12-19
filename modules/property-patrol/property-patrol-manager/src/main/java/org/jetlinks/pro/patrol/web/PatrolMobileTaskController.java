@@ -24,4 +24,10 @@ public class PatrolMobileTaskController {
     public Mono<List<PatrolMobileService.MobileTask>> query(@RequestBody @Valid Request request) {
         return mobile.tasks(request.date(), !Boolean.FALSE.equals(request.mine()), request.nfcCode());
     }
+
+    @GetMapping("/workbench")
+    @QueryAction
+    public Mono<PatrolMobileService.Workbench> workbench() {
+        return mobile.workbench();
+    }
 }

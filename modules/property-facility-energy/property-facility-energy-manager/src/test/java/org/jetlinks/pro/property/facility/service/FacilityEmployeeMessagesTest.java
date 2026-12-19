@@ -22,9 +22,12 @@ class FacilityEmployeeMessagesTest {
   final FacilityRecords records = mock(FacilityRecords.class);
   final FaultStore faults = mock(FaultStore.class);
   final FacilityNotificationPolicies policies = mock(FacilityNotificationPolicies.class);
-  final FacilityEmployeeMessages service = new FacilityEmployeeMessages(store, directory, execution, records, faults, mock(TaskStore.class), policies);
+  final FacilityMail mail = mock(FacilityMail.class);
+  final FacilityEmployeeMessages service = new FacilityEmployeeMessages(store, directory, execution, records, faults, mock(TaskStore.class), policies, mail);
   final FaultEntity fault = new FaultEntity();
   @BeforeEach void setup() {
+    doCallRealMethod().when(store).insertMessage(any(),any());
+    when(mail.deliver(any())).thenReturn(Mono.empty());
     when(policies.enabled(any(), anyString())).thenReturn(Mono.just(true));
     fault.setId("fault"); fault.setTenantId("tenant"); fault.setApplicationId("app"); fault.setProjectId("project");
     fault.setCreatorId("creator"); fault.setAssigneeId("worker"); fault.setReviewerId("reviewer"); fault.setState("review"); fault.setName("供水泵漏水");

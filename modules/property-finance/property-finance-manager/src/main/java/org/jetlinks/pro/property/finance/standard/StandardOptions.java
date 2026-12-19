@@ -50,6 +50,8 @@ public final class StandardOptions {
             methods.add(Map.of("value", mode.name(),
                     "text", label("billing_" + mode.name().toLowerCase(Locale.ROOT), mode.label),
                     "defaultExpression", formula.formulaExpression(), "defaultDisplay", formula.formulaDisplay(),
+                    "configuredExpression", mode.configuredFormula().formulaExpression(),
+                    "configuredDisplay", mode.configuredFormula().formulaDisplay(),
                     "unit", mode.unit));
         }
         options.put("billingMethods", methods);

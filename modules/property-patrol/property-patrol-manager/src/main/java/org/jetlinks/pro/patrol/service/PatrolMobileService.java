@@ -10,6 +10,7 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.patrol.asset.PatrolAssetType;
 import org.jetlinks.pro.patrol.entity.PatrolExecutionEntity;
 import org.jetlinks.pro.patrol.entity.PatrolTaskEntity;
+import org.jetlinks.pro.patrol.integration.PatrolProjectContext;
 import org.jetlinks.pro.patrol.integration.PatrolScope;
 import org.jetlinks.pro.patrol.integration.SaasPersonDirectory;
 import org.springframework.stereotype.Service;
@@ -35,11 +36,51 @@ public class PatrolMobileService {
 
     public record MobileTask(PatrolTaskEntity task, boolean executable, String reason) {}
 
+    public record Workbench(long pendingPoints, long dueExpected, long dueCompleted) {}
+
+    public Mono<Workbench> workbench() {
+        return Mono.defer(() -> workbench(Instant.now()));
+    }
+
+    Mono<Workbench> workbench(Instant now) {
+        var date = now.atZone(ZONE).toLocalDate();
+        return PatrolProjectContext.current().flatMap(projects -> {
+            var project = projects.projectForWrite(null);
+            return tasks(date).flatMap(today -> {
+                long pending = today.stream().map(MobileTask::task)
+                        .filter(task -> project.equals(task.getProjectId()))
+                        .filter(task -> task.getEndTime() > now.toEpochMilli())
+                        .filter(task -> task.getCompletedCount() < task.getRequiredCount())
+                        .map(PatrolTaskEntity::getPointId).distinct().count();
+                // 月度项目指标采用与巡更总览相同的归属日和已截止应巡次数。
+                var query = QueryParamEntity.newQuery()
+                        .is("projectId", project)
+                        .nest(dates -> dates
+                                .nest().gte("belongDate", date.withDayOfMonth(1).toString())
+                                .lte("belongDate", date.toString()).end()
+                                .orNest().isNull("belongDate").gte("businessDate", date.withDayOfMonth(1).toString())
+                                .lte("businessDate", date.toString()).end())
+                        .lte("endTime", now.toEpochMilli())
+                        .getParam();
+                query.setIncludes(java.util.Set.of("requiredCount", "completedCount"));
+                query.setPaging(false);
+                return authorizedFactQuery(projects.scopeKey(), query)
+                        .flatMapMany(tasks::query)
+                        .reduce(new Workbench(pending, 0, 0), (total, task) -> {
+                            int required = Math.max(0, task.getRequiredCount());
+                            int completed = Math.max(0, Math.min(required, task.getCompletedCount()));
+                            return new Workbench(pending, total.dueExpected() + required,
+                                    total.dueCompleted() + completed);
+                        });
+            });
+        });
+    }
+
     public Mono<List<MobileTask>> tasks(LocalDate date) {
         return tasks(date, true);
     }
 
-    /** 全员仅扩大到当前有权访问的计划；其他岗位的任务仍不可执行。 */
+    /** 任务仍在有权访问的计划内查询，并附上角色与排班资格预检结果。 */
     public Mono<List<MobileTask>> tasks(LocalDate date, boolean mine) {
         return ReactiveAuthenticationHolder.get().flatMap(auth -> scope.current().flatMap(current ->
                 people.assertMembers(List.of(auth.getUser().getId()))

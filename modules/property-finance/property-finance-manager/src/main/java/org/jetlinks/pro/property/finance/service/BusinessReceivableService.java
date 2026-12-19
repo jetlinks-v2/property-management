@@ -38,7 +38,7 @@ public class BusinessReceivableService {
     public record RepairPriceList(String projectId, RepairSubject subject, List<RepairPrice> standards) {}
     public record RepairSubject(String id, String name, String builtinCode, boolean enabled) {}
     public record RepairPrice(String standardId, String standardName, boolean builtin, String billingMethod,
-                              String billingUnit, String price, String formulaDisplay, String effectiveStatus,
+                              String billingUnit, String price, String materialPrice, String formulaDisplay, String effectiveStatus,
                               boolean selectable, String unavailableReason, List<BusinessParameter> inputParams) {}
 
     public Mono<RepairPriceList> repairPriceList(String project, LocalDate date) {
@@ -63,6 +63,7 @@ public class BusinessReceivableService {
                 .replace("*", " × ").replace("+", " + ");
         return new RepairPrice(row.getId(), row.getStandardName(), row.isBuiltin(), row.getBillingMethod(),
                 row.getBillingUnit(), price == null ? null : price.setScale(Math.max(2, price.scale())).toPlainString(),
+                row.getMaterialPrice() == null ? null : row.getMaterialPrice().setScale(2).toPlainString(),
                 display, row.getEffectiveStatus(), reason == null, reason, row.getInputParams());
     }
 

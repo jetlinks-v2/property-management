@@ -105,6 +105,61 @@ class RepairWorkflowRulesTest {
         assertEquals(3,order.getLevelSortIndex());
         verifyNoInteractions(roles,reviews);
     }
+    @Test void firstFollowDowngradeFromReportedUrgencyStartsHandlingAndKeepsLevelPendingApproval(){
+        var context=new RepairContext("tenant","app","worker","员工");
+        var order=order(7);order.setId("issue");order.setBusinessProjectId("project");order.setUrgency(2);
+        var target=level("normal",1,9);target.setEnabled(true);
+        var configurations=mock(RepairConfigurationService.class);
+        var query=mock(ReactiveQuery.class,RETURNS_SELF);
+        doReturn(query).when(configurations).createQuery();
+        when(query.fetch()).thenReturn(reactor.core.publisher.Flux.just(target));
+        var directory=mock(RepairDirectory.class);
+        when(directory.project("project")).thenReturn(Mono.just(new org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo()));
+        var config=new RepairConfigurationManager(null,configurations,null,null,null,directory,null);
+        var roles=mock(RepairRoleService.class);
+        when(roles.assertAvailable("reviewer","review",order,context)).thenReturn(Mono.empty());
+        var reviews=mock(RepairReviewService.class);
+        var pending=mock(ReactiveQuery.class,RETURNS_SELF);
+        doReturn(pending).when(reviews).createQuery();
+        when(pending.count()).thenReturn(Mono.just(0));
+        when(reviews.insert(any(RepairReviewEntity.class))).thenReturn(Mono.just(1));
+        var workflow=new RepairWorkflowService(reviews,roles,config);
+        var input=new RepairActionRequest();input.setLevelId("normal");input.setDescription("已到场");input.setAttachmentIds(List.of("arrival"));
+        var flow=Map.<String,Object>of("levelChangeRoleId","reviewer");
+
+        int next=RepairFlowRules.nextStatus(order,"follow",context.userId(),input,false);
+        StepVerifier.create(workflow.prepare(order,context,"follow",input,flow,next)).expectNext(1).verifyComplete();
+        order.setStatus(next);
+        var inserted=ArgumentCaptor.forClass(RepairReviewEntity.class);
+        verify(reviews).insert(inserted.capture());
+        var review=inserted.getValue();
+        assertEquals("levelChange",review.getKind());
+        assertEquals("reviewer",review.getRoleId());
+        assertEquals("normal",review.getTargetLevel().get("id"));
+        assertEquals("申请将报事等级调整为normal",review.getReason());
+        assertEquals(2,order.getUrgency());
+        assertNull(order.getLevelId());
+        assertEquals(1,RepairWorkflowService.reviewResult(order,review,false));
+        assertNull(order.getLevelId());
+        assertEquals(1,RepairWorkflowService.reviewResult(order,review,true));
+        assertEquals("normal",order.getLevelId());
+    }
+    @Test void firstFollowAtSameLevelRecordsNoReview(){
+        var context=new RepairContext("tenant","app","worker","员工");
+        var order=order(7);
+        var current=level("urgent",2,2);
+        RepairWorkflowService.applyLevel(order,current);
+        var config=mock(RepairConfigurationManager.class);
+        when(config.levelChange(order,"urgent",context)).thenReturn(Mono.just(new RepairConfigurationManager.LevelChange(current,2)));
+        var roles=mock(RepairRoleService.class);
+        var reviews=mock(RepairReviewService.class);
+        var input=new RepairActionRequest();input.setLevelId("urgent");input.setDescription("已到场");input.setAttachmentIds(List.of("arrival"));
+
+        StepVerifier.create(new RepairWorkflowService(reviews,roles,config)
+            .prepare(order,context,"follow",input,Map.of(),1)).expectNext(1).verifyComplete();
+        assertEquals("urgent",order.getLevelId());
+        verifyNoInteractions(roles,reviews);
+    }
     @Test void pendingDowngradeBlocksCompletion(){
         var order=order(1);order.setId("issue");
         var reviews=mock(RepairReviewService.class);

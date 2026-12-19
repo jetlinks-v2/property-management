@@ -4,6 +4,7 @@ import org.jetlinks.pro.patrol.entity.*;
 import org.jetlinks.pro.patrol.integration.PatrolScope;
 import org.jetlinks.pro.patrol.integration.SaasPersonDirectory;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.crud.query.DefaultQueryHelper;
 import org.hswebframework.web.exception.BusinessException;
 import org.hswebframework.web.authorization.Authentication;
@@ -113,6 +114,30 @@ class PatrolMissedServiceTest {
         var history = missed.history(rows.get(0).getId(), true).contextWrite(f.identity).collectList().block();
         assertEquals(2, history.size()); assertEquals(List.of("apply", "approve"), history.stream().map(PatrolMissedEventEntity::getAction).toList());
         assertEquals("确认", history.get(1).getRemark());
+    }
+    @Test void reviewPagesOnlySubmittedItemsAndFiltersByPointSnapshot() {
+        var task = ended(2);
+        var day = task.getBelongDate();
+        task.setId("pump-task");
+        task.setTaskGroupId("pump-group");
+        task.setStartTime(task.getStartTime() - 1);
+        task.setPointName("Pump Room");
+        task.setProjectName("North Park");
+        f.tasks.insert(task).block();
+
+        var rows = group(task);
+        missed.apply(List.of(rows.get(0).getId()), "Equipment service", false).contextWrite(f.identity).block();
+        var query = QueryParamEntity.newQuery()
+                .and("pointName", "like", "%Pump%")
+                .and("belongDate", day)
+                .getParam();
+        var page = missed.reviewPage(query).contextWrite(f.identity).block();
+        assertEquals(1, page.getTotal());
+        var application = page.getData().get(0);
+        assertEquals(rows.get(0).getId(), application.getId());
+        assertEquals("North Park", application.getProjectName());
+        assertEquals(day, application.getBelongDate());
+        assertEquals(task.getStartTime(), application.getPeriodStartTime());
     }
     @Test void rejectedAndWithdrawnCanReapplyWhileOldAuditCannotTouchNewApplication() {
         var task = ended(1); var row = group(task).get(0);

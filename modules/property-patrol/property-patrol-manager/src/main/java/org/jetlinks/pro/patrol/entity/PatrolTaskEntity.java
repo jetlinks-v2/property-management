@@ -75,6 +75,13 @@ public class PatrolTaskEntity extends GenericEntity<String> {
     @Column(length = 128, updatable = false)
     private String levelName;
 
+    /** 新方案生成时的标识及名称快照；与存量等级快照独立。 */
+    @Column(length = 64, updatable = false)
+    private String schemeId;
+
+    @Column(length = 128, updatable = false)
+    private String schemeName;
+
     @Column(length = 64, nullable = false, updatable = false)
     private String roleId;
 

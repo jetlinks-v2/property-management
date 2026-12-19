@@ -18,6 +18,9 @@ public class PatrolProjectConfiguration {
     @Bean public SubTableTermFragmentBuilder patrolProjectWarningTerm() { return term("patrolWarning", "pt_warning"); }
     @Bean public SubTableTermFragmentBuilder patrolProjectCategoryTerm() { return term("patrolCategory", "pt_category"); }
     @Bean public SubTableTermFragmentBuilder patrolProjectPointTerm() { return term("patrolPoint", "pt_point"); }
+    @Bean public SubTableTermFragmentBuilder patrolProjectItemCategoryTerm() { return term("patrolItemCategory", "pt_item_category"); }
+    @Bean public SubTableTermFragmentBuilder patrolProjectItemTerm() { return term("patrolItem", "pt_item"); }
+    @Bean public SubTableTermFragmentBuilder patrolProjectSchemeTerm() { return term("patrolScheme", "pt_scheme"); }
     @Bean public SubTableTermFragmentBuilder patrolProjectStandardTerm() { return term("patrolStandard", "pt_standard"); }
     @Bean public SubTableTermFragmentBuilder patrolProjectAttachmentTerm() { return term("patrolAttachment", "pt_attachment"); }
     @Bean public SubTableTermFragmentBuilder patrolProjectRosterTerm() { return term("patrolRoster", "pt_roster"); }

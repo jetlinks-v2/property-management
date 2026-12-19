@@ -2198,6 +2198,12 @@ class FacilityPersistenceTest {
     assertEquals(0, faults.createQuery().where("deviceId", "fault-participant-device").count().block());
   }
 
+  private FacilityMail inboxDelivery() {
+    var mail = mock(FacilityMail.class);
+    when(mail.deliver(any())).thenReturn(Mono.empty());
+    return mail;
+  }
+
   @Autowired FacilityInbox inbox;
   @Autowired NotificationStore inboxStore;
 
@@ -2208,7 +2214,7 @@ class FacilityPersistenceTest {
     });
     var task = task("single"); task.setId("inbox-root"); task.setDeviceCount(3);
     task.setScheduledTime(1000L); task.setDeadline(61000L); task.setProjectId("inbox-project");
-    var writer = new FacilityTaskMessages(store, inboxStore, null, null, null, null, null);
+    var writer = new FacilityTaskMessages(store, inboxStore, null, null, null, null, null, inboxDelivery());
     writer.store(task,"new","inbox-worker").block(); writer.store(task,"new","inbox-worker").block();
     Mono.when(writer.store(task,"new","inbox-race"), writer.store(task,"new","inbox-race")).block();
     assertEquals(1,inboxStore.createQuery().where("userId","inbox-race").count().block());
@@ -2382,7 +2388,7 @@ class FacilityPersistenceTest {
     overlapping.setEnabled(true); ruleStore.insert(overlapping).block();
     task.setAssigneeId("reminder-worker"); task.setReviewerId("reminder-reviewer");
     var policies=mock(FacilityNotificationPolicies.class); when(policies.enabled(any(),eq("task"))).thenReturn(Mono.just(true));
-    var messages=spy(new FacilityTaskMessages(store,inboxStore,null,directory,records,policies,taskReminders));
+    var messages=spy(new FacilityTaskMessages(store,inboxStore,null,directory,records,policies,taskReminders,inboxDelivery()));
     doReturn(Mono.just(true)).when(messages).eligible(any(),anyString(),anyString());
     String type=as("staff",taskReminders.category(task,31000)).block();
     messages.enqueue(task,type).block(); messages.enqueue(task,type).block();

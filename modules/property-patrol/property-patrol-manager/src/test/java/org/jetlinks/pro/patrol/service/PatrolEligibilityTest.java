@@ -14,17 +14,21 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-/** 原角色/全员语义在真实任务生成、SQL、事务及资产边界下的回归。 */
+/** 覆盖角色与排班在真实任务生成、SQL、事务及资产边界下的执行资格。 */
 class PatrolEligibilityTest {
     PatrolWorkflowTest f;
     @BeforeEach void setup() { f = new PatrolWorkflowTest(); f.setup(); }
     @AfterEach void close() { f.close(); }
 
     PatrolRosterEntity roster(String user, String role, boolean rest) {
+        return roster(user, role, rest, LocalDate.now(ZoneId.of("Asia/Shanghai")));
+    }
+
+    PatrolRosterEntity roster(String user, String role, boolean rest, LocalDate date) {
         var row = new PatrolRosterEntity();
         row.setId("shift"); row.setName("白班"); row.setScopeKey("app");
         row.setProjectId("project"); row.setRoleId(role); row.setUserId(user); row.setRest(rest);
-        row.setBusinessDate(LocalDate.now(ZoneId.of("Asia/Shanghai")));
+        row.setBusinessDate(date);
         row.setStartTime(System.currentTimeMillis() - 60000); row.setEndTime(System.currentTimeMillis() + 3600000);
         f.rosters.insert(row).block(); return row;
     }
@@ -58,7 +62,7 @@ class PatrolEligibilityTest {
         assertEquals(0, f.executions.createQuery().count().block());
     }
 
-    @Test void allStaffConfigurationGeneratesStableTasksAndIgnoresRoleAndRosterRestrictions() {
+    @Test void roleFreeTaskAllowsAnyEligibleEmployeeWhenUnscheduledAndRequiresTheirOwnShiftOtherwise() {
         f.assignmentLevel();
         f.pointAssignments().configureAll(List.of("point"),
                 List.of(new PatrolPointAssignmentService.Rule("", "level", "standard")), "category")
@@ -67,18 +71,39 @@ class PatrolEligibilityTest {
         var plan = f.plans.createQuery().where(org.jetlinks.pro.patrol.entity.PatrolPlanEntity::getRoleId, "")
                 .fetch().blockFirst();
         assertNotNull(plan);
-        var day = LocalDate.now();
+        var day = LocalDate.now(ZoneId.of("Asia/Shanghai"));
         var first = f.generator.generate(plan.getId(), day).contextWrite(f.identity).collectList().block();
         assertFalse(first.isEmpty()); assertEquals("", first.get(0).getRoleId());
         assertEquals(first.stream().map(PatrolTaskEntity::getId).toList(),
                 f.generator.generate(plan.getId(), day).contextWrite(f.identity).map(PatrolTaskEntity::getId).collectList().block());
         var current = first.stream().filter(t -> t.getStartTime() <= System.currentTimeMillis()
                 && t.getEndTime() > System.currentTimeMillis()).findFirst().orElseThrow();
-        roster("bob", "post", false); f.roles.get("post").setUserIds(List.of("bob"));
-        var request = new PatrolExecutionWorkflow.Submission(current.getId(), "all-staff",
+        f.roles.get("post").setUserIds(List.of("bob"));
+        var request = new PatrolExecutionWorkflow.Submission(current.getId(), "unscheduled",
                 f.submission("answers").answers(), null, null, null);
         assertNotNull(f.workflow.submit(request).contextWrite(f.identity).block());
         assertEquals(1, f.tasks.findById(current.getId()).block().getCompletedCount());
+
+        var taskDate = Instant.ofEpochMilli(current.getStartTime()).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate();
+        roster("bob", "post", false, taskDate);
+        var afterScheduling = new PatrolExecutionWorkflow.Submission(current.getId(), "scheduled",
+                request.answers(), null, null, null);
+        StepVerifier.create(f.workflow.submit(afterScheduling).contextWrite(f.identity))
+                .expectErrorSatisfies(error ->
+                        assertEquals("error.patrol.execution.off_shift", ((BusinessException) error).getI18nCode()))
+                .verify();
+        var now = Instant.now();
+        var listCheck = f.workflow.listEligibility(List.of(current), "alice", now).contextWrite(f.identity).block();
+        StepVerifier.create(listCheck.apply(current).contextWrite(f.identity))
+                .expectErrorSatisfies(error ->
+                        assertEquals("error.patrol.execution.off_shift", ((BusinessException) error).getI18nCode()))
+                .verify();
+        assertEquals(1, f.tasks.findById(current.getId()).block().getCompletedCount());
+
+        f.rosters.createUpdate().set(PatrolRosterEntity::getUserId, "alice")
+                .set(PatrolRosterEntity::getRoleId, "").where(PatrolRosterEntity::getId, "shift").execute().block();
+        assertNotNull(f.workflow.submit(afterScheduling).contextWrite(f.identity).block());
+        assertEquals(2, f.tasks.findById(current.getId()).block().getCompletedCount());
     }
 
     @Test void noRoleAndNoRosterStillRequiresARealTaskAndEnforcesItsTimeWindow() {
@@ -99,8 +124,8 @@ class PatrolEligibilityTest {
         try (var book = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(template));
              var out = new java.io.ByteArrayOutputStream()) {
             var row = book.getSheet("排班表").getRow(5);
-            assertEquals("alice", row.getCell(2).getStringCellValue());
-            row.createCell(4).setCellValue("休息"); book.write(out);
+            assertEquals("Alice", row.getCell(0).getStringCellValue());
+            row.createCell(1).setCellValue("休息"); book.write(out);
             assertEquals(1, importer.importMonth(month, out.toByteArray()).contextWrite(f.identity).block());
         }
         var roster = f.rosters.createQuery().fetch().blockFirst();

@@ -3,6 +3,8 @@ package org.jetlinks.pro.patrol.web;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.AllArgsConstructor;
+import org.hswebframework.web.api.crud.entity.PagerResult;
+import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.annotation.QueryAction;
 import org.hswebframework.web.authorization.annotation.Resource;
 import org.hswebframework.web.authorization.annotation.ResourceAction;
@@ -33,6 +35,10 @@ public class PatrolMissedController {
     @PostMapping("/group") @QueryAction
     public Mono<List<PatrolMissedItemEntity>> group(@RequestBody @Valid GroupRequest request) {
         return service.group(request.taskGroupId());
+    }
+    @PostMapping("/_query") @QueryAction
+    public Mono<PagerResult<PatrolMissedItemEntity>> reviewPage(@RequestBody QueryParamEntity query) {
+        return service.reviewPage(query);
     }
     @PostMapping("/apply") @ResourceAction(id = "applyMissed", name = "申报漏检")
     public Mono<Integer> apply(@RequestBody @Valid ApplyRequest request) {

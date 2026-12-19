@@ -80,7 +80,7 @@ class StandardPersistenceTest {
     String categoryId;
 
     @Test
-    void projectDefaultsNeedNoOrganizationAndRequirePriceConfirmation() {
+    void projectDefaultsNeedNoOrganizationAndRequirePriceConfirmation() throws Exception {
         var project = UUID.randomUUID().toString();
         initializer.initializeProject(project).block(WAIT);
         assertEquals(6, categories.createQuery().where("projectId", project).count().block(WAIT));
@@ -123,7 +123,16 @@ class StandardPersistenceTest {
         change.setBillingMethod("REPAIR_QUANTITY");
         change.setBillingUnit("个");
         change.setVersion(repair.getVersion());
-        change.setPrice("55");
+        var exported = org.jetlinks.pro.property.finance.standard.StandardWorkbook.write(rows);
+        try (var workbook = new org.apache.poi.xssf.usermodel.XSSFWorkbook(new java.io.ByteArrayInputStream(exported))) {
+            var sheet = workbook.getSheetAt(0);
+            var record = sheet.getRow(rows.indexOf(repair) + 1);
+            assertEquals("", record.getCell(5).getStringCellValue());
+            assertEquals("50.00", record.getCell(19).getStringCellValue());
+        }
+        assertNull(repair.getPrice());
+        assertEquals("50.00", repair.getMaterialPrice().toPlainString());
+        change.setMaterialPrice("55");
         change.setExecuteDate(null);
         change.setCancelDate(null);
         conflict(service.update(project, repair.getId(), change), 400);
@@ -145,7 +154,7 @@ class StandardPersistenceTest {
         var after = standardRows.findById(saved.getId()).block(WAIT);
         assertEquals("上门维修", after.getSubjectName());
         assertEquals("更换厨房龙头", after.getStandardName());
-        assertEquals("55.00", after.getPrice().toPlainString());
+        assertEquals("55.00", after.getMaterialPrice().toPlainString());
         assertEquals(14, standardRows.createQuery().where("projectId", project).count().block(WAIT));
         assertEquals(new ProjectFeeInitializer.Result(0, 0, 0, List.of()),
                 initializer.supplement(project).contextWrite(auth()).block(WAIT));

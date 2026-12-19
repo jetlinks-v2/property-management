@@ -168,14 +168,23 @@ public class RepairCommerceService {
             input.setReply(null);
             return Mono.empty();
         }
-        int node = "follow".equals(action) ? 5 : "finish".equals(action) ? 1 : 7;
         return configurationManager.enabled(input.getReplyId(), "reply", order.getBusinessProjectId(), context)
             .doOnNext(row -> {
                 Map<String,Object> data = row.getConfiguration();
-                RepairFlowRules.require(data != null && data.get("staticNode") instanceof Number
-                    && ((Number)data.get("staticNode")).intValue() == node, "reply_node_invalid");
+                RepairFlowRules.require(matchesReplyNode(action, data), "reply_node_invalid");
                 input.setReply(java.util.Objects.toString(data.get("content"), row.getName()));
             }).then();
+    }
+
+    static boolean matchesReplyNode(String action, Map<String,Object> configuration) {
+        int node = switch (action) {
+            case "follow" -> 5;
+            case "finish", "quote" -> 1;
+            case "close" -> 7;
+            default -> throw new IllegalArgumentException("Unsupported repair action: " + action);
+        };
+        return configuration != null && configuration.get("staticNode") instanceof Number value
+            && value.intValue() == node;
     }
 
     private static void requireOwner(RepairActionRequest input) {

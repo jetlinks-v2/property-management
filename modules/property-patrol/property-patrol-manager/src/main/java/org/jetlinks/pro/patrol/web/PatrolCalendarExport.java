@@ -25,7 +25,7 @@ final class PatrolCalendarExport {
                     "执行巡更角色", "应巡次数", "已巡次数", "最后巡更时间", "状态", "所属项目");
             for (var item : detail.tasks()) row(tasks, item.getTaskGroupId(), time(item.getStartTime()),
                     time(item.getEndTime()), item.getPointName(), item.getCategoryName(), item.getLevelName(),
-                    item.getRoleId() != null && item.getRoleId().isBlank() ? "全员巡更" : item.getRoleName(),
+                    item.getRoleId() == null || item.getRoleId().isBlank() ? "未指定角色" : item.getRoleName(),
                     String.valueOf(item.getRequiredCount()), String.valueOf(item.getCompletedCount()),
                     time(item.getLastExecutionTime()), status(PatrolCalendarService.status(item)), item.getProjectName());
             var summary = workbook.createSheet("点位日统计");

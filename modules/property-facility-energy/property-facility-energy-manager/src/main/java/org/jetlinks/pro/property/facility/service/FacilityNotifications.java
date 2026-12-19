@@ -6,7 +6,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hswebframework.web.i18n.LocaleUtils;
 import org.jetlinks.pro.command.CommandServices;
-import org.jetlinks.pro.notify.command.SendUserNotificationCommand;
 import org.jetlinks.pro.property.facility.entity.*;
 import org.jetlinks.pro.property.facility.model.Contact;
 import org.jetlinks.sdk.server.SdkServices;
@@ -440,29 +439,8 @@ public class FacilityNotifications {
       );
   }
 
-  /** Public Cloud command retains the creator's scoped identity and recipient checks. */
   Mono<Void> sendInside(NotificationEntity row) {
-    return new SendUserNotificationCommand()
-      .withUserId(row.getUserId())
-      .withChannelProvider("inside-mail")
-      .withTopicProvider(FacilityNotifySubscriberProvider.ID)
-      .withTopicName("Facility energy")
-      .withSubscribeId(FacilityNotifySubscriberProvider.ID)
-      .withCode("alert")
-      .withDataId(row.getId())
-      .withNotifyTime(row.getCreateTime())
-      .withMessage(row.getMessage())
-      .withDetail(
-        Map.of(
-          "deviceId",
-          Objects.toString(row.getDeviceId(), ""),
-          "targetId",
-          Objects.toString(row.getTargetId(), ""),
-          "applicationId",
-          row.getApplicationId()
-        )
-      )
-      .execute();
+    return employeeMessages.sendInside(row);
   }
 
   public Mono<Void> receipt(String callId, boolean delivered, String reason) {

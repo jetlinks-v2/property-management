@@ -28,6 +28,14 @@ class SaasUserSourceTest {
                 assertEquals("caller-scope", context.get("scope-marker"));
                 return Mono.just(PagerResult.of(1, List.of(info("owner")), new QueryParamEntity()));
             }));
+        org.mockito.Mockito.when(support.execute(org.mockito.ArgumentMatchers.any(
+                org.jetlinks.sdk.server.commons.cmd.QueryListCommand.class)))
+            .thenAnswer(call -> reactor.core.publisher.Flux.deferContextual(context -> {
+                assertEquals("caller-scope", context.get("scope-marker"));
+                var command = (org.jetlinks.sdk.server.commons.cmd.QueryListCommand<?>) call.getArgument(0);
+                assertFalse(command.asQueryParam().isPaging());
+                return reactor.core.publisher.Flux.just(info("owner"));
+            }));
         var routes = new java.util.concurrent.atomic.AtomicInteger();
         var providers = org.jetlinks.pro.command.CommandSupportManagerProvider.supports;
         var previous = providers.get("authService:user");
@@ -118,18 +126,18 @@ class SaasUserSourceTest {
         var source = new SaasUserSource() {
             @Override protected Mono<PagerResult<org.jetlinks.sdk.server.auth.UserInfo>> authorizedPage(QueryParamEntity query) {
                 @SuppressWarnings("unchecked") var ids = (List<String>)query.getTerms().get(0).getValue();
-                assertFalse(ids.isEmpty()); assertTrue(ids.size() <= 200);
+                assertFalse(ids.isEmpty()); assertTrue(ids.size() <= 1000);
                 requested.addAll(ids); batches.add(ids.size());
                 List<org.jetlinks.sdk.server.auth.UserInfo> rows = ids.stream()
                     .map(id -> info(id)).toList();
                 return Mono.just(PagerResult.of(rows.size(), rows, query));
             }
         };
-        var ids = java.util.stream.IntStream.range(0, 450).mapToObj(i -> "candidate-" + i).toList();
+        var ids = java.util.stream.IntStream.range(0, 2450).mapToObj(i -> "candidate-" + i).toList();
         var duplicates = new java.util.ArrayList<>(ids); duplicates.add(ids.get(0));
         StepVerifier.create(source.authorizedIds(duplicates).collectList())
             .assertNext(result -> assertEquals(ids, result)).verifyComplete();
-        assertEquals(ids, requested); assertEquals(java.util.List.of(200, 200, 50), batches);
+        assertEquals(ids, requested); assertEquals(java.util.List.of(1000, 1000, 450), batches);
         StepVerifier.create(source.authorizedIds(java.util.List.of())).verifyComplete();
         assertEquals(3, batches.size());
         var invalid = new SaasUserSource() {
@@ -139,6 +147,40 @@ class SaasUserSourceTest {
         };
         StepVerifier.create(invalid.authorizedIds(List.of("allowed")))
                 .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+    }
+
+    @Test
+    void authorizedQueriesOverlapFourBatchesWithoutLosingScopeOrReturningHiddenUsers() {
+        var active = new java.util.concurrent.atomic.AtomicInteger();
+        var peak = new java.util.concurrent.atomic.AtomicInteger();
+        var candidates = java.util.stream.IntStream.range(0, 8000)
+                .mapToObj(i -> "candidate-" + i).toList();
+        var expected = java.util.stream.IntStream.range(0, 8000).filter(i -> i % 2 == 0)
+                .mapToObj(i -> "candidate-" + i).toList();
+        var allowed = new java.util.HashSet<>(expected);
+        var source = new SaasUserSource() {
+            @Override protected Mono<PagerResult<org.jetlinks.sdk.server.auth.UserInfo>> authorizedPage(QueryParamEntity query) {
+                return Mono.deferContextual(context -> {
+                    assertEquals("caller-scope", context.get("scope-marker"));
+                    @SuppressWarnings("unchecked")
+                    var ids = (List<String>) query.getTerms().get(0).getValue();
+                    var rows = ids.stream().filter(allowed::contains).map(SaasUserSourceTest::info).toList();
+                    peak.accumulateAndGet(active.incrementAndGet(), Math::max);
+                    return Mono.delay(java.time.Duration.ofSeconds(1))
+                            .map(ignored -> PagerResult.of(rows.size(), rows, query))
+                            .doOnSuccess(ignored -> active.decrementAndGet());
+                });
+            }
+        };
+        StepVerifier.withVirtualTime(() -> source.authorizedIds(candidates).collectList()
+                        .contextWrite(context -> context.put("scope-marker", "caller-scope")))
+                .expectSubscription()
+                .expectNoEvent(java.time.Duration.ofMillis(1999))
+                .thenAwait(java.time.Duration.ofMillis(1))
+                .assertNext(result -> assertEquals(expected, result))
+                .verifyComplete();
+        assertEquals(4, peak.get());
+        assertEquals(0, active.get());
     }
 
     private static List<org.hswebframework.ezorm.core.param.Term> flatten(List<org.hswebframework.ezorm.core.param.Term> terms) {

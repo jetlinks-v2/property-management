@@ -26,6 +26,9 @@ public class PatrolConfigDeletionService {
     private final org.hswebframework.ezorm.rdb.mapping.ReactiveRepository<org.jetlinks.pro.patrol.entity.PatrolPointCategoryEntity, String> pointCategories;
     private final PatrolScope scope;
     private final TransactionalOperator transaction;
+    private final PatrolItemCategoryService itemCategories;
+    private final PatrolItemService items;
+    private final PatrolSchemeService schemes;
 
     public Mono<Void> delete(PatrolAssetType type, String id) {
         PatrolRemovableConfigService<?> service = switch (type) {
@@ -33,6 +36,9 @@ public class PatrolConfigDeletionService {
             case patrolStandard -> standards;
             case patrolWarning -> warnings;
             case patrolCategory -> categories;
+            case patrolItemCategory -> itemCategories;
+            case patrolItem -> items;
+            case patrolScheme -> schemes;
             default -> throw new IllegalArgumentException("Unsupported removable configuration");
         };
         return AssetsHolder.assertPermission(type, id, CrudAssetPermission.delete)
@@ -54,7 +60,17 @@ public class PatrolConfigDeletionService {
     }
 
     private Mono<Void> assertUnreferenced(PatrolAssetType type, String id, String key) {
-        if (type == PatrolAssetType.patrolWarning) return Mono.empty();
+        // 题目已经复制进方案，删除题库行不会改动任何方案或历史快照。
+        if (type == PatrolAssetType.patrolWarning || type == PatrolAssetType.patrolItem) return Mono.empty();
+        if (type == PatrolAssetType.patrolItemCategory) {
+            return itemCategories.createQuery().where("parentId", id).and("scopeKey", key)
+                    .select("id").fetchOne().hasElement()
+                    .flatMap(children -> children
+                            ? Mono.error(new BusinessException("error.patrol.category.has_children", 409))
+                            : Mono.empty())
+                    .then(items.createQuery().where("categoryId", id).and("scopeKey", key).select("id").fetchOne())
+                    .flatMap(item -> Mono.<Void>error(new BusinessException("error.patrol.item_category.referenced", 409))).then();
+        }
         if (type == PatrolAssetType.patrolCategory) {
             // 引用完整性覆盖不可见和已停用关系；只返回通用提示，不泄露关联内容。
             return categories.createQuery().where("parentId", id).and("scopeKey", key).select("id").fetchOne().hasElement()
@@ -69,7 +85,13 @@ public class PatrolConfigDeletionService {
                             ? Mono.error(new BusinessException("error.patrol.category.referenced", 409)) : Mono.empty());
         }
         // 停用的岗位关系仍保留引用；不通过删除配置顺手清理关系或改写历史。
-        return plans.createQuery().where(type == PatrolAssetType.patrolLevel ? "levelId" : "standardId", id)
+        String keyProperty = switch (type) {
+            case patrolLevel -> "levelId";
+            case patrolStandard -> "standardId";
+            case patrolScheme -> "schemeId";
+            default -> throw new IllegalArgumentException("Unsupported reference type");
+        };
+        return plans.createQuery().where(keyProperty, id)
                 .and("scopeKey", key).select("id").fetchOne()
                 .flatMap(plan -> Mono.<Void>error(new BusinessException("error.patrol.config.referenced"))).then();
     }

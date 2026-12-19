@@ -16,10 +16,20 @@ public final class PatrolOverview {
     /** 日期为规则归属日；项目仅收窄 AssetsHolder 已授权范围。 */
     public record Range(@NotNull LocalDate from, @NotNull LocalDate to,
                         @Size(max = 100) List<String> categoryIds, @Size(max = 100) List<String> levelIds,
-                        @Size(max = 64) String projectId) {}
+                        @Size(max = 64) String projectId, @Size(max = 100) List<String> schemeIds) {
+        public Range(LocalDate from, LocalDate to, List<String> categoryIds, List<String> levelIds, String projectId) {
+            this(from, to, categoryIds, levelIds, projectId, null);
+        }
+    }
     public enum Metric { all, completed, finished, due, overdue, notDue, missed, absent, anomaly, pending, ongoing }
     public record Drill(@NotNull @Valid Range range, @NotNull Metric metric,
-                        @Min(0) int pageIndex, @Min(1) @Max(100) int pageSize) {}
+                        @Min(0) int pageIndex, @Min(1) @Max(100) int pageSize, @Size(max = 64) String pointId) {
+        public Drill(Range range, Metric metric, int pageIndex, int pageSize) {
+            this(range, metric, pageIndex, pageSize, null);
+        }
+    }
+    public record AnomalyDrill(@NotNull @Valid Range range, Boolean transferred,
+                               @Min(0) int pageIndex, @Min(1) @Max(100) int pageSize) {}
     public record DetailRequest(@NotNull @Valid Range range, @NotBlank @Size(max = 64) String pointId) {}
 
     /** completed 含审核补计；executed 是实际打卡，credited 单列；后三种次数始终可对账至 expected。 */
@@ -43,12 +53,20 @@ public final class PatrolOverview {
     public record Day(String date, Counts counts) {}
     public record Person(String userId, String userName, long executionCount, long abnormalCount,
                          long pointCount, long lastTime) {}
+    public record AnomalyCounts(long pending, long transferred) {}
+    public record PointCoverage(long expected, long covered, long assessed, long qualified) {}
+    public record PointRanking(String projectId, String projectName, String pointId, String pointName,
+                               long dueExpected, long dueCompleted) {
+        @com.fasterxml.jackson.annotation.JsonProperty
+        public Double rate() { return Counts.percent(dueCompleted, dueExpected); }
+    }
     /** 一个项目、点位和归属日的履行单元；groupIds 保留生成时的真实标识，不能代替物理时段 ID。 */
     public record PointDay(String id, String projectId, String projectName, String pointId, String pointName,
                            String date, List<String> categoryNames, List<String> levelNames, List<String> groupIds,
                            String state, Counts counts) {}
     public record Report(@JsonFormat(shape = JsonFormat.Shape.STRING) LocalDate from,
                          @JsonFormat(shape = JsonFormat.Shape.STRING) LocalDate to, long generatedAt, Counts total,
-                         List<Project> projects, List<Day> days, List<Person> people) {}
+                         List<Project> projects, List<Day> days, List<Person> people,
+                         PointCoverage pointCoverage, List<PointRanking> pointRanking, AnomalyCounts anomalies) {}
     public record Detail(List<PatrolTaskEntity> periods, List<PatrolExecutionEntity> executions) {}
 }

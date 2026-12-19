@@ -4,6 +4,7 @@ import lombok.AllArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
+import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.ReactiveAuthenticationHolder;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
@@ -55,6 +56,33 @@ public class PatrolMissedService {
                 .flatMapMany(tasks::query).take(LIMIT + 1L).collectList()
                 .flatMap(rows -> materialize(rows).then(readItems(query)))
                 .as(MonoTracer.create("/patrol/missed/group"));
+    }
+
+    /** 集中审核只读取已申报记录，不为列表查询生成漏检明细。 */
+    public Mono<PagerResult<PatrolMissedItemEntity>> reviewPage(QueryParamEntity request) {
+        var query = request.clone();
+        query.setPaging(true);
+        query.setPageIndex(Math.max(0, query.getPageIndex()));
+        query.setPageSize(Math.max(1, Math.min(100, query.getPageSize())));
+        query.toNestQuery().in("status", List.of(Status.pending.name(), Status.approved.name(), Status.rejected.name()));
+        return AssetsHolder.injectQueryParam(query, PatrolAssetType.patrolPlan, "planId")
+                .flatMap(authorized -> reviewQuery(authorized)
+                        .orderByDesc(PatrolMissedItemEntity::getApplyTime)
+                        .orderByAsc(PatrolMissedItemEntity::getId)
+                        .fetchPaged());
+    }
+
+    private QueryHelper.SortSpec<PatrolMissedItemEntity> reviewQuery(QueryParamEntity query) {
+        return helper.select(PatrolMissedItemEntity.class).all(PatrolMissedItemEntity.class)
+                .as(PatrolTaskEntity::getProjectName, PatrolMissedItemEntity::setProjectName)
+                .as(PatrolTaskEntity::getBelongDate, PatrolMissedItemEntity::setBelongDate)
+                .as(PatrolTaskEntity::getPointName, PatrolMissedItemEntity::setPointName)
+                .as(PatrolTaskEntity::getRoleName, PatrolMissedItemEntity::setRoleName)
+                .as(PatrolTaskEntity::getStartTime, PatrolMissedItemEntity::setPeriodStartTime)
+                .as(PatrolTaskEntity::getEndTime, PatrolMissedItemEntity::setPeriodEndTime)
+                .from(PatrolMissedItemEntity.class)
+                .innerJoin(PatrolTaskEntity.class, join -> join.is(PatrolTaskEntity::getId, PatrolMissedItemEntity::getTaskId))
+                .where(query);
     }
 
     /** 手机端仍取当前应用可读计划，仅显示本人岗位或有重叠班次的历史任务。 */

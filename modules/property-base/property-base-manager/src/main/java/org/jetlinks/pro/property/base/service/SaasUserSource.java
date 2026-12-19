@@ -36,6 +36,8 @@ public class SaasUserSource {
     private long pageTimeoutSeconds = 60;
 
     static final int PAGE_SIZE = 200;
+    private static final int AUTHORIZED_BATCH_SIZE = 1000;
+    private static final int AUTHORIZED_QUERY_CONCURRENCY = 4;
 
     public Mono<Map<String, UserDetail>> fetchAll() {
         return Mono.defer(() -> readPage(0, -1, new LinkedHashMap<>()))
@@ -116,10 +118,12 @@ public class SaasUserSource {
     public Flux<String> authorizedIds(List<String> ids) {
         return Flux.fromIterable(ids)
                 .distinct()
-                .buffer(PAGE_SIZE)
-                .concatMap(batch -> {
+                .buffer(AUTHORIZED_BATCH_SIZE)
+                // 权限查询只返回 ID，以千条为批次、限制四批并发，减少大目录的重复权限计算和 RPC。
+                // 保留调用者上下文和输出顺序，各批仍由原 user 命令执行资产权限过滤。
+                .flatMapSequential(batch -> {
                     var query = new QueryParamEntity();
-                    query.setPageSize(PAGE_SIZE);
+                    query.setPageSize(AUTHORIZED_BATCH_SIZE);
                     query.setPageIndex(0);
                     query.setIncludes(Set.of("id"));
                     query.and("id", "in", batch);
@@ -135,19 +139,23 @@ public class SaasUserSource {
                                 }
                                 return Flux.fromIterable(page.getData()).map(UserInfo::getId);
                             });
-                })
+                }, AUTHORIZED_QUERY_CONCURRENCY, 1)
                 .timeout(Duration.ofSeconds(Math.max(10, pageTimeoutSeconds)));
     }
 
-    /** 标准用户分页无需拉取用户详情和组织；查询动作和原 user 资产权限均不降级。 */
+    /** 只需授权 ID，使用标准列表命令避免每批额外 count；查询动作和原 user 资产权限均不降级。 */
     protected Mono<PagerResult<UserInfo>> authorizedPage(QueryParamEntity query) {
-        var command = QueryPagerCommand.of(UserInfo.class);
-        command.withQueryParam(query);
+        var command = QueryListCommand.of(UserInfo.class);
+        command.withQueryParam(query.clone().noPaging());
         return CommandSupportManagerProviders.getCommandSupport("authService:user")
                 .as(CommandSupportManagerProviders.clusterRouter(serverId))
                 .switchIfEmpty(Mono.error(new BusinessException.NoStackTrace(
                         "error.property_user_source_unavailable", 503)))
-                .flatMap(support -> support.execute(command))
+                .flatMap(support -> support.execute(command)
+                        // 候选批次天然有界；多取一条交给上层拒绝越界响应，不能静默截断授权结果。
+                        .take(AUTHORIZED_BATCH_SIZE + 1L)
+                        .collectList()
+                        .map(rows -> PagerResult.of(rows.size(), rows, query)))
                 .timeout(Duration.ofSeconds(Math.max(1, pageTimeoutSeconds)));
     }
 

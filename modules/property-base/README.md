@@ -98,7 +98,7 @@ return CommandSupportManagerProviders
 
 用户管理实现位于 manager 的 `service/*User*`、`entity/PropertyUser*`、`entity/UserSyncStateEntity`、`web/PropertyUserController`，设计以相邻 `../../../设计文档/用户管理设计.md` 为准。SaaS 账号资料只读，物业身份可以同时为客户、员工，也可清空；身份不等于 SaaS 角色或房屋关系。客户身份保留原 `owner` 编码及数据库列，房屋关系中的“业主”性质含义不变。
 
-`/property/user` 提供 `_query`、`_counts`、`{id}`、`_identities`、`{id}/identities`、`_sync`、`_sync/status`，资源 `property-user`，动作 `query/save/sync`。分页及计数先通过平台 `AssetsHolder.injectQueryParam` 生成原 `user/read` 资产条件，按200个候选 ID/批调用既有 `authService:user` 标准分页命令，在 SaaS 原用户及资产绑定库求值后与 `pm_user` 筛选取交集；调用角色需具备 `user:query` 只读动作，缺失按403传播，不能当空目录。不在镜像库执行或查询 Cloud 用户的权限表；保留调用者认证、租户和应用 Scope，权限故障明确传播。详情与标注分别校验 read/save。标注提交完整集合和 version，冲突拒绝覆盖；没有通用账号保存或删除接口。
+`/property/user` 提供 `_query`、`_counts`、`{id}`、`_identities`、`{id}/identities`、`_sync`、`_sync/status`，资源 `property-user`，动作 `query/save/sync`。分页及计数先通过平台 `AssetsHolder.injectQueryParam` 生成原 `user/read` 资产条件，按1000个候选 ID/批、最多四批并发调用既有 `authService:user` 标准列表命令（只返回 ID，不重复计数，同步快照仍每页200条），在 SaaS 原用户及资产绑定库求值后与 `pm_user` 筛选取交集；调用角色需具备 `user:query` 只读动作，缺失按403传播，不能当空目录。不在镜像库执行或查询 Cloud 用户的权限表；保留调用者认证、租户和应用 Scope，权限故障明确传播。详情与标注分别校验 read/save。标注提交完整集合和 version，冲突拒绝覆盖；没有通用账号保存或删除接口。
 
 全量同步通过 `authService:user` 显式 SDK 命令执行，分页暂存、校验和缺失 ID 复核后统一事务落库，保留本地身份、版本和标注审计；异常空来源、分页变化、重复 ID 或复核失败均不提交。SaaS 删除仅逻辑删除，同 ID 恢复保留身份。
 

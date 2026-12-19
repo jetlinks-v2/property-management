@@ -26,6 +26,8 @@ public class PatrolGenerationEntity extends GenericEntity<String> {
     @Transient private String categoryName;
     @Transient private String levelId;
     @Transient private String levelName;
+    @Transient private String schemeId;
+    @Transient private String schemeName;
     /** 当前真实时段进度；不保存第二份可漂移的计数器。 */
     @Transient private int completedCount;
     @Transient private Long lastExecutionTime;

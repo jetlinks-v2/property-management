@@ -16,10 +16,6 @@
             <artifactId>alibabacloud-dysmsapi20170525</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.jetlinks.pro</groupId>
-            <artifactId>notify-core</artifactId>
-        </dependency>
-        <dependency>
             <groupId>org.jetlinks.sdk</groupId>
             <artifactId>jetlinks-sdk-api</artifactId>
         </dependency>

@@ -13,7 +13,9 @@ public record BusinessParameter(String code, String name, String type, boolean r
         if (Boolean.TRUE.equals(standard.getPendingConfirmation())) return false;
         return "ONCE".equals(standard.getSettlementMethod())
                 && ("CUSTOM".equals(standard.getBillingMethod()) || RepairBillingMode.CODES.contains(standard.getBillingMethod()))
-                && variables.stream().anyMatch(v -> "STANDARD_PRICE".equals(v.variableCode()))
+                && (variables.stream().anyMatch(v -> "STANDARD_PRICE".equals(v.variableCode()))
+                    || standard.getMaterialPrice() != null && RepairBillingMode.CODES.contains(standard.getBillingMethod())
+                    && variables.stream().anyMatch(BusinessParameter::isMaterial))
                 && variables.stream().allMatch(v -> PROVIDED.contains(v.variableCode())
                         || "BILLING_PERSON".equals(v.variableCode())
                         || v.getApplicability() == VariableDefinition.Applicability.REPAIR

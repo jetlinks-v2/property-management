@@ -4,7 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.i18n.LocaleUtils;
 import org.jetlinks.core.trace.MonoTracer;
-import org.jetlinks.pro.notify.command.SendUserNotificationCommand;
+import org.jetlinks.pro.property.base.message.PropertyInbox;
 import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 import org.jetlinks.pro.smartpark.repair.entity.RepairNotificationEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairOrderEntity;
@@ -25,11 +25,11 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 事务内生成受限收件人快照，提交后由集群任务投递 Cloud 站内信。
- * 发件行用过程ID和收件人唯一标识；远端命令缺少幂等键，丢失成功应答时按至少一次重试。
+ * 事务内生成受限收件人快照，提交后复核接收人，按过程和接收人幂等写入物业收件箱。
  */
 @Service @Slf4j
 public class RepairNotificationService {
+    private final PropertyInbox inbox;
     private final RepairNotificationStore store;
     private final RepairOrderService orders;
     private final RepairConfigurationService configurations;
@@ -42,7 +42,8 @@ public class RepairNotificationService {
 
     public RepairNotificationService(RepairNotificationStore store,RepairOrderService orders,
         RepairConfigurationService configurations,RepairReviewService reviews,
-        RepairDirectory people,RepairRoleService roles){
+        RepairDirectory people,RepairRoleService roles,PropertyInbox inbox){
+        this.inbox=inbox;
         this.store=store;this.orders=orders;this.configurations=configurations;
         this.reviews=reviews;this.people=people;this.roles=roles;
     }
@@ -80,10 +81,13 @@ public class RepairNotificationService {
                 .map(role->new Target(null,role.toString(),"callback"))
                 .switchIfEmpty(order.getAssignedUserId()==null?Flux.empty():Flux.just(new Target(order.getAssignedUserId(),null,"callback"))) : Flux.empty();
         // 等级、延期、非关和废弃使用已落库的审核角色快照，不从客户端读角色ID。
-        Flux<Target> review=Set.of("finish","delay","changeLevel","close","abandonApply").contains(action)
-            ? reviews.createQuery().where(RepairReviewEntity::getOrderId,order.getId())
-                .and(RepairReviewEntity::getStatus,1).fetch()
-                .map(row->new Target(null,row.getRoleId(),"review")) : Flux.empty();
+        boolean firstFollow="follow".equals(action)&&Objects.equals(process.getBeforeStatus(),7);
+        Flux<Target> review=Flux.empty();
+        if(firstFollow||Set.of("finish","delay","changeLevel","close","abandonApply").contains(action)){
+            var pending=reviews.createQuery().where(RepairReviewEntity::getOrderId,order.getId()).and(RepairReviewEntity::getStatus,1);
+            if(firstFollow)pending.and(RepairReviewEntity::getKind,"levelChange").and(RepairReviewEntity::getApplicantId,process.getActorId());
+            review=pending.fetch().map(row->new Target(null,row.getRoleId(),"review"));
+        }
         // 申请人可能既不是发起人也不是责任人，审批结果仍应回到可信申请快照中的员工。
         Object reviewId=process.getDetails()==null?null:process.getDetails().get("reviewId");
         Flux<Target> applicant="review".equals(action)&&reviewId!=null
@@ -132,7 +136,7 @@ public class RepairNotificationService {
         return orders.findById(entry.getOrderId())
             .filter(order->sameScope(entry.getTenantId(),entry.getApplicationId(),order))
             .filterWhen(order->allowed(entry.getUserId(),entry.getRoleId(),entry.getRequiredAction(),order,context(order)))
-            .flatMap(order->command(entry).execute().timeout(Duration.ofSeconds(20))
+            .flatMap(order->inbox.send(command(entry, order.getBusinessProjectId()),entry.getUserId()).timeout(Duration.ofSeconds(20))
                 .then(store.createUpdate().set(RepairNotificationEntity::getState,"sent")
                     .set(RepairNotificationEntity::getSentTime,System.currentTimeMillis())
                     .where(RepairNotificationEntity::getId,entry.getId()).execute())
@@ -167,23 +171,25 @@ public class RepairNotificationService {
         entry.setApplicationId(order.getApplicationId());entry.setUserId(recipient.userId());
         entry.setRoleId(recipient.roleId());entry.setRequiredAction(recipient.action());entry.setAction(process.getAction());
         entry.setState("pending");entry.setAttempts(0);entry.setCreateTime(process.getCreateTime());entry.setNextAttemptTime(process.getCreateTime());
-        String actionText=LocaleUtils.resolveMessage("message.repair.notice."+process.getAction(),locale,process.getAction());
+        String noticeAction="follow".equals(process.getAction())&&"review".equals(recipient.action())?"changeLevel":process.getAction();
+        String actionText=LocaleUtils.resolveMessage("message.repair.notice."+noticeAction,locale,noticeAction);
         entry.setMessage(LocaleUtils.resolveMessage("message.repair.notice.content",locale,"[{0}]工单{1}：{2}",order.getBusinessProjectName(),order.getNumber(),actionText));
         entry.setDetail(Map.of("orderId",order.getId(),"number",order.getNumber(),"applicationId",order.getApplicationId(),
             "businessProjectId",order.getBusinessProjectId(),"action",process.getAction(),"status",order.getStatus(),"locale",locale.toLanguageTag()));
         return entry;
     }
 
-    /** 唯一远程边界：固定站内通道及可信目标用户，事件ID用于定位，不用客户端任意收件人。 */
-    static SendUserNotificationCommand command(RepairNotificationEntity entry){
+    static PropertyInbox.Letter command(RepairNotificationEntity entry, String projectId){
         // 已发布的旧发件记录没有语言快照，保留原来的语言解析；新记录的标题与正文使用同一语言。
         Object language=entry.getDetail()==null?null:entry.getDetail().get("locale");
         Locale locale=language instanceof String tag&&!tag.isBlank()?Locale.forLanguageTag(tag):LocaleUtils.current();
-        return new SendUserNotificationCommand().withUserId(entry.getUserId()).withChannelProvider("inside-mail")
-            .withTopicProvider(RepairNotifySubscriberProvider.ID).withTopicName(LocaleUtils.resolveMessage("message.repair.notifications",locale,"报事报修通知"))
-            .withSubscribeId(RepairNotifySubscriberProvider.ID).withCode(entry.getAction())
-            .withDataId(entry.getProcessId()).withNotifyTime(entry.getCreateTime())
-            .withMessage(entry.getMessage()).withDetail(entry.getDetail());
+        String category = "timeout".equals(entry.getAction()) || "urge".equals(entry.getAction()) ? "alert"
+            : "query".equals(entry.getRequiredAction()) && !Set.of("dispatch","transfer","sign").contains(entry.getAction()) ? "notice" : "todo";
+        return new PropertyInbox.Letter(
+            new PropertyInbox.Scope(entry.getTenantId(),entry.getApplicationId(),projectId),
+            "employee","repair",category,entry.getProcessId(),
+            LocaleUtils.resolveMessage("message.repair.notifications",locale,"报事报修通知"),
+            entry.getMessage(),"repair_order",entry.getOrderId(),null,null,entry.getCreateTime());
     }
 
     record Target(String userId,String roleId,String action){}

@@ -10,18 +10,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class RepairNotificationContractTest {
     @Test void commandTargetsOnlyTheAuthorizedEmployeeAndInsideMail(){
         var entry=RepairNotificationService.entry(process(),order(),new RepairNotificationService.Recipient("worker","repair-role","accept"),Locale.SIMPLIFIED_CHINESE);
-        var command=RepairNotificationService.command(entry);
-        assertEquals(java.util.List.of("worker"),command.getUserIds());
-        assertEquals(java.util.List.of("inside-mail"),command.getChannelProviders());
-        assertEquals("smart-park-repair",command.getTopicProvider());
-        assertEquals("process",command.getDataId());
-        assertEquals("dispatch",command.getCode());
-        assertEquals(1234L,command.getNotifyTime());
+        var command=RepairNotificationService.command(entry,"project");
+        assertEquals("worker",entry.getUserId());
+        assertEquals("employee",command.receiverType());
+        assertEquals("repair",command.module());
+        assertEquals("process",command.eventId());
+        assertEquals("order",command.businessId());
+        assertEquals(1234L,command.createTime());
         assertFalse(entry.getDetail().containsKey("contactPhone"));
         assertFalse(entry.getDetail().containsKey("attachmentIds"));
         assertEquals("order",entry.getDetail().get("orderId"));
         assertEquals("application",entry.getDetail().get("applicationId"));
-        assertFalse(command.getMessage().contains("13900000000"));
+        assertFalse(command.content().contains("13900000000"));
     }
     @Test void duplicateProcessAndRecipientHaveTheSameQueueIdButDifferentRecipientsDoNot(){
         var person=new RepairNotificationService.Recipient("worker",null,"query");

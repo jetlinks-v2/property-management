@@ -18,6 +18,27 @@ public final class ProjectFeeDefaults {
         return PRICES.stream().anyMatch(price -> price.matches(row));
     }
 
+    private static final String HOURLY_MATERIAL = "10.00";
+
+    public static boolean builtinRepair(StandardEntity row) {
+        return row.getProjectId() != null && row.getId() != null && PRICES.stream()
+                .anyMatch(price -> "REPAIR_SERVICE".equals(price.subject()) && price.matches(row));
+    }
+
+    /** 旧项目保留已核定的金额及核价状态，仅在读取当前标准时转换，历史账单快照不变。 */
+    public static void resolveRepair(StandardEntity row) {
+        if (row.getMaterialPrice() != null || row.getBillingMethod() == null || !RepairBillingMode.CODES.contains(row.getBillingMethod())
+                || !builtinRepair(row)) return;
+        var mode = RepairBillingMode.valueOf(row.getBillingMethod());
+        boolean hourly = mode == RepairBillingMode.REPAIR_HOURLY;
+        row.setMaterialPrice(hourly ? new java.math.BigDecimal(HOURLY_MATERIAL) : row.getPrice());
+        if (!hourly) row.setPrice(java.math.BigDecimal.ZERO);
+        var formula = mode.configuredFormula();
+        row.setFormulaExpression(formula.formulaExpression());
+        row.setFormulaDisplay(formula.formulaDisplay());
+        row.setVariablesSnapshotJson(StandardSnapshots.variables(formula.variablesSnapshot()));
+    }
+
     record Item(String directory, String key, String name, String type) {}
     record Price(String subject, String method, String name, String price, String unit, String expression) {
         String idFor(String project) {
@@ -86,6 +107,11 @@ public final class ProjectFeeDefaults {
         input.setBillingMethod(price.method());
         input.setBillingUnit(price.unit());
         input.setPrice(price.price());
+        if ("REPAIR_SERVICE".equals(price.subject())) {
+            boolean hourly = "REPAIR_HOURLY".equals(price.method());
+            input.setMaterialPrice(hourly ? HOURLY_MATERIAL : price.price());
+            if (!hourly) input.setPrice(null);
+        }
         input.setChargeRoundType(2);
         input.setMantissa(0);
         input.setSettlementMethod("MONTHLY");

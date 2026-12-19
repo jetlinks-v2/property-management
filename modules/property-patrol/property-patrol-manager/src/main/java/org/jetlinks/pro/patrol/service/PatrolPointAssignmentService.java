@@ -25,6 +25,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** 角色可单独指派，也可连同规则一次保存；选中点位在同一事务中替换，不改写任务快照。 */
@@ -36,12 +37,18 @@ public class PatrolPointAssignmentService {
     private final PatrolConfigurationValidator validator;
     private final PatrolScope scope;
     private final TransactionalOperator transaction;
+    private final PatrolSchemeService schemes;
 
-    public record Rule(String roleId, String levelId, String standardId) {
+    public record Rule(String roleId, String levelId, String standardId, String schemeId) {
+        public Rule(String roleId, String levelId, String standardId) {
+            this(roleId, levelId, standardId, null);
+        }
+
         public Rule {
             roleId = roleId == null ? "" : roleId.trim();
             levelId = levelId == null || levelId.isBlank() ? null : levelId.trim();
             standardId = standardId == null || standardId.isBlank() ? null : standardId.trim();
+            schemeId = schemeId == null || schemeId.isBlank() ? null : schemeId.trim();
         }
     }
     public record Detail(String pointId, String categoryId, List<PatrolPlanEntity> assignments) {}
@@ -59,8 +66,8 @@ public class PatrolPointAssignmentService {
             return AssetsHolder.injectQueryParam(query, PatrolAssetType.patrolPlan, "id")
                     .flatMapMany(plans::query).take(10001).collectList().flatMap(rows -> {
                         if (rows.size() > 10000) return Mono.error(new BusinessException("error.patrol.assignment.limit"));
-                        return Mono.just(pointIds.stream().map(id -> new Detail(id, null,
-                                rows.stream().filter(row -> id.equals(row.getPointId())).toList())).toList());
+                        return fillSchemes(rows).map(selected -> pointIds.stream().map(id -> new Detail(id, null,
+                                selected.stream().filter(row -> id.equals(row.getPointId())).toList())).toList());
                     });
         });
     }
@@ -80,9 +87,24 @@ public class PatrolPointAssignmentService {
                     return load(selected, selection)
                             .map(rows -> rows.stream().filter(PatrolPlanEntity::isEnabled).toList())
                             .flatMap(rows -> authorizePlans(rows, CrudAssetPermission.read).thenReturn(rows))
+                            .flatMap(this::fillSchemes)
                             .map(rows -> pointIds.stream().map(id -> new Detail(id, selection.get(id),
                                     rows.stream().filter(row -> id.equals(row.getPointId())).toList())).toList());
                 }));
+    }
+
+    private Mono<List<PatrolPlanEntity>> fillSchemes(List<PatrolPlanEntity> rows) {
+        // 只有可读的方案才展示名称；指派可见不自动授予配置资产读取权限。
+        return Flux.fromIterable(rows).filter(row -> row.getSchemeId() != null)
+                .map(PatrolPlanEntity::getSchemeId).distinct().buffer(200)
+                .concatMap(ids -> AssetsHolder.filterAssets(schemes.findById(ids), PatrolAssetType.patrolScheme,
+                        org.jetlinks.pro.patrol.entity.PatrolSchemeEntity::getId, CrudAssetPermission.read))
+                .collectMap(org.jetlinks.pro.patrol.entity.PatrolSchemeEntity::getId,
+                        org.jetlinks.pro.patrol.entity.PatrolSchemeEntity::getName)
+                .map(names -> {
+                    rows.forEach(row -> { if (row.getSchemeId() != null) row.setSchemeName(names.get(row.getSchemeId())); });
+                    return rows;
+                });
     }
 
     public Mono<Void> assign(List<String> pointIds, List<String> roleIds) {
@@ -103,7 +125,9 @@ public class PatrolPointAssignmentService {
 
     /** 同时替换角色及规则，不要求预先保存角色；复用原有资产校验、点位锁和事务。 */
     public Mono<Void> configureAll(List<String> pointIds, List<Rule> rules, String categoryId) {
-        if (rules.stream().anyMatch(rule -> (rule.levelId() == null) != (rule.standardId() == null)))
+        if (rules.stream().anyMatch(rule -> rule.schemeId() == null
+                ? (rule.levelId() == null) != (rule.standardId() == null)
+                : rule.levelId() != null || rule.standardId() != null))
             return Mono.error(new BusinessException("error.patrol.assignment.incomplete", 400));
         return replace(pointIds, rules.stream().map(Rule::roleId).toList(), rules, categoryId, false);
     }
@@ -203,6 +227,7 @@ public class PatrolPointAssignmentService {
                                                 List<String> roleIds, List<Rule> rules, String userId, String userName, long now,
                                                 boolean requireAssignedRoles) {
         List<PatrolPlanEntity> replacements = new ArrayList<>();
+        Set<String> unchangedSchemes = new HashSet<>();
         Map<String, PatrolPlanEntity> current = new HashMap<>();
         for (var row : existing) {
             String key = row.getPointId() + "|" + row.getRoleId();
@@ -228,11 +253,15 @@ public class PatrolPointAssignmentService {
                     row.setPointId(point.getId()); row.setRoleId(roleIds.get(i));
                     row.setCreatorId(userId); row.setCreatorName(userName); row.setCreateTime(now); row.setExtensions(new HashMap<>());
                 }
+                if (old != null && old.isEnabled() && old.getSchemeId() != null
+                        && (rules == null || old.getSchemeId().equals(rules.get(i).schemeId())))
+                    unchangedSchemes.add(row.getId());
                 row.setCategoryId(selection.get(point.getId()));
                 row.setName(point.getName()); row.setEnabled(true); row.setSortIndex(i);
                 row.setModifierId(userId); row.setModifierName(userName); row.setModifyTime(now);
                 if (rules != null) {
                     row.setLevelId(rules.get(i).levelId()); row.setStandardId(rules.get(i).standardId());
+                    row.setSchemeId(rules.get(i).schemeId());
                     // 当前规则由等级重新解析；两项都清空时停止后续任务生成，历史快照保留。
                     row.setRule(null);
                     row.setEffectiveFrom(null); row.setEffectiveTo(null);
@@ -241,7 +270,9 @@ public class PatrolPointAssignmentService {
             }
         }
         // 引用资产及同应用关系统一交给已有校验 owner；全部校验完成才写入任何计划。
-        return Flux.fromIterable(replacements).concatMap(validator::validate).then(Mono.just(replacements));
+        return Flux.fromIterable(replacements)
+                .concatMap(row -> validator.validateAssignment(row, unchangedSchemes.contains(row.getId())))
+                .then(Mono.just(replacements));
     }
 
     private Mono<Void> persist(List<PatrolPlanEntity> existing, List<PatrolPlanEntity> rows, String userId, String userName, long now, boolean clearDates) {
@@ -264,7 +295,11 @@ public class PatrolPointAssignmentService {
         Mono<Void> clearRules = !clearDates || clearedIds.isEmpty() ? Mono.empty() : plans.createUpdate()
                 .setNull(PatrolPlanEntity::getLevelId).setNull(PatrolPlanEntity::getStandardId)
                 .setNull(PatrolPlanEntity::getRule).in(PatrolPlanEntity::getId, clearedIds).execute().then();
-        return disable.then(update).then(clear).then(clearRules)
+        var clearedSchemes = retained.stream().filter(row -> row.getSchemeId() == null)
+                .map(PatrolPlanEntity::getId).toList();
+        Mono<Void> clearSchemes = !clearDates || clearedSchemes.isEmpty() ? Mono.empty() : plans.createUpdate()
+                .setNull(PatrolPlanEntity::getSchemeId).in(PatrolPlanEntity::getId, clearedSchemes).execute().then();
+        return disable.then(update).then(clear).then(clearRules).then(clearSchemes)
                 .then(added.isEmpty() ? Mono.empty() : plans.insertBatch(Mono.just(added)).then())
                 .thenMany(AssetsHolder.bindAssets(Flux.fromIterable(added), PatrolAssetType.patrolPlan, PatrolConfigEntity::getId))
                 .then();

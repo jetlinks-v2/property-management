@@ -1,33 +1,27 @@
 package org.jetlinks.pro.property.decoration.integration;
 
-import org.jetlinks.pro.command.CommandServices;
-import org.jetlinks.pro.notify.command.NotifyCommandSupportTypes;
-import org.jetlinks.pro.notify.command.SendUserNotificationCommand;
+import lombok.RequiredArgsConstructor;
+import org.jetlinks.pro.property.base.message.PropertyInbox;
 import org.jetlinks.pro.property.decoration.entity.DecorationNotificationEntity;
-import org.jetlinks.sdk.server.SdkServices;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-/** 复用公共站内信命令；收件人和跳转目标只取装修已提交快照，不接受客户端覆盖。 */
+/** 只使用装修模块复核后的接收人和业务快照。 */
 @Component
+@RequiredArgsConstructor
 public class DecorationInsideMailSender {
+    private final PropertyInbox inbox;
+
     public Mono<Void> send(DecorationNotificationEntity notice) {
-        var command=command(notice);
-        // 缺少命令提供方不是发送成功；保留发件项供恢复后重试。
-        return CommandServices.getReactive(SdkServices.notifyService,NotifyCommandSupportTypes.notification)
-            .filterWhen(support->support.commandIsSupported(command).defaultIfEmpty(false))
-            .switchIfEmpty(Mono.error(new IllegalStateException("Decoration inside-mail provider unavailable")))
-            .flatMap(support->support.execute(command));
+        return inbox.send(command(notice), notice.getUserId()).then();
     }
-    public static SendUserNotificationCommand command(DecorationNotificationEntity notice) {
-        var detail=new java.util.HashMap<String,Object>();
-        detail.put("decorationId",notice.getDecorationId());detail.put("applicationId",notice.getApplicationId());
-        detail.put("step",notice.getStep());detail.put("url",notice.getDetailUrl());
-        if(notice.getTaskId()!=null)detail.put("taskId",notice.getTaskId());
-        if(notice.getRecipientSide()!=null)detail.put("side",notice.getRecipientSide());
-        return new SendUserNotificationCommand().withUserId(notice.getUserId()).withChannelProvider("inside-mail")
-            .withTopicProvider("property-decoration").withTopicName(notice.getTitle()).withSubscribeId("property-decoration")
-            .withCode(notice.getEvent()).withDataId(notice.getId()).withNotifyTime(notice.getCreateTime())
-            .withMessage(notice.getMessage()).withDetail(detail);
+
+    public static PropertyInbox.Letter command(DecorationNotificationEntity notice) {
+        boolean staff = "staff".equals(notice.getRecipientSide());
+        return new PropertyInbox.Letter(
+                new PropertyInbox.Scope(notice.getTenantId(), notice.getApplicationId(), notice.getProjectId()),
+                staff ? "employee" : "owner", "decoration", staff ? "todo" : "notice", notice.getId(),
+                notice.getTitle(), notice.getMessage(), staff ? "decoration_task" : "decoration",
+                staff ? notice.getTaskId() : notice.getDecorationId(), null, null, notice.getCreateTime());
     }
 }

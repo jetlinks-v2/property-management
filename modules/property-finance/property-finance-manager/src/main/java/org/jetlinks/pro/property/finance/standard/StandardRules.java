@@ -35,7 +35,7 @@ public final class StandardRules {
     public static StandardEntity validate(StandardInput input) {
         if (input == null) throw error("standard_invalid", 400);
         var next = new StandardEntity();
-        BeanUtils.copyProperties(input, next, "price", "rateAmount", "version", "standardCode");
+        BeanUtils.copyProperties(input, next, "price", "materialPrice", "rateAmount", "version", "standardCode");
         next.setStandardName(text(input.getStandardName(), 30, true));
         next.setNameKey(next.getStandardName().toLowerCase(Locale.ROOT));
         next.setSubjectId(text(input.getSubjectId(), 64, true));
@@ -56,7 +56,10 @@ public final class StandardRules {
         if (!parking && !repair && "ONCE".equals(next.getSettlementMethod())
                 && Objects.toString(input.getFormulaExpression(), "").replaceAll("\\s+", "").contains("${PERIOD_MONTHS}"))
             throw error("standard_once_months_invalid", 400);
-        next.setPrice("SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
+        boolean materialOnly = repair && !"REPAIR_HOURLY".equals(next.getBillingMethod()) && input.getMaterialPrice() != null;
+        if (repair && input.getMaterialPrice() != null)
+            next.setMaterialPrice(decimal(input.getMaterialPrice(), materialOnly));
+        next.setPrice(materialOnly || "SHARED_TOTAL".equals(next.getBillingMethod()) ? BigDecimal.ZERO
                 : decimal(input.getPrice(), repair || parking || SharedChargeMode.CODES.contains(next.getBillingMethod())));
         if (parking && next.getPrice().compareTo(new BigDecimal("99999999")) > 0)
             throw error("standard_invalid_amount", 400);
@@ -139,7 +142,10 @@ public final class StandardRules {
                                     List<VariableDefinition> definitions) {
         String method = next.getBillingMethod();
         FormulaResult result;
-        if (RepairBillingMode.CODES.contains(method)) result = RepairBillingMode.valueOf(method).formula();
+        if (RepairBillingMode.CODES.contains(method)) {
+            var mode = RepairBillingMode.valueOf(method);
+            result = next.getMaterialPrice() == null ? mode.formula() : mode.configuredFormula();
+        }
         else if (ParkingBillingMode.CODES.contains(method)) result = ParkingBillingMode.valueOf(method).formula();
         else if (SharedChargeMode.CODES.contains(method)) result = SharedChargeMode.valueOf(method).formula();
         else result = formula(parser, input.getFormulaExpression(), input.getFormulaDisplay(), definitions);

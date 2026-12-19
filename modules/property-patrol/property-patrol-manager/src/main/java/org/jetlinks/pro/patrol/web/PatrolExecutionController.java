@@ -73,7 +73,8 @@ public class PatrolExecutionController
             @Size(max = 1000) String remark,
             @Positive Long collectedTime,
             PatrolExecutionEntity.NetworkStatus networkStatus,
-            @Valid org.jetlinks.pro.patrol.entity.PatrolLocation.Evidence location) {}
+            @Valid org.jetlinks.pro.patrol.entity.PatrolLocation.Evidence location,
+            @Size(max = 3) List<@NotBlank @Size(max = 64) String> evidenceAttachmentIds) {}
 
     @PostMapping
     @ResourceAction(id = "submit", name = "提交巡更结果")
@@ -85,6 +86,6 @@ public class PatrolExecutionController
                         request.answers(),
                         request.remark(),
                         request.collectedTime(),
-                        request.networkStatus(), request.location()));
+                        request.networkStatus(), request.location(), request.evidenceAttachmentIds()));
     }
 }

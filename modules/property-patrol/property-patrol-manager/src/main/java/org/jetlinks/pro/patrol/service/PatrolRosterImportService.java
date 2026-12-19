@@ -4,13 +4,13 @@ import lombok.AllArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.ReactiveAuthenticationHolder;
-import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.patrol.asset.PatrolAssetType;
 import org.jetlinks.pro.patrol.entity.*;
+import org.jetlinks.pro.patrol.integration.PatrolProjectContext;
 import org.jetlinks.pro.patrol.integration.PatrolScope;
 import org.jetlinks.pro.patrol.integration.SaasPersonDirectory;
 import org.springframework.stereotype.Service;
@@ -27,7 +27,6 @@ import java.util.*;
 @AllArgsConstructor
 public class PatrolRosterImportService {
     private final PatrolRosterService rosters;
-    private final PatrolRoleService roles;
     private final PatrolConfigurationValidator validator;
     private final SaasPersonDirectory people;
     private final PatrolScope scope;
@@ -35,22 +34,20 @@ public class PatrolRosterImportService {
     private final TransactionalOperator transaction;
 
     public Mono<byte[]> template(YearMonth month) {
-        var query = QueryParamEntity.newQuery().getParam();
-        query.setPaging(false);
-        return roles.query(query).take(PatrolRosterWorkbook.MAX_ROWS + 1L).collectList()
-                .flatMap(rows -> {
-                    if (rows.size() > PatrolRosterWorkbook.MAX_ROWS) return Mono.error(PatrolRosterWorkbook.invalid());
-                    return templatePeople().flatMap(names -> {
-                        // 应用角色可含其他项目员工或业主；模板仅列出本项目有权使用的有效员工。
-                        rows.forEach(role -> role.setUserIds(role.getUserIds().stream().filter(names::containsKey).toList()));
-                        return Mono.fromCallable(() -> PatrolRosterWorkbook.template(month, rows, names))
-                                .subscribeOn(Schedulers.boundedElastic());
-                    });
-                });
+        return projectId().then(projectPeople())
+                .flatMap(directory -> Mono.fromCallable(() -> PatrolRosterWorkbook.template(month, directory.values().stream()
+                                .map(SaasPersonDirectory.Person::name)
+                                .filter(name -> name != null && !name.isBlank())
+                                .sorted().toList()))
+                        .subscribeOn(Schedulers.boundedElastic()));
     }
 
-    /** 模板包括当前项目有权使用的全部有效员工；未加入任何巡更角色也可以排班。 */
-    private Mono<Map<String, String>> templatePeople() {
+    private Mono<String> projectId() {
+        return PatrolProjectContext.current().map(context -> context.projectForWrite(null));
+    }
+
+    /** 共用受当前项目、应用及用户资产权限约束的员工目录。 */
+    private Mono<Map<String, SaasPersonDirectory.Person>> projectPeople() {
         var first = QueryParamEntity.newQuery().getParam(); first.setPageSize(200);
         return people.query(first).expand(page -> {
             if (page.getTotal() > PatrolRosterWorkbook.MAX_ROWS) return Mono.error(PatrolRosterWorkbook.invalid());
@@ -58,36 +55,38 @@ public class PatrolRosterImportService {
             if ((long) nextIndex * 200 >= page.getTotal()) return Mono.empty();
             var next = first.clone(); next.setPageIndex(nextIndex); return people.query(next);
         }).flatMapIterable(page -> page.getData())
-                .collectMap(SaasPersonDirectory.Person::id, SaasPersonDirectory.Person::name);
+                .collectMap(SaasPersonDirectory.Person::id);
     }
 
     public Mono<Integer> importMonth(YearMonth month, byte[] bytes) {
-        return org.jetlinks.pro.patrol.integration.PatrolProjectContext.current()
-                .map(context -> context.projectForWrite(null))
+        return projectId()
                 .then(Mono.fromCallable(() -> PatrolRosterWorkbook.read(bytes, month)))
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMap(rows -> validateRows(rows).then(replaceMonth(month, rows)))
                 .as(MonoTracer.create("/patrol/rosters/import"));
     }
 
-    private Mono<Map<String, String>> loadNames(List<String> ids) { return loadNames(ids, true); }
-
-    private Mono<Map<String, String>> loadNames(List<String> ids, boolean strict) {
-        return Flux.fromIterable(ids).buffer(200).concatMap(batch -> {
-            var query = QueryParamEntity.newQuery().in("id", batch).getParam();
-            query.setPageSize(200);
-            return people.query(query).flatMap(page -> !strict || page.getData().size() == batch.size()
-                    ? Mono.just(page.getData()) : Mono.error(new AccessDenyException.NoStackTrace()));
-        }).flatMapIterable(list -> list).collectMap(SaasPersonDirectory.Person::id, SaasPersonDirectory.Person::name);
-    }
-
     private Mono<Void> validateRows(List<PatrolRosterEntity> rows) {
-        // 同岗位/人员的其余日期来自已验证的模板解析，不重复逐日请求公共人员服务。
-        Map<String, PatrolRosterEntity> subjects = new LinkedHashMap<>();
-        rows.forEach(row -> subjects.putIfAbsent(row.getRoleId() + "|" + row.getUserId(), row));
-        return Flux.fromIterable(subjects.values()).concatMap(validator::validate).then()
-                .then(loadNames(rows.stream().map(PatrolRosterEntity::getUserId).distinct().toList()))
-                .doOnNext(names -> rows.forEach(row -> row.setUserName(names.get(row.getUserId())))).then();
+        if (rows.isEmpty()) return Mono.empty();
+        return projectPeople().flatMap(directory -> {
+            Map<String, List<SaasPersonDirectory.Person>> byName = new HashMap<>();
+            for (var person : directory.values()) {
+                if (person.name() == null || person.name().isBlank()) continue;
+                byName.computeIfAbsent(person.name().trim(), ignore -> new ArrayList<>()).add(person);
+            }
+            Map<String, PatrolRosterEntity> subjects = new LinkedHashMap<>();
+            for (var row : rows) {
+                String name = row.getUserName();
+                var matches = byName.get(name);
+                if (matches == null) return Mono.error(new BusinessException("error.patrol.roster.employee_not_found", 400, name));
+                if (matches.size() != 1) return Mono.error(new BusinessException("error.patrol.roster.employee_ambiguous", 400, name));
+                var person = matches.get(0);
+                row.setUserId(person.id());
+                row.setUserName(person.name());
+                subjects.putIfAbsent(person.id(), row);
+            }
+            return Flux.fromIterable(subjects.values()).concatMap(validator::validate).then();
+        });
     }
 
     private Mono<Integer> replaceMonth(YearMonth month, List<PatrolRosterEntity> rows) {
@@ -101,26 +100,29 @@ public class PatrolRosterImportService {
                 row.setDescription(""); row.setExtensions(new HashMap<>());
             });
             String projectId = rows.isEmpty() ? null : rows.get(0).getProjectId();
-            return org.jetlinks.pro.patrol.integration.PatrolProjectContext.current().map(context -> context.projectForWrite(projectId))
-                    .flatMap(selectedProject -> lockMonth(key + "|" + selectedProject, month)
-                    .thenMany(rosters.createQuery().where(PatrolRosterEntity::getScopeKey, key)
-                            .and(PatrolRosterEntity::getProjectId, selectedProject)
-                            .and(PatrolRosterEntity::getBusinessDate, "gte", month.atDay(1))
-                            .and(PatrolRosterEntity::getBusinessDate, "lte", month.atEndOfMonth())
-                            .and(PatrolRosterEntity::isEnabled, true).fetch())
-                    // 整月替换必须拥有全部既有排班的 save；不把看不见的排班静默覆盖。
-                    .concatMap(row -> AssetsHolder.assertPermission(PatrolAssetType.patrolRoster, row.getId(), CrudAssetPermission.save))
-                    .then(rosters.createUpdate().set(PatrolRosterEntity::isEnabled, false)
-                            .set(PatrolRosterEntity::getModifierId, user).set(PatrolRosterEntity::getModifyTime, now)
-                            .set(PatrolRosterEntity::getModifierName, java.util.Objects.requireNonNullElse(pair.getT2().getUser().getName(), ""))
-                            .where(PatrolRosterEntity::getScopeKey, key)
-                            .and(PatrolRosterEntity::getProjectId, selectedProject)
-                            .and(PatrolRosterEntity::getBusinessDate, "gte", month.atDay(1))
-                            .and(PatrolRosterEntity::getBusinessDate, "lte", month.atEndOfMonth())
-                            .and(PatrolRosterEntity::isEnabled, true).execute())
-                    .then(rows.isEmpty() ? Mono.empty() : rosters.insertBatch(Flux.fromIterable(rows).buffer(200)).then())
-                    .thenMany(AssetsHolder.bindAssets(Flux.fromIterable(rows), PatrolAssetType.patrolRoster, PatrolRosterEntity::getId))
-                    .then(Mono.just(rows.size())));
+            return PatrolProjectContext.current().map(context -> context.projectForWrite(projectId))
+                    .flatMap(selectedProject -> {
+                        rows.forEach(row -> row.setProjectId(selectedProject));
+                        return lockMonth(key + "|" + selectedProject, month)
+                            .thenMany(rosters.createQuery().where(PatrolRosterEntity::getScopeKey, key)
+                                    .and(PatrolRosterEntity::getProjectId, selectedProject)
+                                    .and(PatrolRosterEntity::getBusinessDate, "gte", month.atDay(1))
+                                    .and(PatrolRosterEntity::getBusinessDate, "lte", month.atEndOfMonth())
+                                    .and(PatrolRosterEntity::isEnabled, true).fetch())
+                            // 整月替换必须拥有全部既有排班的 save；不把看不见的排班静默覆盖。
+                            .concatMap(row -> AssetsHolder.assertPermission(PatrolAssetType.patrolRoster, row.getId(), CrudAssetPermission.save))
+                            .then(rosters.createUpdate().set(PatrolRosterEntity::isEnabled, false)
+                                    .set(PatrolRosterEntity::getModifierId, user).set(PatrolRosterEntity::getModifyTime, now)
+                                    .set(PatrolRosterEntity::getModifierName, java.util.Objects.requireNonNullElse(pair.getT2().getUser().getName(), ""))
+                                    .where(PatrolRosterEntity::getScopeKey, key)
+                                    .and(PatrolRosterEntity::getProjectId, selectedProject)
+                                    .and(PatrolRosterEntity::getBusinessDate, "gte", month.atDay(1))
+                                    .and(PatrolRosterEntity::getBusinessDate, "lte", month.atEndOfMonth())
+                                    .and(PatrolRosterEntity::isEnabled, true).execute())
+                            .then(rows.isEmpty() ? Mono.empty() : rosters.insertBatch(Flux.fromIterable(rows).buffer(200)).then())
+                            .thenMany(AssetsHolder.bindAssets(Flux.fromIterable(rows), PatrolAssetType.patrolRoster, PatrolRosterEntity::getId))
+                            .then(Mono.just(rows.size()));
+                    });
         }).as(transaction::transactional);
     }
 

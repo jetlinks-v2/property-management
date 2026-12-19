@@ -36,6 +36,8 @@ public class PatrolMissedItemEntity extends GenericEntity<String> {
     @Column(length = 500) private String auditRemark;
     @Column private Long auditTime;
     private transient String pointName;
+    private transient String projectName;
+    private transient String belongDate;
     private transient String roleName;
     private transient Long periodStartTime;
     private transient Long periodEndTime;

@@ -49,6 +49,12 @@ public class PatrolTaskGroupController
     private final PatrolRecordExportJobs jobs;
     static final int EXPORT_LIMIT = 10000;
 
+    @PostMapping("/summary")
+    @QueryAction
+    public Mono<PatrolTaskGroupService.RecordSummary> summary(@RequestBody QueryParamEntity query) {
+        return injectQueryParam(query).flatMap(service::summary);
+    }
+
     /** 全量导出沿用列表的筛选与计划资产权限；超限明确失败，不静默丢失尾部数据。 */
     @PostMapping("/export")
     @QueryAction

@@ -29,11 +29,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.stream.Stream;
 
 /** 执行唯一事务 owner：资格、CAS 计数和执行事实一起提交；重试只恢复同一个已提交请求。 */
 @Service
@@ -56,7 +58,19 @@ public class PatrolExecutionWorkflow {
             String remark,
             Long collectedTime,
             PatrolExecutionEntity.NetworkStatus networkStatus,
-            org.jetlinks.pro.patrol.entity.PatrolLocation.Evidence location) {
+            org.jetlinks.pro.patrol.entity.PatrolLocation.Evidence location,
+            List<String> evidenceAttachmentIds) {
+        public Submission {
+            evidenceAttachmentIds = evidenceAttachmentIds == null || evidenceAttachmentIds.isEmpty()
+                    ? null : List.copyOf(evidenceAttachmentIds);
+        }
+
+        public Submission(String taskId, String requestId, List<PatrolExecutionEntity.Answer> answers,
+                          String remark, Long collectedTime, PatrolExecutionEntity.NetworkStatus networkStatus,
+                          org.jetlinks.pro.patrol.entity.PatrolLocation.Evidence location) {
+            this(taskId, requestId, answers, remark, collectedTime, networkStatus, location, null);
+        }
+
         /** 已发布的无定位提交仍可用，历史/测试调用不凭空生成定位。 */
         public Submission(String taskId, String requestId, List<PatrolExecutionEntity.Answer> answers,
                           String remark, Long collectedTime, PatrolExecutionEntity.NetworkStatus networkStatus) {
@@ -117,6 +131,7 @@ public class PatrolExecutionWorkflow {
                 || !Objects.equals(record.getRemark(), submission.remark())
                 || !Objects.equals(record.getCollectedTime(), submission.collectedTime())
                 || !Objects.equals(record.getNetworkStatus(), submission.networkStatus())
+                || !Objects.equals(record.getEvidenceAttachmentIds(), submission.evidenceAttachmentIds())
                 || !Objects.equals(record.getLocation() == null ? null : record.getLocation().evidence(), submission.location()))
             return Mono.error(new BusinessException("error.patrol.execution.idempotency_conflict", 409));
         return Mono.just(record);
@@ -126,18 +141,23 @@ public class PatrolExecutionWorkflow {
             PatrolTaskEntity task, Authentication auth, String id, Submission submission) {
         Instant now = Instant.now();
         return checkEligibility(task, auth.getUser().getId(), now)
-                .flatMap(scopeKey -> attachments.assertReferences(
-                        submission.answers().stream().map(PatrolExecutionEntity.Answer::attachmentId)
-                                .filter(fileId -> fileId != null && !fileId.isBlank()).toList(),
-                        org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity.Purpose.evidence,
-                        scopeKey, auth.getUser().getId(), task.getProjectId()))
-                .then(points.findById(task.getPointId()))
-                .map(point -> {
+                .flatMap(scopeKey -> {
                     var record = buildRecord(task, auth, id, submission, now);
-                    var reference = task.getLocationReference() == null
-                            ? org.jetlinks.pro.patrol.entity.PatrolLocation.reference(point, null) : task.getLocationReference();
-                    record.setLocation(org.jetlinks.pro.patrol.entity.PatrolLocation.snapshot(submission.location(), reference));
-                    return record;
+                    var inspectionPhotos = submission.answers().stream().flatMap(answer -> answer.evidenceIds().stream());
+                    var capturePhotos = submission.evidenceAttachmentIds() == null
+                            ? List.<String>of() : submission.evidenceAttachmentIds();
+                    if (new HashSet<>(capturePhotos).size() != capturePhotos.size())
+                        return Mono.error(new BusinessException("error.patrol.execution.answers", 400));
+                    return attachments.assertReferences(Stream.concat(inspectionPhotos, capturePhotos.stream()).distinct().toList(),
+                                    org.jetlinks.pro.patrol.entity.PatrolAttachmentEntity.Purpose.evidence,
+                                    scopeKey, auth.getUser().getId(), task.getProjectId())
+                            .then(points.findById(task.getPointId()))
+                            .map(point -> {
+                                var reference = task.getLocationReference() == null
+                                        ? org.jetlinks.pro.patrol.entity.PatrolLocation.reference(point, null) : task.getLocationReference();
+                                record.setLocation(org.jetlinks.pro.patrol.entity.PatrolLocation.snapshot(submission.location(), reference));
+                                return record;
+                            });
                 })
                 .flatMap(
                         record ->
@@ -182,7 +202,6 @@ public class PatrolExecutionWorkflow {
                     return task -> checkEligibility(task, userId, now,
                             Mono.justOrEmpty(data.getT1().get(task.getPlanId())),
                             Mono.justOrEmpty(data.getT2().get(task.getPointId())), scopeKey -> {
-                                if (!hasRole(task)) return applyExecutionPolicy(task, List.of(), userId, now);
                                 var key = new RosterKey(scopeKey, task.getProjectId(), startDate(task));
                                 return shifts.computeIfAbsent(key, ignored -> rosterRows(task, scopeKey).cache())
                                         .flatMap(rows -> applyExecutionPolicy(task, rows, userId, now));
@@ -202,7 +221,7 @@ public class PatrolExecutionWorkflow {
                         Mono.error(new BusinessException("error.patrol.reference.unavailable", 400)))
                 .flatMap(
                         data -> {
-                            // 全员任务不要求角色；指定任务仍先核实本人角色，排班不能代替角色资格。
+                            // 未指定角色的任务跳过角色校验，两类任务均按排班校验。
                             if (!data.getT3()) {
                                 return Mono.error(new BusinessException("error.patrol.execution.unassigned", 400));
                             }
@@ -221,8 +240,6 @@ public class PatrolExecutionWorkflow {
             String scopeKey,
             String userId,
             Instant now) {
-        // 老系统全员任务不受排班限制；指定任务按开始日、项目判定，班次不要求与任务同角色。
-        if (!hasRole(task)) return applyExecutionPolicy(task, List.of(), userId, now);
         return rosterRows(task, scopeKey).flatMap(rows -> applyExecutionPolicy(task, rows, userId, now));
     }
 
@@ -305,6 +322,8 @@ public class PatrolExecutionWorkflow {
         record.setCategoryName(task.getCategoryName());
         record.setLevelId(task.getLevelId());
         record.setLevelName(task.getLevelName());
+        record.setSchemeId(task.getSchemeId());
+        record.setSchemeName(task.getSchemeName());
         record.setPlanId(task.getPlanId());
         record.setPointId(task.getPointId());
         record.setPointName(task.getPointName());
@@ -316,6 +335,7 @@ public class PatrolExecutionWorkflow {
         record.setNetworkStatus(submission.networkStatus());
         record.setRemark(submission.remark());
         record.setAnswers(List.copyOf(submission.answers()));
+        record.setEvidenceAttachmentIds(submission.evidenceAttachmentIds());
         record.setStandardSnapshot(task.getStandardSnapshot());
         record.setItemResults(evaluation.items());
         record.setResult(evaluation.result());

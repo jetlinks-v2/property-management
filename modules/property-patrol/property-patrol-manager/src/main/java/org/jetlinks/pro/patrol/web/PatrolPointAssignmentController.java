@@ -32,9 +32,9 @@ public class PatrolPointAssignmentController {
     public record Rule(@NotBlank String roleId, @NotBlank String levelId, @NotBlank String standardId) {}
     public record Rules(@NotEmpty @Size(max = 100) List<@NotBlank String> pointIds,
                         @NotEmpty @Size(max = 20) List<@NotNull @Valid Rule> rules, @Size(max = 64) String categoryId) {}
-    /** 未配置规则的角色允许保存；等级和标准须成对填写，由事务服务校验。 */
+    /** 未配置规则的角色允许保存；方案与等级/标准互斥。 */
     public record ConfigurationRule(@NotNull @Size(max = 64) String roleId, @Size(max = 64) String levelId,
-                                    @Size(max = 64) String standardId) {}
+                                    @Size(max = 64) String standardId, @Size(max = 64) String schemeId) {}
     public record Configuration(@NotEmpty @Size(max = 100) List<@NotBlank String> pointIds,
                                 @NotNull @Size(max = 21) List<@NotNull @Valid ConfigurationRule> rules,
                                 @Size(max = 64) String categoryId) {}
@@ -65,6 +65,6 @@ public class PatrolPointAssignmentController {
     @SaveAction
     public Mono<Void> configureAll(@RequestBody @Valid Configuration value) {
         return service.configureAll(value.pointIds(), value.rules().stream().map(rule ->
-                new PatrolPointAssignmentService.Rule(rule.roleId(), rule.levelId(), rule.standardId())).toList(), value.categoryId());
+                new PatrolPointAssignmentService.Rule(rule.roleId(), rule.levelId(), rule.standardId(), rule.schemeId())).toList(), value.categoryId());
     }
 }

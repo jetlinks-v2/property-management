@@ -65,7 +65,7 @@ dialog #close{color:#566781;width:26px}
 <label>计费方式<select id="method"><option value="">全部方式</option><option>按数量</option><option>按次</option><option>按工时</option></select></label>
 <label>生效状态<select id="status"><option value="">全部状态</option><option>已生效</option><option>待核价</option></select></label>
 <div class="actions"><button class="primary">搜索</button><button type="reset">重置</button></div></form>
-<div class="scroll"><table><thead><tr><th>收费科目</th><th>维修项目</th><th class="num">人工单价</th><th>计费方式</th><th>计费公式</th><th>来源</th><th>生效状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>收费科目</th><th>维修项目</th><th class="num">人工单价</th><th class="num">材料费</th><th>计费方式</th><th>计费公式</th><th>来源</th><th>生效状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
 <footer><span class="note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg>材料费按实际发生额填写，每笔只加一次。待核价项目由财务在收费标准中确认。</span><span id="count" aria-live="polite"></span></footer>
 </section></main>
 <dialog id="params" aria-labelledby="title">
@@ -74,7 +74,7 @@ dialog #close{color:#566781;width:26px}
 <div class="line"><h2 id="itemName"></h2><span id="itemState" class="status"></span></div>
 <p id="meta" class="meta"></p>
 <div class="rule"><span class="muted">计费公式</span><strong id="formula"></strong></div>
-<p id="warning" class="warning" hidden>当前单价仅供参考，待财务核价后才能在工单中报价。</p>
+<p id="warning" class="warning" hidden>当前金额仅供参考，待财务核价后才能在工单中报价。</p>
 <h3>工单填写要求</h3>
 <div class="scroll"><table aria-label="工单填写要求"><thead><tr><th>参数</th><th>是否必填</th><th>填写规则</th></tr></thead><tbody id="fields"></tbody></table></div>
 <p class="provided" id="provided"></p>
@@ -91,14 +91,17 @@ function render(){
  const other=$('project').selectedIndex===1
  const rows=items.slice(0,other?6:7).map(([name,price,unit],i)=>{
  const mode=unit==='次'?'按次':unit==='小时'?'按工时':'按数量'
- const formula='单价'+(mode==='按次'?'':' × '+mode.slice(1))+' + 材料费'
+ const hourly=mode==='按工时'
+ const materialPrice=hourly?10:i===6?null:price
+ const formula=hourly?'单价 × 工时 + 材料费':mode==='按次'?'材料费':i===6?'单价 × 数量 + 材料费':'材料费 × 数量'
  const inputParams=mode==='按次'?[]:[{name:mode.slice(1),required:true,scale:mode==='按数量'?0:4}]
- return {name,price,unit,mode,formula,inputParams,source:i===6?'项目新增':'系统内置',state:other||i===1?'待核价':'已生效'}
+ return {name,price:hourly||i===6?price:null,materialPrice,unit,mode,formula,inputParams,source:i===6?'项目新增':'系统内置',state:other||i===1?'待核价':'已生效'}
  }).filter(r=>r.name.includes($('keyword').value.trim())&&(!$('method').value||r.mode===$('method').value)&&(!$('status').value||r.state===$('status').value))
  $('rows').innerHTML=rows.map((r,i)=>{
  const pending=r.state==='待核价'
- return '<tr><td class="subject" title="'+subject.name+'">'+subject.name+'</td><td>'+r.name+'</td><td class="num"><span class="price">'+r.price.toFixed(2)+'</span><span class="unit">元/'+r.unit+'</span>'+(pending?'<span class="hint">参考</span>':'')+'</td><td>'+r.mode+'</td><td class="formula" title="'+r.formula+'">'+r.formula+'</td><td class="muted">'+r.source+'</td><td><span class="status '+(pending?'wait':'')+'">'+r.state+'</span></td><td><button class="link" data-row="'+i+'">查看参数</button></td></tr>'
- }).join('')||'<tr><td colspan="8" class="empty">没有符合条件的维修项目，请调整筛选条件</td></tr>'
+ const fee=(value,unit)=>value==null?'—':'<span class="price">'+value.toFixed(2)+'</span><span class="unit">元/'+unit+'</span>'+(pending?'<span class="hint">参考</span>':'')
+ return '<tr><td class="subject" title="'+subject.name+'">'+subject.name+'</td><td>'+r.name+'</td><td class="num">'+fee(r.price,r.unit)+'</td><td class="num">'+fee(r.materialPrice,r.mode==='按数量'?r.unit:'单')+'</td><td>'+r.mode+'</td><td class="formula" title="'+r.formula+'">'+r.formula+'</td><td class="muted">'+r.source+'</td><td><span class="status '+(pending?'wait':'')+'">'+r.state+'</span></td><td><button class="link" data-row="'+i+'">查看参数</button></td></tr>'
+ }).join('')||'<tr><td colspan="9" class="empty">没有符合条件的维修项目，请调整筛选条件</td></tr>'
  $('count').textContent='共 '+rows.length+' 项'
  $('rows').onclick=e=>{if(e.target.dataset.row!==undefined)showParams(rows[Number(e.target.dataset.row)])}
 }
@@ -124,8 +127,9 @@ function showParams(row){
   const rule=param.scale===0?'填写正整数':'大于 0，最多 '+param.scale+' 位小数'
   addField(param.name+'（'+row.unit+'）',param.required,rule)
  }
- addField('材料费（元）',false,'按整笔填写，不能为负，最多 2 位小数，未填按 0 元计算。')
- $('provided').textContent=(pending?'参考单价':'人工单价')+' '+row.price.toFixed(2)+' 元/'+row.unit+'，由收费标准提供。'+(row.mode==='按次'?'按次收取，无需填写数量或工时。':'')
+ if(row.materialPrice==null) addField('材料费（元）',false,'按整笔填写，未填按 0 元计算。')
+ if(!fields.rows.length) fields.insertRow().insertCell().textContent='无需填写参数'
+ $('provided').textContent=[row.price!=null?'人工单价 '+row.price.toFixed(2)+' 元/'+row.unit:'',row.materialPrice!=null?'材料费 '+row.materialPrice.toFixed(2)+' 元/'+(row.mode==='按数量'?row.unit:'单'):''].filter(Boolean).join('，')+'，由收费标准提供。'
  $('params').showModal()
 }
 $('filters').onsubmit=e=>{e.preventDefault();render()}

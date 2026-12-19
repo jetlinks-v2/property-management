@@ -134,6 +134,7 @@ public final class PatrolConfigWorkbook {
     private static String itemType(PatrolStandardEntity.CheckItem item) {
         return switch (item.type()) {
             case number -> "数值"; case text -> "文本"; case choice -> "选项"; case image -> "图像";
+            case multipleChoice -> "多选"; case dropdown -> "下拉选择"; case date -> "日期";
         };
     }
     /** Excel 单元格有长度上限；摘要可缩略，完整规则和检查项始终保留在明细表。 */

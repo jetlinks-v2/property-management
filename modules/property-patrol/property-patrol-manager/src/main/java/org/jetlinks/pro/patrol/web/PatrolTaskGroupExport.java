@@ -56,10 +56,11 @@ final class PatrolTaskGroupExport implements AutoCloseable {
         textStyle = workbook.createCellStyle(); textStyle.setWrapText(true);
         textStyle.setVerticalAlignment(org.apache.poi.ss.usermodel.VerticalAlignment.CENTER);
         groups = sheet("点位巡更记录", labels("巡更角色", "已巡次数", "应巡次数", "任务状态", "日任务编号"));
-        executions = sheet("执行记录", labels("巡更时段", "巡更角色", "日任务编号", "执行编号", "执行人", "巡更时间", "采集网络状态", "备注"));
+        executions = sheet("执行记录", labels("巡更时段", "巡更角色", "日任务编号", "执行编号", "执行人", "巡更时间", "采集网络状态", "备注", "现场照片"));
         checks = sheet("检查项结果", labels("巡更时段", "巡更角色", "日任务编号", "执行编号", "执行人", "巡更时间",
                 "检查项名称", "检查类型", "检查结果", "结果异常", "数值下限", "数值上限", "选项内容", "正常选项", "参考说明", "现场图片", "例图"));
         executions.setColumnWidth(5, 48 * 256); checks.setColumnWidth(5, 48 * 256);
+        executions.setColumnWidth(13, 42 * 256);
         checks.setColumnWidth(20, 42 * 256); checks.setColumnWidth(21, 42 * 256);
         groups.setColumnWidth(9, 44 * 256);
         for (var sheet : List.of(executions, checks)) {
@@ -77,7 +78,8 @@ final class PatrolTaskGroupExport implements AutoCloseable {
     Set<String> missingImages(Batch batch) {
         var ids = new LinkedHashSet<String>();
         for (var execution : batch.executions()) {
-            for (var answer : orEmpty(execution.getAnswers())) addImageId(ids, answer.attachmentId());
+            ids.addAll(orEmpty(execution.getEvidenceAttachmentIds()));
+            for (var answer : orEmpty(execution.getAnswers())) ids.addAll(answer.evidenceIds());
             for (var item : orEmpty(execution.getStandardSnapshot())) addImageId(ids, item.exampleFileId());
         }
         ids.removeAll(pictures.keySet());
@@ -108,9 +110,10 @@ final class PatrolTaskGroupExport implements AutoCloseable {
             for (var execution : facts) {
                 var task = taskMap.get(execution.getTaskId());
                 var period = task == null ? "" : period(task.getStartTime(), task.getEndTime());
-                row(executions, context(group), period, role(group.getRoleId(), group.getRoleName()), group.getId(),
+                var executionRow = row(executions, context(group), period, role(group.getRoleId(), group.getRoleName()), group.getId(),
                         execution.getId(), execution.getUserName(), time(execution.getReceiveTime()),
-                        network(execution.getNetworkStatus()), execution.getRemark());
+                        network(execution.getNetworkStatus()), execution.getRemark(), "");
+                images(executions, executionRow, 13, orEmpty(execution.getEvidenceAttachmentIds()));
                 writeChecks(group, execution, period);
             }
             int last = executions.getLastRowNum();
@@ -131,32 +134,58 @@ final class PatrolTaskGroupExport implements AutoCloseable {
             var result = row(checks, context(group), period, role(group.getRoleId(), group.getRoleName()), group.getId(),
                     execution.getId(), execution.getUserName(), time(execution.getReceiveTime()),
                     standard == null ? "" : standard.title(), type == null ? "" : type(type),
-                    answer == null ? "" : answer.value(), PatrolInspection.resultOf(standard, answer) == PatrolExecutionEntity.CheckResult.fail ? "异常" : "",
+                    answer == null ? "" : answer.values() == null ? answer.value() : String.join("、", answer.values()),
+                    PatrolInspection.resultOf(standard, answer) == PatrolExecutionEntity.CheckResult.fail ? "异常" : "",
                     type == PatrolStandardEntity.ItemType.number ? standard.lowerLimit() : null,
                     type == PatrolStandardEntity.ItemType.number ? standard.upperLimit() : null,
-                    type == PatrolStandardEntity.ItemType.choice ? String.join("、", standard.options()) : "",
-                    type == PatrolStandardEntity.ItemType.choice ? standard.options().stream().findFirst().orElse("") : "",
+                    type != null && type.isOptionType() ? String.join("、", standard.options()) : "",
+                    type != null && type.isOptionType() ? normalOptions(standard) : "",
                     standard == null ? "" : standard.referenceText(), "", "");
-            picture(checks, result, 20, answer == null ? null : answer.attachmentId());
+            images(checks, result, 20, answer == null ? List.of() : answer.evidenceIds());
             picture(checks, result, 21, standard == null ? null : standard.exampleFileId());
         }
     }
 
+    private static String normalOptions(PatrolStandardEntity.CheckItem item) {
+        return item.abnormalOptions() == null ? item.options().stream().findFirst().orElse("")
+                : String.join("、", item.options().stream().filter(option -> !item.abnormalOptions().contains(option)).toList());
+    }
+
+    private void images(Sheet sheet, org.apache.poi.ss.usermodel.Row row, int column, List<String> ids) {
+        if (ids.isEmpty()) return;
+        int columns = Math.min(ids.size(), 3);
+        int availableWidth = (int) sheet.getColumnWidthInPixels(column);
+        int slotWidth = availableWidth / columns;
+        int slotHeight = columns == 1 ? 160 : 108;
+        for (int i = 0; i < ids.size(); i++) {
+            picture(sheet, row, column, ids.get(i), i % columns * slotWidth, i / columns * slotHeight,
+                    slotWidth, slotHeight);
+        }
+    }
+
     private void picture(Sheet sheet, org.apache.poi.ss.usermodel.Row row, int column, String id) {
+        picture(sheet, row, column, id, 0, 0, (int) sheet.getColumnWidthInPixels(column), 160);
+    }
+
+    private void picture(Sheet sheet, org.apache.poi.ss.usermodel.Row row, int column, String id,
+                         int offsetX, int offsetY, int slotWidth, int slotHeight) {
         if (id == null || id.isBlank()) return;
         var picture = pictures.get(id);
         if (picture == null || picture.index() < 0) {
-            row.getCell(column).setCellValue(picture == null ? "图片未加载" : picture.message()); return;
+            var cell = row.getCell(column);
+            var message = picture == null ? "图片未加载" : picture.message();
+            cell.setCellValue(cell.getStringCellValue().isEmpty() ? message : cell.getStringCellValue() + "；" + message);
+            return;
         }
-        row.setHeightInPoints(120);
+        row.setHeightInPoints(Math.max(row.getHeightInPoints(), (offsetY + slotHeight) * 0.75f));
         var anchor = workbook.getCreationHelper().createClientAnchor();
         anchor.setCol1(column); anchor.setCol2(column); anchor.setRow1(row.getRowNum()); anchor.setRow2(row.getRowNum());
-        // 图片缩放后仍保持原比例，边缘留白；不把竖图或方图拉伸成单元格形状。
+        // 多图按同一单元格分格保留原比例，避免相互遮挡。
         double width = Math.max(1, picture.width()), height = Math.max(1, picture.height());
-        double scale = Math.min(1, Math.min((sheet.getColumnWidthInPixels(column) - 8) / width, 152 / height));
-        anchor.setDx1(org.apache.poi.util.Units.pixelToEMU(4)); anchor.setDy1(org.apache.poi.util.Units.pixelToEMU(4));
-        anchor.setDx2(org.apache.poi.util.Units.pixelToEMU(4 + (int) (width * scale)));
-        anchor.setDy2(org.apache.poi.util.Units.pixelToEMU(4 + (int) (height * scale)));
+        double scale = Math.min(1, Math.min((slotWidth - 8) / width, (slotHeight - 8) / height));
+        anchor.setDx1(org.apache.poi.util.Units.pixelToEMU(offsetX + 4)); anchor.setDy1(org.apache.poi.util.Units.pixelToEMU(offsetY + 4));
+        anchor.setDx2(org.apache.poi.util.Units.pixelToEMU(offsetX + 4 + (int) (width * scale)));
+        anchor.setDy2(org.apache.poi.util.Units.pixelToEMU(offsetY + 4 + (int) (height * scale)));
         anchor.setAnchorType(ClientAnchor.AnchorType.MOVE_AND_RESIZE);
         sheet.createDrawingPatriarch().createPicture(anchor, picture.index());
     }
@@ -199,10 +228,10 @@ final class PatrolTaskGroupExport implements AutoCloseable {
         return new Object[]{group.getProjectName(), group.getPointName(), group.getCategoryName(), group.getLevelName(), group.getBelongDate()};
     }
     private static String period(Long from, Long to) { return time(from) + " ～ " + time(to); }
-    private static String role(String id, String name) { return id == null || id.isBlank() ? "全员巡更" : name; }
+    private static String role(String id, String name) { return id == null || id.isBlank() ? "未指定角色" : name; }
     private static String time(Long value) { return value == null ? "" : TIME.format(Instant.ofEpochMilli(value)); }
     private static String network(PatrolExecutionEntity.NetworkStatus value) { return value == null ? "" : value == PatrolExecutionEntity.NetworkStatus.offline ? "离线" : "在线"; }
-    private static String type(PatrolStandardEntity.ItemType value) { return switch (value) { case number -> "数值"; case text -> "文本"; case choice -> "选项"; case image -> "图像"; }; }
+    private static String type(PatrolStandardEntity.ItemType value) { return switch (value) { case number -> "数值"; case text -> "文本"; case choice -> "选项"; case image -> "图像"; case multipleChoice -> "多选"; case dropdown -> "下拉选择"; case date -> "日期"; }; }
     private static String[] labels(String... extra) { var labels = Arrays.copyOf(COMMON, COMMON.length + extra.length); System.arraycopy(extra, 0, labels, COMMON.length, extra.length); return labels; }
     private static <T> List<T> orEmpty(List<T> values) { return values == null ? List.of() : values; }
     private static <T> Map<String, T> index(List<T> values, Function<T, String> key) { return values.stream().collect(Collectors.toMap(key, Function.identity(), (first, last) -> last, LinkedHashMap::new)); }
