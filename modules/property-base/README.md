@@ -112,7 +112,20 @@ return CommandSupportManagerProviders
 
 空间结构通过固定命令服务 `spaceService:space` 分页全量读取，最多 20000 个节点；不依赖 SaaS manager，不读取空间类型决定业务层级。`pm_space` 保存来源镜像，`pm_space_binding` 保存根空间与组织的关联，`pm_house` 保存物业房屋扩展。源节点名称和层级变化不覆盖本地面积、字典值或客户资料。
 
-空间类型名称通过共享运行服务的只读命令 `spaceService:space-type` 解析；部署时必须包含查询类及其自动配置注册。空间页或类型页任意失败均拒绝整轮快照。
+### 物业空间分类
+
+空间同步从 `spaceService:space` 读取可选的 `code` 到 `pm_space.source_code`，用于房屋管理的识别预览。来源 `spaceTypeId` 和 `spaceTypeName` 仅保留旧数据的展示含义。空间归属及关联使用空间 ID。首次升级由 EasyORM 按实体创建 `pm_space_profile` 并增加镜像编码列，已有空间在下一次同步时补充编码。停用自动建表的环境需要先按实体同步数据库结构。
+
+物业分类按空间 ID 独立保存，记录项目根 ID、分类、层号、版本和审计字段。改名、同项目内移动和同步保留分类。已删除节点不可见，跨项目移动只在新项目重新确认后更新归属。分类不生成房屋档案，不影响房屋用途、房态、收费或客户关联。项目根固定为 `community`，无需写入记录。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/property/house/{projectId}/space-profiles` | 复用 `property-house:query`，返回字典选项和项目内可读空间的分类、来源编码、来源时间、本地版本及可维护标识 |
+| PUT | `/property/house/{projectId}/space-profiles` | 复用 `property-house:save`，校验组织和项目可见性、逐节点读写权限、来源时间和版本，整批在同一事务提交 |
+
+PUT 接收 1 至 500 条记录组成的数组。每条包含 `spaceId`、`spaceType`、`floorNumber`、`version` 和 `sourceUpdateTime`。后两项沿用 GET 返回值。仅 `floor`、`garageFloor` 需要非零整数层号（-999 至 999），其余传 null。分类传空字符串可清除已有标记，保留历史版本。遇到版本或来源变化后重新加载再提交。
+
+物业本地字典编码为 `property-space-type`。尚未初始化该字典的环境直接使用 11 个内置选项。可执行 `sql/init-property-dictionaries.sql` 补齐默认分类，脚本只补缺。字典已存在时以其配置为准，停用项只保留历史展示。已被引用过的选项应停用，不能删除。
 
 报修通过 `propertyService:directory` 消费本模块公开的 `QueryPropertyProjectsCommand`、`QueryPropertyUsersCommand` 和 `QueryPropertySpacesCommand`，只返回当前租户及资产权限交集内的项目、用户身份和绑定空间。消费方仅依赖 `property-base-core`；参数通过命令容器传递，项目范围和员工筛选跨 RPC 保持一致。空目录正常返回，缺少身份、权限或服务异常明确拒绝，不触发同步或查询旧报修目录。
 

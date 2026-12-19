@@ -9,6 +9,7 @@ import lombok.Setter;
 public class SaasSpaceInfo {
     private String id;
     private String name;
+    private String code;
     private String parentId;
     private Long sortIndex;
     private String spaceTypeId;

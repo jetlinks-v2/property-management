@@ -22,6 +22,10 @@ public class PropertySpaceEntity extends GenericEntity<String> {
     @Column(length = 128, nullable = false)
     private String name;
 
+    /** 来源编码只用于辅助识别，不能代替稳定的空间 ID。 */
+    @Column(length = 64)
+    private String sourceCode;
+
     @Column(length = 64)
     private String parentId;
 
