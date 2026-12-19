@@ -32,6 +32,28 @@ public class PropertyCustomerRelationshipEntity extends ArchiveEntity {
     @Column(length = 64)
     private String nature;
 
+    @Column
+    private Boolean primaryContact;
+    @Column
+    private Boolean primaryPayer;
+    @Column
+    private Boolean resident;
+    @Column(length = 128)
+    private String ownershipNumber;
+    @Column(length = 10)
+    private String moveInDate;
+    @Column(length = 128)
+    private String leaseNumber;
+    @Column(length = 10)
+    private String leaseStart;
+    @Column(length = 10)
+    private String leaseEnd;
+    @Column(length = 2048)
+    private String faceFileIds;
+    @Column(length = 2048)
+    private String documentFileIds;
+
+
     @Column(nullable = false)
     private Long startTime;
 

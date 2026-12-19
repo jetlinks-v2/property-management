@@ -396,6 +396,7 @@ public class PropertyHouseService {
         if (completed) BeanUtils.copyProperties(entity, view);
         view.setId(node.getId());
         view.setSpaceId(node.getId());
+        view.setParentId(node.getParentId());
         view.setRoom(isRoom(node));
         view.setSpaceKind(node.getSpaceKind());
         view.setProjectId(projectId);
@@ -414,6 +415,7 @@ public class PropertyHouseService {
     @Setter
     public static class HouseView extends PropertyHouseEntity {
         private String spaceId, name, fullName;
+        @com.fasterxml.jackson.annotation.JsonIgnore private String parentId;
         private String spaceTypeId, spaceTypeName, spaceLocation;
         private java.util.List<PropertySpaceEntity.SpaceSegment> spaceSegments =
                 java.util.List.of();

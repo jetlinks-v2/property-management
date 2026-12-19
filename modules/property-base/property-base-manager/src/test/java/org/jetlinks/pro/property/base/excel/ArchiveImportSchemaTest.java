@@ -17,8 +17,8 @@ class ArchiveImportSchemaTest {
             throws Exception {
         var personal = ArchiveImportSchema.columns("person");
         var company = ArchiveImportSchema.columns("company");
-        assertEquals(8, personal.size());
-        assertEquals(8, company.size());
+        assertTrue(personal.containsAll(List.of("gender", "parkingArea", "parkingSpace", "resident", "personalPlates")));
+        assertTrue(company.containsAll(List.of("industry", "contactMobile", "companyTelephone", "plateNumbers", "taxNumber")));
         assertFalse(personal.contains("creditCode"));
         assertFalse(company.contains("nature"));
         assertTrue(personal.stream().noneMatch(k -> k.endsWith("Id") || k.equals("familyGroup")));
@@ -112,8 +112,8 @@ class ArchiveImportSchemaTest {
         var required =
                 Map.of(
                         "house", Set.of("完整房屋路径", "房屋类型", "房态", "计费面积（㎡）"),
-                        "person", Set.of("完整房屋路径", "姓名", "联系电话", "客户性质"),
-                        "company", Set.of("完整房屋路径", "企业名称", "联系电话"));
+                        "person", Set.of("完整房屋路径", "客户名称", "联系电话", "客户性质", "初始密码", "确认密码"),
+                        "company", Set.of("完整房屋路径", "企业名称", "企业联系电话", "经办人 / 店长姓名", "经办人手机号", "初始密码", "确认密码"));
         for (var type : required.keySet()) {
             var columns = ArchiveImportSchema.columns(type);
             var document =

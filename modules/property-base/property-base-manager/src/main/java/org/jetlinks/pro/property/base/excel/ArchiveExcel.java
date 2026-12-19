@@ -51,13 +51,55 @@ public final class ArchiveExcel {
     private static final Map<String, String> HEADERS = new LinkedHashMap<>();
     private static final Map<String, String> GUIDES = new LinkedHashMap<>();
     private static final Set<String> NUMBERS = Set.of("billingArea", "buildingArea", "insideArea");
+    private static final Set<String> CUSTOMER_DATES =
+            Set.of("birthDate", "moveInDate", "entryDate", "leaseStart", "leaseEnd");
     private static final Set<String> DATES = Set.of("startTime", "endTime");
 
     static {
         HEADERS.put("completed", "房屋资料状态");
         HEADERS.put("spacePath", "完整房屋路径");
-        HEADERS.put("personName", "姓名");
+        HEADERS.put("personName", "客户名称");
         HEADERS.put("companyName", "企业名称");
+        HEADERS.put("gender", "性别");
+        HEADERS.put("birthDate", "出生日期");
+        HEADERS.put("customerStatus", "客户状态");
+        HEADERS.put("ownerVerification", "业主端认证状态");
+        HEADERS.put("customerTags", "客户标签");
+        HEADERS.put("backupPhone", "备用电话");
+        HEADERS.put("emergencyPerson", "紧急联系人姓名");
+        HEADERS.put("emergencyRelation", "紧急联系人关系");
+        HEADERS.put("emergencyPhone", "紧急联系人电话");
+        HEADERS.put("cardNumber", "门禁卡号");
+        HEADERS.put("personalPlates", "名下车牌号");
+        HEADERS.put("parkingArea", "车场");
+        HEADERS.put("parkingSpace", "关联车位号");
+        HEADERS.put("invoiceType", "发票类型偏好");
+        HEADERS.put("invoiceTitle", "默认开票抬头");
+        HEADERS.put("resident", "是否常住");
+        HEADERS.put("ownershipNumber", "产权证号 / 购房合同号");
+        HEADERS.put("primaryPayer", "是否主缴费人");
+        HEADERS.put("moveInDate", "入住日期");
+        HEADERS.put("leaseNumber", "租赁合同编号");
+        HEADERS.put("leaseStart", "租期开始日期");
+        HEADERS.put("leaseEnd", "租期结束日期");
+        HEADERS.put("industry", "行业 / 经营业态");
+        HEADERS.put("contactName", "经办人 / 店长姓名");
+        HEADERS.put("contactTitle", "经办人职务");
+        HEADERS.put("contactMobile", "经办人手机号");
+        HEADERS.put("companyTelephone", "企业联系电话");
+        HEADERS.put("emergencyName", "紧急联系人");
+        HEADERS.put("companyEmergencyPhone", "紧急联系电话");
+        HEADERS.put("businessAddress", "经营地址");
+        HEADERS.put("companyInvoiceTitle", "开票抬头");
+        HEADERS.put("taxNumber", "纳税人识别号");
+        HEADERS.put("bankName", "开户银行");
+        HEADERS.put("bankAccount", "银行账号");
+        HEADERS.put("invoiceAddress", "开票地址与电话");
+        HEADERS.put("plateNumbers", "登记车牌号");
+        HEADERS.put("entryDate", "入驻日期");
+        HEADERS.put("loginName", "登录账号");
+        HEADERS.put("initialPassword", "初始密码");
+        HEADERS.put("confirmPassword", "确认密码");
         HEADERS.put("username", "用户账号");
         HEADERS.put("identityUserId", "用户标识（请勿修改）");
         HEADERS.put("identityUserName", "用户姓名");
@@ -109,10 +151,21 @@ public final class ArchiveExcel {
         HEADERS.put("modifyTime", "修改时间");
         HEADERS.put("modifierId", "修改人标识");
         HEADERS.put("modifierName", "修改人");
+        GUIDES.put("loginName", "留空使用个人联系电话或企业经办人手机号。");
+        GUIDES.put("initialPassword", "仅新开账号时必填，请为每位客户设置独立的初始密码，妥善保管文件。");
+        GUIDES.put("confirmPassword", "新开账号时必填，两次输入须一致。");
+        GUIDES.put("contactName", "办理账号时必填，填写经办人姓名");
+        GUIDES.put("contactMobile", "企业开户时必填");
         GUIDES.put("spaceId", "必填，复制房屋参考中的房屋标识");
-        GUIDES.put("spacePath", "必填，手动填写当前项目完整房屋路径，例如园区/1栋/101；不创建房屋，重名或不存在时拒绝");
-        GUIDES.put("personName", "必填，按同步用户姓名匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
-        GUIDES.put("companyName", "必填，按同步用户企业名称匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
+        GUIDES.put("spacePath", "必填，从下拉列表选择本项目已完善资料的房间");
+        GUIDES.put("companyTelephone", "必填，按文本填写企业联系电话");
+        GUIDES.put("parkingArea", "选填，请先选择车场，再选择该车场下的车位");
+        GUIDES.put("parkingSpace", "选择车场后必填，更换车场后请重新选择车位");
+        for (var key : List.of("personalPlates", "plateNumbers"))
+            GUIDES.put(key, "选填，多个车牌用中文或英文逗号分隔");
+        for (var key : CUSTOMER_DATES) GUIDES.put(key, "选填，日期格式 yyyy-MM-dd");
+        GUIDES.put("personName", "必填，与联系电话共同识别同一文件中的客户");
+        GUIDES.put("companyName", "必填，与联系电话共同识别同一文件中的客户");
         GUIDES.put("houseType", "仅房间必填，从下拉列表选择房屋类型");
         GUIDES.put("houseState", "仅房间必填，从下拉列表选择房态");
         GUIDES.put("parkingNature", "仅车位必填，例如产权、租赁，最多64个字符");
@@ -128,7 +181,7 @@ public final class ArchiveExcel {
         GUIDES.put("email", "选填，电子邮箱");
         GUIDES.put("address", "选填，联系地址");
         GUIDES.put("certificateType", "个人选填，填写证件类型名称；企业留空");
-        GUIDES.put("certificateNumber", "个人选填；企业留空");
+        GUIDES.put("certificateNumber", "选择身份证时必填，企业留空");
         GUIDES.put("creditCode", "企业选填，个人留空");
         GUIDES.put("legalRepresentative", "企业选填，个人留空");
         GUIDES.put("registeredAddress", "企业选填，个人留空");
@@ -220,7 +273,9 @@ public final class ArchiveExcel {
             var cell = row.createCell(c);
             cell.setCellValue(header(key));
             cell.setCellStyle(
-                    markRequired && ArchiveImportSchema.required(key) ? required : normal);
+                    markRequired && (ArchiveImportSchema.required(key)
+                            || (columns.contains("companyName") && ("contactName".equals(key)
+                                    || "contactMobile".equals(key)))) ? required : normal);
         }
     }
 
@@ -238,6 +293,7 @@ public final class ArchiveExcel {
                             * 256);
             // 预设文本列，业务人员在Excel编辑标识、电话和证件时也不会丢前导零。
             if (!NUMBERS.contains(key)) sheet.setDefaultColumnStyle(c, textStyle);
+            if ("description".equals(key)) sheet.setColumnWidth(c, 104 * 256);
         }
     }
 
@@ -328,12 +384,17 @@ public final class ArchiveExcel {
                 if (source.getCellType() == CellType.FORMULA
                         || source.getCellType() == CellType.ERROR) throw cell(r + 1, key);
                 if (source.getCellType() == CellType.STRING) {
-                    value = source.getStringCellValue().trim();
+                    String raw = source.getStringCellValue();
+                    value = "initialPassword".equals(key) || "confirmPassword".equals(key) ? raw : raw.trim();
                 } else if (source.getCellType() == CellType.NUMERIC && NUMBERS.contains(key)) {
                     value =
                             new BigDecimal(
                                     org.apache.poi.ss.util.NumberToTextConverter.toText(
                                             source.getNumericCellValue()));
+                } else if (source.getCellType() == CellType.NUMERIC
+                        && CUSTOMER_DATES.contains(key)
+                        && DateUtil.isCellDateFormatted(source)) {
+                    value = source.getLocalDateTimeCellValue().toLocalDate().toString();
                 } else if (source.getCellType() == CellType.NUMERIC
                         && DATES.contains(key)
                         && DateUtil.isCellDateFormatted(source)) {
@@ -345,10 +406,12 @@ public final class ArchiveExcel {
                 } else throw cell(r + 1, key);
                 if (!value.toString().isBlank()) values.put(key, value);
             }
-            if (profiles) {
-                if (String.valueOf(values.get("spacePath")).startsWith(ArchiveImportSchema.EXAMPLE))
+            if (profiles || columns.contains("initialPassword")) {
+                if (values.values().stream().anyMatch(v -> v.toString().startsWith(ArchiveImportSchema.EXAMPLE)))
                     throw new BusinessException.NoStackTrace("error.property_excel_example", "error.property_excel_example",
                             400, sheet.getSheetName(), r + 1);
+            }
+            if (profiles) {
                 values.put("_sheet", sheet.getSheetName());
                 values.put("_line", r + 1);
             }

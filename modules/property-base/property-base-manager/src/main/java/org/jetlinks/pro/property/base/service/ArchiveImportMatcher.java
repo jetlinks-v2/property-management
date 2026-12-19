@@ -3,7 +3,6 @@ package org.jetlinks.pro.property.base.service;
 import static org.jetlinks.pro.property.base.excel.ArchiveExcel.*;
 
 import org.hswebframework.web.exception.BusinessException;
-import org.jetlinks.pro.property.base.entity.PropertyUserEntity;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -15,25 +14,12 @@ final class ArchiveImportMatcher {
     static List<Map<String, Object>> resolve(
             List<Map<String, Object>> rows,
             String type,
-            List<PropertyHouseService.HouseView> spaces,
-            List<PropertyUserEntity> users) {
+            List<PropertyHouseService.HouseView> spaces) {
         var spaceIndex =
                 spaces.stream()
+                        .filter(s -> "house".equals(type) || (s.isRoom() && Boolean.TRUE.equals(s.getCompleted())))
                         .filter(s -> s.getFullName() != null)
                         .collect(Collectors.groupingBy(s -> s.getFullName().trim()));
-        var userIndex =
-                users.stream()
-                        .filter(
-                                u ->
-                                        !Boolean.TRUE.equals(u.getDeleted())
-                                                && Byte.valueOf((byte) 1).equals(u.getStatus()))
-                        .collect(
-                                Collectors.groupingBy(
-                                        u ->
-                                                normalize(
-                                                        u.getName() == null || u.getName().isBlank()
-                                                                ? u.getUsername()
-                                                                : u.getName())));
         var result = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rows.size(); i++) {
             var row = new LinkedHashMap<>(rows.get(i));
@@ -49,21 +35,17 @@ final class ArchiveImportMatcher {
             if (!"house".equals(type)) {
                 String field = "person".equals(type) ? "personName" : "companyName";
                 String name = text(row, field, line, true);
-                String telephone = text(row, "telephone", line, true);
-                var matches = userIndex.getOrDefault(name, List.of());
-                if (matches.size() > 1)
-                    matches =
-                            matches.stream()
-                                    .filter(u -> telephone.equals(normalize(u.getTelephone())))
-                                    .toList();
-                var user = unique(matches, line, field, name);
-                row.put("userId", user.getId());
                 row.put("name", name);
                 row.put("customerType", type);
             }
             result.add(row);
         }
         return result;
+    }
+
+    static <T> T unique(Map<String, List<T>> options, Map<String, Object> row, int line, String key) {
+        String value = text(row, key, line, true);
+        return unique(options.getOrDefault(value, List.of()), line, key, value);
     }
 
     private static <T> T unique(List<T> matches, int row, String field, String value) {
@@ -73,9 +55,5 @@ final class ArchiveImportMatcher {
             throw new BusinessException.NoStackTrace(key, key, 400, row, header(field), value);
         }
         return matches.get(0);
-    }
-
-    private static String normalize(String value) {
-        return value == null ? "" : value.trim();
     }
 }

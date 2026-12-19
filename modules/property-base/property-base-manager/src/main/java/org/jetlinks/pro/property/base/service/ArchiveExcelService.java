@@ -36,7 +36,6 @@ public class ArchiveExcelService {
     private final ArchiveScope scope;
     private final PropertyHouseService houses;
     private final PropertyCustomerService customers;
-    private final PropertyUserService users;
     private final SaasArchiveDictionary dictionaries;
     private static final Map<String, String> DICTIONARY_FIELDS =
             Map.of(
@@ -47,40 +46,20 @@ public class ArchiveExcelService {
                     "nature",
                     "customer-nature",
                     "certificateType",
-                    "certificate-type");
-    private static final Map<String, String> DICTIONARY_NAMES =
-            Map.of(
-                    "house-type",
-                    "房屋类型",
-                    "house-state",
-                    "房态",
-                    "customer-nature",
-                    "客户性质",
                     "certificate-type",
-                    "证件类型");
-
+                    "industry", "customer-industry");
     public Mono<Document> template(String projectId, String type) {
         var columns = ArchiveImportSchema.columns(type);
         boolean customer = !"house".equals(type);
-        return scope.archiveName(projectId, customer ? CrudAssetPermission.save : CrudAssetPermission.read)
+        return scope.archiveName(projectId, CrudAssetPermission.read)
                 .flatMap(
                         project ->
                                 Mono.zip(
                                                 houses.export(
                                                         projectId, null, new QueryParamEntity()),
-                                                dictionaryItems(true, customer),
-                                                customer
-                                                        ? users.customerReferences()
-                                                        : Mono.just(List.<PropertyUserEntity>of()))
-                                        .map(
-                                                tuple ->
-                                                        templateDocument(
-                                                                project,
-                                                                type,
-                                                                columns,
-                                                                tuple.getT1(),
-                                                                tuple.getT2(),
-                                                                tuple.getT3())));
+                                                dictionaryItems(type))
+                                        .map(tuple -> templateDocument(
+                                                project, type, columns, tuple.getT1(), tuple.getT2())));
     }
 
     private Document templateDocument(
@@ -88,49 +67,14 @@ public class ArchiveExcelService {
             String type,
             List<String> columns,
             List<PropertyHouseService.HouseView> spaces,
-            List<Option> items,
-            List<PropertyUserEntity> users) {
+            List<Option> items) {
         boolean customer = !"house".equals(type);
         if (spaces.isEmpty()) throw failure("no_spaces");
         if (!customer) return houseTemplate(project, spaces, items);
+        var customerOptions = new CustomerImportOptions(type, spaces);
+        spaces = spaces.stream().filter(PropertyHouseService.HouseView::isRoom).toList();
         var available = spaces.stream().filter(h -> Boolean.TRUE.equals(h.getCompleted())).toList();
         if (available.isEmpty()) throw failure("no_houses");
-        var instructions = new ArrayList<Map<String, Object>>();
-        instructions.add(Map.of("field", "所属项目", "description", project));
-        instructions.add(
-                Map.of(
-                        "field",
-                        "模板类型",
-                        "description",
-                        "house".equals(type) ? "房屋资料" : "person".equals(type) ? "个人客户" : "企业客户"));
-        instructions.add(
-                Map.of(
-                        "field",
-                        "导入规则",
-                        "description",
-                        "红色表头为必填项。仅填写第一张“导入数据”表；“填写示例”表仅供参考，不参与导入。建议每次不超过1000条，文件不超过10MB；整份校验通过后才保存，错误会提示行号。不保留中间空行，不修改表头。电话、证件按文本填写。"));
-        instructions.add(
-                Map.of(
-                        "field",
-                        "匹配规则",
-                        "description",
-                        "手动填写完整房屋路径，精确匹配当前项目内房屋；客户只能关联已完善资料的房屋；客户按同步用户名称匹配，重名再用电话区分。不存在或仍重名时拒绝；不创建房屋或SaaS账号。"));
-        instructions.add(
-                Map.of(
-                        "field",
-                        "客户资料",
-                        "description",
-                        "已有客户只新增当前房屋关联记录，不覆盖资料。同账号多行主档资料须一致。每条记录的开始时间由系统在保存时自动记录，无需填写。"));
-        for (var key : columns)
-            instructions.add(Map.of("field", header(key), "description", guide(key)));
-        var references = new ArrayList<SheetData>();
-        references.add(new SheetData("填写说明", List.of("field", "description"), instructions));
-        references.add(
-                new SheetData(
-                        "房屋参考",
-                        List.of("spacePath", "completed"),
-                        spaces.stream().map(this::spaceRow).toList()));
-        var dictionaryRows = new ArrayList<Map<String, Object>>();
         Map<String, List<String>> options = new LinkedHashMap<>();
         DICTIONARY_FIELDS.forEach(
                 (field, code) -> {
@@ -142,37 +86,15 @@ public class ArchiveExcelService {
                                     .distinct()
                                     .toList();
                     options.put(field, values);
-                    for (var value : values)
-                        dictionaryRows.add(
-                                Map.of("typeCode", DICTIONARY_NAMES.get(code), "text", value));
                 });
-        references.add(new SheetData("字典参考", List.of("typeCode", "text"), dictionaryRows));
-        if (customer) {
-            var userRows = new ArrayList<Map<String, Object>>();
-            for (var user : users) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put(
-                        "name",
-                        user.getName() == null || user.getName().isBlank()
-                                ? user.getUsername()
-                                : user.getName());
-                row.put("username", user.getUsername());
-                row.put("telephone", user.getTelephone());
-                row.put("email", user.getEmail());
-                userRows.add(row);
-            }
-            references.add(
-                    new SheetData(
-                            "用户参考", List.of("name", "username", "telephone", "email"), userRows));
-        }
-        // 示例单独成表，填写页不预填路径，避免示例或无意保留的空资料行进入导入。
-        references.add(new SheetData("填写示例", columns, List.of(example(type, available.get(0), options))));
-        String label = "house".equals(type) ? "房屋资料" : "person".equals(type) ? "个人客户" : "企业客户";
+        options.put("spacePath", available.stream().map(PropertyHouseService.HouseView::getFullName)
+                .filter(Objects::nonNull).map(String::trim).filter(path -> !path.isBlank()).distinct().sorted().toList());
+        customerOptions.addOptions(options);
+        String label = "person".equals(type) ? "个人客户" : "企业客户";
         return new Document(
                 project + "-" + label + "-下载模板.xlsx",
-                new SheetData("导入数据", columns, List.of()),
-                references,
-                options);
+                new SheetData("导入数据", columns, List.of(example(type, available.get(0), options))),
+                List.of(), options);
     }
 
     private Document houseTemplate(String project, List<PropertyHouseService.HouseView> spaces, List<Option> items) {
@@ -226,22 +148,37 @@ public class ArchiveExcelService {
             PropertyHouseService.HouseView space,
             Map<String, List<String>> options) {
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("spacePath", space.getFullName());
-        row.put(
-                    "person".equals(type) ? "personName" : "companyName",
-                    "person".equals(type) ? "张三（示例，请替换）" : "示例公司（请替换）");
-            row.put("telephone", "13800138000");
-            row.put("email", "sample@example.com");
-            row.put("address", "示例联系地址");
-            if ("person".equals(type)) {
-                row.put("nature", options.get("nature").stream().findFirst().orElse("业主"));
-                row.put(
-                        "certificateType",
-                        options.get("certificateType").stream().findFirst().orElse("身份证"));
-            } else {
-                row.put("legalRepresentative", "张三");
-                row.put("registeredAddress", "示例注册地址");
+        row.put("spacePath", ArchiveImportSchema.EXAMPLE + space.getFullName());
+        boolean person = "person".equals(type);
+        row.put(person ? "personName" : "companyName", person ? "张三（示例，请替换）" : "示例公司（请替换）");
+        row.put(person ? "telephone" : "companyTelephone", "13800138000");
+        row.put(person ? "address" : "businessAddress", "示例联系地址");
+        row.put(person ? "personalPlates" : "plateNumbers", "渝A12345,渝B12345");
+        row.put("email", "sample@example.com");
+        row.put("initialPassword", ArchiveImportSchema.EXAMPLE + "请设置独立密码");
+        row.put("confirmPassword", ArchiveImportSchema.EXAMPLE + "请再次填写密码");
+        row.put("ownerVerification", "未绑定");
+        row.put("primaryPayer", "否");
+        row.put(person ? "moveInDate" : "entryDate", "2026-01-01");
+        for (var field : List.of("nature", "customerStatus", "industry", "gender", "invoiceType", "certificateType")) {
+            options.getOrDefault(field, List.of()).stream().findFirst().ifPresent(value -> row.put(field, value));
+        }
+        if (person) {
+            if (row.containsKey("certificateType")) row.put("certificateNumber", "110101199001010015");
+            var areas = options.get("parkingArea");
+            for (int i = 0; i < areas.size(); i++) {
+                var slots = options.get("_parking_" + (i + 1));
+                if (!slots.isEmpty()) {
+                    row.put("parkingArea", areas.get(i));
+                    row.put("parkingSpace", slots.get(0));
+                    break;
+                }
             }
+        } else {
+            row.put("contactName", "张三");
+            row.put("contactMobile", "13800138000");
+            row.put("registeredAddress", "示例注册地址");
+        }
         return row;
     }
 
@@ -260,8 +197,7 @@ public class ArchiveExcelService {
                                                                 ArchiveImportMatcher.resolve(
                                                                         rows,
                                                                         "house",
-                                                                        tuple.getT2(),
-                                                                        List.of()),
+                                                                        tuple.getT2()),
                                                                 tuple.getT1())))
                 .flatMap(rows -> houses.importRows(projectId, rows));
     }
@@ -291,44 +227,36 @@ public class ArchiveExcelService {
 
     public Mono<CustomerRequests.ImportResult> importCustomers(
             String projectId, String type, FilePart file) {
-        return scope.archiveName(projectId, CrudAssetPermission.save)
+        return scope.archiveName(projectId, CrudAssetPermission.read)
                 .then(Mono.defer(() -> readFile(file, ArchiveImportSchema.customerType(type))))
                 .flatMap(
                         rows ->
                                 Mono.zip(
-                                                dictionaryItems(true, true),
+                                                dictionaryItems(type),
                                                 houses.export(
-                                                        projectId, null, new QueryParamEntity()),
-                                                users.customerReferences())
-                                        .map(
-                                                tuple ->
-                                                        customerRows(
-                                                                ArchiveImportMatcher.resolve(
-                                                                        rows,
-                                                                        type,
-                                                                        tuple.getT2(),
-                                                                        tuple.getT3()),
-                                                                tuple.getT1())))
+                                                        projectId, null, new QueryParamEntity()))
+                                        .map(tuple -> customerRows(
+                                                ArchiveImportMatcher.resolve(rows, type, tuple.getT2()),
+                                                tuple.getT1(), new CustomerImportOptions(type, tuple.getT2()))))
                 .flatMap(rows -> customers.importCustomers(projectId, rows));
     }
 
     private List<CustomerRequests.Create> customerRows(
-            List<Map<String, Object>> rows, List<Option> items) {
+            List<Map<String, Object>> rows, List<Option> items, CustomerImportOptions options) {
         var result = new ArrayList<CustomerRequests.Create>();
         for (int i = 0; i < rows.size(); i++) {
             var row = rows.get(i);
             int line = i + 2;
+            options.convert(row, line);
+            var account = CustomerImportOptions.account(row, line);
+            row.remove("initialPassword");
+            row.remove("confirmPassword");
             var request = FastBeanCopier.copy(row, new CustomerRequests.Create());
-            request.setUserId(text(row, "userId", line, true));
+            request.setAccount(account);
+            request.setIndustry(dictionary(row, "industry", line, false, items));
             request.setSpaceId(text(row, "spaceId", line, true));
             request.setName(text(row, "name", line, true));
             request.setTelephone(text(row, "telephone", line, true));
-            request.setCustomerType(
-                    alias(
-                            text(row, "customerType", line, true),
-                            Map.of(
-                                    "个人", "person", "企业", "company", "个人客户", "person", "企业客户",
-                                    "company")));
             request.setCertificateType(dictionary(row, "certificateType", line, false, items));
             request.setNature(
                     dictionary(
@@ -487,6 +415,12 @@ public class ArchiveExcelService {
                         });
     }
 
+    private Mono<List<Option>> dictionaryItems(String type) {
+        if ("company".equals(type)) return dictionaries.items("customer-industry")
+                .map(items -> items.stream().filter(Option::enabled).toList());
+        return dictionaryItems(true, "person".equals(type));
+    }
+
     private Mono<List<Option>> dictionaryItems(boolean active, boolean customer) {
         var codes = customer
                 ? List.of("customer-nature", "certificate-type")
@@ -552,10 +486,6 @@ public class ArchiveExcelService {
                                 .atZone(ZoneId.systemDefault())
                                 .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
         }
-    }
-
-    private static String alias(String value, Map<String, String> aliases) {
-        return value == null ? null : aliases.getOrDefault(value, value);
     }
 
     private static List<String> concat(List<String> first, List<String> second) {

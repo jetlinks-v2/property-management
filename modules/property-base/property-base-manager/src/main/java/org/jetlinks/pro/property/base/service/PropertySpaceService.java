@@ -15,6 +15,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 /** 组织和空间关联由平台维护，物业仅读取授权档案。 */
 @Service
@@ -55,15 +56,24 @@ public class PropertySpaceService {
     /** 收费空间仅保留有效客户所在节点及授权祖先，来源 leaf 不承担业务可选资格。 */
     public Mono<List<SpaceView>> customerTree(String projectId) {
         return Mono.zip(tree(projectId), customers.boundSpaceIds(projectId))
-                .map(values -> customerBranches(values.getT1(), values.getT2()));
+                .map(values -> retainBranches(values.getT1(), node -> {
+                    node.setCustomerBound(values.getT2().contains(node.getId()));
+                    return node.getCustomerBound();
+                }));
     }
 
-    private static List<SpaceView> customerBranches(List<SpaceView> nodes, Set<String> bound) {
+    /** 客户管理保留待绑定的房间及其上级，按需限制为已绑定房间。 */
+    public Mono<List<SpaceView>> roomTree(String projectId, boolean customerBound) {
+        return (customerBound ? customerTree(projectId) : tree(projectId))
+                .map(nodes -> retainBranches(nodes, node -> "space-room".equals(node.getSpaceKind())
+                        && (!customerBound || Boolean.TRUE.equals(node.getCustomerBound()))));
+    }
+
+    private static List<SpaceView> retainBranches(List<SpaceView> nodes, Predicate<SpaceView> matches) {
         var result = new ArrayList<SpaceView>();
         for (var node : nodes) {
-            node.setChildren(customerBranches(node.getChildren(), bound));
-            node.setCustomerBound(bound.contains(node.getId()));
-            if (node.getCustomerBound() || !node.getChildren().isEmpty()) result.add(node);
+            node.setChildren(retainBranches(node.getChildren(), matches));
+            if (matches.test(node) || !node.getChildren().isEmpty()) result.add(node);
         }
         return result;
     }

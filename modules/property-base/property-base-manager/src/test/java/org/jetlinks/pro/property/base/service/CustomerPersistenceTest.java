@@ -48,6 +48,7 @@ class CustomerPersistenceTest {
     }
 
     @Autowired PropertyCustomerService service;
+    @Autowired SaasUserSource platform;
     @Autowired PropertyCustomerCommandSupport directory;
     @Autowired PropertyDictionaryService dictionary;
     @Autowired PropertyHouseService houseService;
@@ -63,6 +64,7 @@ class CustomerPersistenceTest {
 
     @BeforeEach
     void prepare() {
+        reset(platform);
         customers
                 .deleteById(customers.createQuery().fetch().map(PropertyCustomerEntity::getId))
                 .block(WAIT);
@@ -157,6 +159,146 @@ class CustomerPersistenceTest {
         customers
                 .deleteById(customers.createQuery().fetch().map(PropertyCustomerEntity::getId))
                 .block(WAIT);
+    }
+
+    @Test
+    void pcRegistersCoOwnersWithSeparateRolesAndKeepsHistory() {
+        var first = person(null, "one");
+        first.setPrimaryContact(true);
+        first.setEmergencyPhone("123456");
+        first.setOwnerVerification("unbound");
+        first.setPlateNumbers("渝A12345,渝B12345");
+        var account = new CustomerRequests.Account();
+        account.setUsername("customer-test");
+        account.setPassword(UUID.randomUUID().toString());
+        first.setAccount(account);
+        when(platform.createCustomerAccount(any())).thenReturn(Mono.just("new-user"));
+        var owner = service.register("root", first).contextWrite(all()).block(WAIT);
+        assertEquals("new-user", owner.getUserId());
+        assertEquals("customer-test", owner.getAccountName());
+        assertEquals("123456", owner.getEmergencyPhone());
+        assertEquals("unbound", owner.getOwnerVerification());
+        assertEquals("渝A12345,渝B12345", owner.getPlateNumbers());
+        var second = person(null, "one");
+        second.setPrimaryContact(true);
+        StepVerifier.create(service.register("root", second).contextWrite(all()))
+                .expectErrorMatches(CustomerPersistenceTest::conflict).verify(WAIT);
+        second.setPrimaryContact(false);
+        second.setPrimaryPayer(true);
+        var other = service.register("root", second).contextWrite(all()).block(WAIT);
+        assertNull(other.getUserId());
+        assertEquals(2, service.query("root", "one", new QueryParamEntity()).contextWrite(all()).block(WAIT).getTotal());
+        var link = owner.getRelationships().get(0);
+        service.deleteRelationship("root", link.getId(), link.getVersion()).contextWrite(all()).block(WAIT);
+        assertTrue(service.history("root", "one", new QueryParamEntity()).contextWrite(all())
+                .block(WAIT).getData().get(0).getPrimaryContact());
+        assertTrue(service.detail("root", other.getId()).contextWrite(all())
+                .block(WAIT).getRelationships().get(0).getPrimaryPayer());
+        assertEquals("new-user", customers.findById(owner.getId()).block(WAIT).getUserId());
+    }
+
+    @Test
+    void failedAccountCreationRollsBackHouseAndCustomer() {
+        var request = person(null, "one");
+        var account = new CustomerRequests.Account();
+        account.setUsername("test-user");
+        account.setPassword(UUID.randomUUID().toString());
+        request.setAccount(account);
+        when(platform.createCustomerAccount(any())).thenReturn(Mono.error(new IllegalStateException()));
+        StepVerifier.create(service.register("root", request).contextWrite(all()))
+                .expectError(IllegalStateException.class).verify(WAIT);
+        assertEquals(0, customers.createQuery().count().block(WAIT));
+        assertEquals(0, relationships.createQuery().count().block(WAIT));
+    }
+
+    @Test
+    void identityCardRequiresNumberAndParkingMustBelongToTheChosenArea() {
+        var request = person(null, "one");
+        request.setCertificateType("id-card");
+        request.setCertificateNumber("   ");
+        StepVerifier.create(service.register("root", request).contextWrite(all()))
+                .expectErrorMatches(error -> "error.property_customer_certificate_required".equals(error.getMessage()))
+                .verify(WAIT);
+        request.setCertificateType(null);
+        request.setCertificateNumber(null);
+        for (String[] item : List.of(
+                new String[]{"a", "root", "space-parking-area"},
+                new String[]{"b", "root", "space-parking-area"},
+                new String[]{"floor", "a", "floor"},
+                new String[]{"a01", "floor", "space-parking-space"})) {
+            var node = new PropertySpaceEntity();
+            node.setId(item[0]);
+            node.setParentId(item[1]);
+            node.setSpaceKind(item[2]);
+            node.setRootId("root");
+            node.setName(item[0]);
+            node.setFullName("root/" + item[0]);
+            node.setLeaf("a01".equals(item[0]));
+            node.setDeleted(false);
+            spaces.insert(node).block(WAIT);
+        }
+        request.setParkingAreaId("b");
+        request.setParkingSpaceId("a01");
+        StepVerifier.create(service.register("root", request).contextWrite(all()))
+                .expectErrorMatches(error -> "error.property_customer_parking_invalid".equals(error.getMessage()))
+                .verify(WAIT);
+        request.setParkingAreaId("a");
+        var saved = service.register("root", request).contextWrite(all()).block(WAIT);
+        assertEquals("a / a01", saved.getParkingNumbers());
+        assertEquals("a01", saved.getParkingSpaceId());
+        var edit = new CustomerRequests.Profile();
+        edit.setName(saved.getName());
+        edit.setTelephone(saved.getTelephone());
+        edit.setVersion(saved.getVersion());
+        var cleared = service.update("root", saved.getId(), edit).contextWrite(all()).block(WAIT);
+        assertNull(cleared.getParkingNumbers());
+        assertNull(cleared.getParkingSpaceId());
+        assertNull(cleared.getParkingAreaId());
+    }
+
+    @Test
+    void completedParkingAndCommonAreasAreNotCustomerRooms() {
+        for (String kind : List.of("space-parking-space", "space-common-area", "space-site")) {
+            spaces.createUpdate().set("spaceKind", kind).where("id", "one").execute().block(WAIT);
+            StepVerifier.create(service.register("root", person(null, "one")).contextWrite(all()))
+                    .expectErrorMatches(error -> error instanceof BusinessException e
+                            && e.getMessage().equals("error.property_customer_room_required"))
+                    .verify(WAIT);
+        }
+        assertEquals(0, customers.createQuery().count().block(WAIT));
+    }
+
+    @Test
+    void companyCanOpenAccountLaterUsingContactAndKeepTheSameRoom() {
+        var request = person(null, "two");
+        request.setCustomerType("company");
+        request.setNature(null);
+        request.setName("测试企业");
+        var company = service.register("root", request).contextWrite(all()).block(WAIT);
+        assertNull(company.getUserId());
+        var link = company.getRelationships().get(0);
+        request.setVersion(company.getVersion());
+        request.setRelationshipId(link.getId());
+        request.setRelationshipVersion(link.getVersion());
+        request.setContactName("测试经办人");
+        request.setContactMobile("13800000000");
+        request.setPrimaryPayer(true);
+        request.setLeaseNumber("lease-1");
+        var account = new CustomerRequests.Account();
+        account.setUsername("company-test");
+        account.setPassword(UUID.randomUUID().toString());
+        request.setAccount(account);
+        when(platform.createCustomerAccount(any())).thenAnswer(call -> {
+            var user = call.<org.jetlinks.sdk.server.auth.UserSaveRequest.User>getArgument(0);
+            assertEquals("测试经办人", user.getName());
+            assertEquals("13800000000", user.getTelephone());
+            return Mono.just("company-user");
+        });
+        var saved = service.update("root", company.getId(), request).contextWrite(all()).block(WAIT);
+        assertEquals("company-user", saved.getUserId());
+        assertEquals(link.getId(), saved.getRelationships().get(0).getId());
+        assertTrue(saved.getRelationships().get(0).getPrimaryPayer());
+        assertEquals("lease-1", saved.getRelationships().get(0).getLeaseNumber());
     }
 
     @Test
@@ -322,7 +464,14 @@ class CustomerPersistenceTest {
         request.setRelationshipId(created.getRelationships().get(0).getId());
         request.setRelationshipVersion(0L);
         request.setNature("tenant");
+        request.setFaceFileIds("photo1");
+        request.setDocumentFileIds("doc1,doc2");
         service.update("root", created.getId(), request).contextWrite(all()).block(WAIT);
+        var links = service.detail("root", created.getId()).contextWrite(all()).block(WAIT).getRelationships();
+        var edited = links.stream().filter(link -> "one".equals(link.getSpaceId())).findFirst().orElseThrow();
+        assertEquals("photo1", edited.getFaceFileIds());
+        assertEquals("doc1,doc2", edited.getDocumentFileIds());
+        assertNull(links.stream().filter(link -> "two".equals(link.getSpaceId())).findFirst().orElseThrow().getDocumentFileIds());
         assertEquals(
                 "tenant",
                 service.query("root", "one", new QueryParamEntity())
@@ -386,10 +535,11 @@ class CustomerPersistenceTest {
 
     @Test
     void lastImportErrorDoesNotWriteAnyCustomerAndProfilesMustAgreeAcrossSpaces() {
-        var second = person("bob", "two");
+        var first = person(null, "one");
+        var second = person(null, "two");
         second.setNature("missing");
         StepVerifier.create(
-                        service.importCustomers("root", List.of(person("alice", "one"), second))
+                        service.importCustomers("root", List.of(first, second))
                                 .contextWrite(all()))
                 .expectErrorSatisfies(
                         error -> assertEquals(3, ((BusinessException) error).getArgs()[0]))
@@ -397,15 +547,18 @@ class CustomerPersistenceTest {
         assertEquals(0, customers.createQuery().count().block(WAIT));
         assertEquals(0, relationships.createQuery().count().block(WAIT));
         tenantNature();
-        var same = person("alice", "two");
+        var same = person(null, "two");
         same.setNature("tenant");
         assertEquals(
                 2,
-                service.importCustomers("root", List.of(person("alice", "one"), same))
+                service.importCustomers("root", List.of(first, same))
                         .contextWrite(all())
                         .block(WAIT)
                         .count());
         assertEquals(1, customers.createQuery().count().block(WAIT));
+        StepVerifier.create(service.importCustomers("root", List.of(first)).contextWrite(all()))
+                .expectError(BusinessException.class).verify();
+        assertEquals(2, relationships.createQuery().count().block(WAIT));
     }
 
     @Test
@@ -440,29 +593,26 @@ class CustomerPersistenceTest {
     }
 
     @Test
-    void projectReadIncludesProfileAndHistoryWithoutGrantingRelationshipWrites() {
+    void customerActionsInheritProjectScopeAndKeepEndedRelationships() {
+        var restricted = access(Set.of("root"), Set.of("alice"));
         var created =
-                service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
+                service.create("root", person("alice", "one")).contextWrite(restricted).block(WAIT);
         var record = created.getRelationships().get(0);
-        var restricted = access(Set.of("two"), Set.of("alice"));
         StepVerifier.create(service.detail("root", created.getId()).contextWrite(restricted))
                 .assertNext(row -> assertEquals("one", row.getRelationships().get(0).getSpaceId())).verifyComplete();
         StepVerifier.create(
                         service.deleteRelationship("root", record.getId(), 0)
                                 .contextWrite(restricted))
-                .expectError()
-                .verify();
-        StepVerifier.create(
-                        service.create("root", person("alice", "two")).contextWrite(restricted))
-                .expectError()
-                .verify();
+                .verifyComplete();
+        StepVerifier.create(service.create("root", person("alice", "two")).contextWrite(restricted))
+                .assertNext(row -> assertEquals("two", row.getRelationships().get(0).getSpaceId()))
+                .verifyComplete();
         assertEquals(
                 1,
                 service.profiles("root", new QueryParamEntity())
                         .contextWrite(restricted)
                         .block(WAIT)
                         .getTotal());
-        service.deleteRelationship("root", record.getId(), 0).contextWrite(all()).block(WAIT);
         assertEquals(
                 1,
                 service.history("root", null, new QueryParamEntity())
@@ -539,6 +689,53 @@ class CustomerPersistenceTest {
         return error instanceof BusinessException business && business.getStatus() == 409;
     }
 
+    @Test
+    void newImportOpensOneAccountForTwoRoomsAndRejectsDuplicateLoginsBeforeWriting() {
+        var one = person(null, "one");
+        var two = person(null, "two");
+        var account = new CustomerRequests.Account();
+        account.setUsername("test-owner");
+        account.setPassword(UUID.randomUUID().toString());
+        one.setAccount(account);
+        two.setAccount(account);
+        when(platform.customerAccount("test-owner")).thenReturn(Mono.just(Optional.empty()));
+        when(platform.createCustomerAccount(any())).thenReturn(Mono.just("user-new"));
+        two.setName("其他客户");
+        StepVerifier.create(service.importCustomers("root", List.of(one, two)).contextWrite(all()))
+                .expectError(BusinessException.class).verify(WAIT);
+        verify(platform, never()).createCustomerAccount(any());
+        two.setName(one.getName());
+        var result = service.importCustomers("root", List.of(one, two)).contextWrite(all()).block(WAIT);
+        assertEquals(1, result.createdAccounts());
+        assertEquals(2, result.count());
+        verify(platform).createCustomerAccount(any());
+        assertEquals("user-new", customers.createQuery().fetch().single().block(WAIT).getUserId());
+    }
+
+    @Test
+    void linkExistingChecksPhoneAndAccessAndNeverCreatesUser() {
+        var one = person(null, "one");
+        var account = new CustomerRequests.Account();
+        account.setExisting(true);
+        account.setUsername("alice");
+        one.setAccount(account);
+        var match = new org.jetlinks.sdk.server.auth.UserDetail();
+        match.setId("alice");
+        match.setUsername("alice");
+        match.setStatus((byte) 1);
+        match.setTelephone("wrong");
+        when(platform.customerAccount("alice")).thenReturn(Mono.just(Optional.of(match)));
+        StepVerifier.create(service.register("root", one).contextWrite(all()))
+                .expectError(BusinessException.class).verify(WAIT);
+        match.setTelephone(one.getTelephone());
+        StepVerifier.create(service.register("root", one).contextWrite(access(Set.of("root","one"), Set.of())))
+                .expectError(AccessDenyException.class).verify(WAIT);
+        var result = service.register("root", one).contextWrite(all()).block(WAIT);
+        assertEquals("alice", result.getUserId());
+        assertEquals("alice", result.getAccountName());
+        verify(platform, never()).createCustomerAccount(any());
+    }
+
     private static CustomerRequests.Create person(String user, String space) {
         var request = new CustomerRequests.Create();
         request.setUserId(user);
@@ -602,6 +799,11 @@ class CustomerPersistenceTest {
         PropertyCustomerCommandSupport.class
     })
     static class Config {
+        @Bean
+        SaasUserSource platform() {
+            return mock(SaasUserSource.class);
+        }
+
         @Bean
         SaasArchiveDictionary archiveDictionary(PropertyDictionaryService fixtures) {
             return new SaasArchiveDictionary(null) {

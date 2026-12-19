@@ -16,6 +16,9 @@ public final class ArchiveImportSchema {
                     "personName",
                     "companyName",
                     "telephone",
+                    "initialPassword",
+                    "confirmPassword",
+                    "companyTelephone",
                     "nature");
 
     public static final List<String> HOUSE_SHEETS = List.of("房间", "公区", "车位");
@@ -48,24 +51,26 @@ public final class ArchiveImportSchema {
             case "车位" -> List.of("spacePath", "parkingNature", "billingArea", "remark");
             case "person" ->
                     List.of(
-                            "spacePath",
-                            "personName",
-                            "telephone",
-                            "nature",
-                            "address",
-                            "email",
-                            "certificateType",
-                            "certificateNumber");
+                            "spacePath", "personName", "gender", "birthDate",
+                            "customerStatus", "ownerVerification", "customerTags", "telephone",
+                            "backupPhone", "emergencyPerson", "emergencyRelation", "emergencyPhone",
+                            "email", "address", "certificateType", "certificateNumber",
+                            "cardNumber", "personalPlates", "parkingArea", "parkingSpace",
+                            "invoiceType", "invoiceTitle", "remark", "nature",
+                            "resident", "ownershipNumber", "primaryPayer", "moveInDate",
+                            "leaseNumber", "leaseStart", "leaseEnd",
+                            "loginName", "initialPassword", "confirmPassword");
             case "company" ->
                     List.of(
-                            "spacePath",
-                            "companyName",
-                            "telephone",
-                            "email",
-                            "address",
-                            "creditCode",
-                            "legalRepresentative",
-                            "registeredAddress");
+                            "spacePath", "companyName", "industry", "customerStatus",
+                            "ownerVerification", "customerTags", "contactName", "contactTitle",
+                            "contactMobile", "companyTelephone", "emergencyName", "companyEmergencyPhone",
+                            "email", "businessAddress", "creditCode", "legalRepresentative",
+                            "registeredAddress", "invoiceType", "companyInvoiceTitle", "taxNumber",
+                            "bankName", "bankAccount", "invoiceAddress", "plateNumbers",
+                            "cardNumber", "remark", "primaryPayer", "entryDate",
+                            "leaseNumber", "leaseStart", "leaseEnd",
+                            "loginName", "initialPassword", "confirmPassword");
             default -> throw ArchiveExcel.failure("customer_type");
         };
     }

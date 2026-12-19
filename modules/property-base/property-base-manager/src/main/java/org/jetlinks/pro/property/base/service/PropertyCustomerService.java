@@ -30,6 +30,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class PropertyCustomerService {
+    private static final List<String> RELATION_FIELDS = List.of(
+            "primaryContact", "primaryPayer", "resident", "ownershipNumber",
+            "moveInDate", "leaseNumber", "leaseStart", "leaseEnd", "faceFileIds", "documentFileIds");
     private static final int LIMIT = 20_000;
     private static final AssetType USER = AssetType.of("user");
     private static final Set<String> CUSTOMER_FIELDS =
@@ -74,6 +77,7 @@ public class PropertyCustomerService {
     private final ArchiveScope scope;
     private final SaasArchiveDictionary dictionaries;
     private final PropertyHouseService houses;
+    private final SaasUserSource platform;
 
     public Mono<PagerResult<CustomerView>> query(
             String projectId, String spaceId, QueryParamEntity query) {
@@ -213,7 +217,7 @@ public class PropertyCustomerService {
     }
 
     public Mono<CustomerView> detail(String projectId, String id) {
-        return authorizedCustomer(projectId, id, CrudAssetPermission.read, false)
+        return authorizedCustomer(projectId, id, false)
                 .flatMap(
                         customer ->
                                 scope.spaces(projectId, null, CrudAssetPermission.read)
@@ -249,8 +253,8 @@ public class PropertyCustomerService {
 
     /** 所有读取先以统一空间资产范围缩小关系，再定位主档；已结束关系也可授权历史主档。 */
     private Mono<PropertyCustomerEntity> authorizedCustomer(
-            String projectId, String id, CrudAssetPermission permission, boolean deletedAllowed) {
-        return scope.spaces(projectId, null, permission)
+            String projectId, String id, boolean deletedAllowed) {
+        return scope.spaces(projectId, null, CrudAssetPermission.read)
                 .flatMap(spaces -> scopedRelations(projectId, spaces))
                 .filter(rows -> rows.stream().anyMatch(row -> id.equals(row.getCustomerId())))
                 .switchIfEmpty(Mono.error(error("not_found", 404)))
@@ -275,6 +279,81 @@ public class PropertyCustomerService {
                         .fetch());
     }
 
+    /** PC 新建不接受客户端指定的用户 ID。所有本地校验和房间写入完成后才发起开户。 */
+    @Transactional
+    public Mono<CustomerView> register(String projectId, CustomerRequests.Create request) {
+        if (request == null || request.getUserId() != null) return Mono.error(error("invalid", 400));
+        return writeLock(projectId).then(Mono.defer(() -> {
+            validateProfile(request, request.getCustomerType());
+            validateLink(request.getCustomerType(), request.link());
+            return insertCustomer(projectId, UUID.randomUUID().toString(), request);
+        })).flatMap(row -> addRelationship(projectId, row, request.link())
+                .then(Mono.defer(() -> openAccount(row, request)))
+                .then(detail(projectId, row.getId())));
+    }
+
+    private Mono<Void> openAccount(PropertyCustomerEntity row, CustomerRequests.Profile request) {
+        var account = request.getAccount();
+        if (account == null) return Mono.empty();
+        if (row.getUserId() != null) return Mono.error(error("account_invalid", 400));
+        validateAccount(request, row.getCustomerType());
+        if (account.isExisting()) {
+            return resolveAccount(row.getProjectId(), request, row.getCustomerType())
+                    .flatMap(id -> bindAccount(row, id, account.getUsername()));
+        }
+        return createAccount(row, request);
+    }
+
+    private static void validateAccount(CustomerRequests.Profile request, String type) {
+        var account = request.getAccount();
+        boolean company = "company".equals(type);
+        String name = company ? request.getContactName() : request.getName();
+        String phone = company ? request.getContactMobile() : request.getTelephone();
+        if (StringUtils.isAnyBlank(name, phone, account.getUsername())
+                || !account.getUsername().matches("[^\\s]{1,128}")) throw error("account_invalid", 400);
+        if (account.isExisting()) {
+            if (account.getPassword() != null) throw error("account_invalid", 400);
+        } else if (!account.getUsername().matches("[^\\s@\\p{IsHan}]{1,128}")
+                || StringUtils.isBlank(account.getPassword()) || account.getPassword().length() > 256) {
+            throw error("account_invalid", 400);
+        }
+    }
+
+    private Mono<String> resolveAccount(String projectId, CustomerRequests.Profile request, String type) {
+        var account = request.getAccount();
+        var phone = "company".equals(type) ? request.getContactMobile() : request.getTelephone();
+        return platform.customerAccount(account.getUsername()).flatMap(match -> {
+            if (!account.isExisting())
+                return match.isEmpty() ? Mono.empty() : Mono.error(error("account_exists", 409));
+            if (match.isEmpty()) return Mono.error(error("account_unavailable", 400));
+            var user = match.get();
+            if (!Byte.valueOf((byte) 1).equals(user.getStatus()) || !phone.equals(user.getTelephone()))
+                return Mono.error(error("account_unavailable", 400));
+            return AssetsHolder.assertPermission(USER, user.getId(), CrudAssetPermission.read)
+                    .then(customers.createQuery().where("projectId", projectId).and("userId", user.getId()).count())
+                    .flatMap(count -> count == 0 ? Mono.just(user.getId()) : Mono.error(error("account_bound", 409)));
+        });
+    }
+
+    private Mono<Void> createAccount(PropertyCustomerEntity row, CustomerRequests.Profile request) {
+        var account = request.getAccount();
+        boolean company = "company".equals(row.getCustomerType());
+        var user = new org.jetlinks.sdk.server.auth.UserSaveRequest.User();
+        user.setUsername(account.getUsername());
+        user.setPassword(account.getPassword());
+        user.setName(company ? request.getContactName() : request.getName());
+        user.setTelephone(company ? request.getContactMobile() : request.getTelephone());
+        user.setStatus((byte) 1);
+        return platform.createCustomerAccount(user)
+                .flatMap(userId -> bindAccount(row, userId, user.getUsername()));
+    }
+
+    private Mono<Void> bindAccount(PropertyCustomerEntity row, String userId, String username) {
+        return customers.createUpdate().set("userId", userId).set("accountName", username)
+                .where("id", row.getId()).and("projectId", row.getProjectId())
+                .isNull("userId").and("deleted", false).execute().flatMap(this::checkChanged);
+    }
+
     @Transactional
     public Mono<CustomerView> create(String projectId, CustomerRequests.Create request) {
         return writeLock(projectId)
@@ -287,122 +366,93 @@ public class PropertyCustomerService {
             String projectId, List<CustomerRequests.Create> requests) {
         if (requests == null || requests.isEmpty() || requests.stream().anyMatch(Objects::isNull))
             return Mono.error(error("import_invalid", 400));
-        return Mono.defer(
-                () -> {
-                    var pairs = new HashSet<String>();
-                    var profiles = new HashMap<String, List<String>>();
-                    return writeLock(projectId)
-                            .thenMany(
-                                    Flux.range(0, requests.size())
-                                            .concatMap(
-                                                    index ->
-                                                            ImportValidation.at(
-                                                                    index + 2,
-                                                                    () -> {
-                                                                        var request =
-                                                                                requests.get(index);
-                                                                        validateProfile(
-                                                                                request,
-                                                                                request
-                                                                                        .getCustomerType());
-                                                                        validateLink(
-                                                                                request
-                                                                                        .getCustomerType(),
-                                                                                request.link());
-                                                                        if (!pairs.add(
-                                                                                request.getUserId()
-                                                                                        + "\0"
-                                                                                        + request
-                                                                                                .getSpaceId()))
-                                                                            return Mono.error(
-                                                                                    error(
-                                                                                            "relationship_exists",
-                                                                                            409));
-                                                                        // 性质属于空间，允许同一客户在不同空间填写不同性质；共用资料须一致。
-                                                                        var profile =
-                                                                                Arrays.asList(
-                                                                                        request
-                                                                                                .getCustomerType(),
-                                                                                        request
-                                                                                                .getName(),
-                                                                                        request
-                                                                                                .getTelephone(),
-                                                                                        request
-                                                                                                .getEmail(),
-                                                                                        request
-                                                                                                .getAddress(),
-                                                                                        request
-                                                                                                .getCertificateType(),
-                                                                                        request
-                                                                                                .getCertificateNumber(),
-                                                                                        request
-                                                                                                .getCreditCode(),
-                                                                                        request
-                                                                                                .getLegalRepresentative(),
-                                                                                        request
-                                                                                                .getRegisteredAddress());
-                                                                        var previous =
-                                                                                profiles
-                                                                                        .putIfAbsent(
-                                                                                                request
-                                                                                                        .getUserId(),
-                                                                                                profile);
-                                                                        if (previous != null
-                                                                                && !previous.equals(
-                                                                                        profile))
-                                                                            return Mono.error(
-                                                                                    error(
-                                                                                            "import_profile_conflict",
-                                                                                            400));
-                                                                        return preflightImport(
-                                                                                projectId, request);
-                                                                    })))
-                            .then()
-                            // 全部行预检成功之后才写入；任一并发校验失败整批事务回滚。
-                            .thenMany(
-                                    Flux.range(0, requests.size())
-                                            .concatMap(
-                                                    index ->
-                                                            ImportValidation.at(
-                                                                    index + 2,
-                                                                    () ->
-                                                                            createOne(
-                                                                                    projectId,
-                                                                                    requests.get(
-                                                                                            index)))))
-                            .count()
-                            .map(count -> new CustomerRequests.ImportResult(count.intValue()));
-                });
+        return Mono.defer(() -> {
+            var profiles = new HashMap<List<String>, List<String>>();
+            var rooms = new HashSet<List<String>>();
+            var created = new HashMap<List<String>, PropertyCustomerEntity>();
+            var logins = new HashSet<String>();
+            var newAccounts = new ArrayList<Integer>();
+            return writeLock(projectId)
+                    .thenMany(Flux.range(0, requests.size()).concatMap(index -> ImportValidation.at(index + 2,
+                            () -> preflightImport(projectId, requests.get(index), profiles, rooms, logins, newAccounts, index))))
+                    .then()
+                    .thenMany(Flux.range(0, requests.size()).concatMap(index -> ImportValidation.at(index + 2, () -> {
+                        var request = requests.get(index);
+                        var key = importKey(request);
+                        var existing = created.get(key);
+                        var customer = existing == null
+                                ? insertCustomer(projectId, UUID.randomUUID().toString(), request)
+                                        .doOnNext(row -> created.put(key, row))
+                                : Mono.just(existing);
+                        return customer.flatMap(row -> addRelationship(projectId, row, request.link()));
+                    })))
+                    // 本地校验及所有房间关系写入通过后才发起平台开户。
+                    .thenMany(Flux.fromIterable(newAccounts).concatMap(index -> {
+                        var request = requests.get(index);
+                        return createAccount(created.get(importKey(request)), request)
+                                .onErrorMap(cause -> {
+                                    String code = "error.property_excel_create_failed";
+                                    return new BusinessException.NoStackTrace(code, code, 409, index + 2);
+                                });
+                    }))
+                    .then(Mono.fromSupplier(() -> new CustomerRequests.ImportResult(
+                            requests.size(), newAccounts.size())));
+        });
     }
 
-    private Mono<Void> preflightImport(String projectId, CustomerRequests.Create request) {
-        String id = customerId(projectId, request.getUserId());
-        return selectableUser(request.getUserId())
-                .then(
-                        houses.requireCompleted(
-                                projectId, request.getSpaceId(), CrudAssetPermission.save))
-                .then(customers.findById(id).map(Optional::of).defaultIfEmpty(Optional.empty()))
-                .flatMap(
-                        existing -> {
-                            if (existing.isPresent()) {
-                                if (!Objects.equals(
-                                        existing.get().getCustomerType(),
-                                        request.getCustomerType()))
-                                    return Mono.error(error("identity_immutable", 400));
-                                return authorizedCustomer(
-                                                projectId, id, CrudAssetPermission.save, true)
-                                        .then();
-                            }
-                            var row = new PropertyCustomerEntity();
-                            BeanUtils.copyProperties(request, row);
-                            return validateProfileDictionary(row, null);
-                        })
-                .then(assertNoCurrent(projectId, id, request.getSpaceId()))
-                .then(
-                        "person".equals(request.getCustomerType())
-                                ? dictionaries.validateSelection(
-                                        "customer-nature", request.getNature(), null)
-                                : Mono.empty());
+    private static List<String> importKey(CustomerRequests.Create request) {
+        return List.of(request.getCustomerType(), request.getName(), request.getTelephone());
+    }
+
+    // 同一文件可为新客户绑定多个房间。已有档案须由操作人明确选择，避免误绑业主账号。
+    private Mono<Void> preflightImport(String projectId, CustomerRequests.Create request,
+            Map<List<String>, List<String>> profiles, Set<List<String>> rooms, Set<String> logins,
+            List<Integer> newAccounts, int index) {
+        if (request.getUserId() != null) return Mono.error(error("import_invalid", 400));
+        validateProfile(request, request.getCustomerType());
+        validateLink(request.getCustomerType(), request.link());
+        var key = importKey(request);
+        var pair = new ArrayList<>(key);
+        pair.add(request.getSpaceId());
+        if (!rooms.add(pair)) return Mono.error(error("relationship_exists", 409));
+        var account = request.getAccount();
+        if (account != null) {
+            if (account.isExisting()) throw error("import_invalid", 400);
+            validateAccount(request, request.getCustomerType());
+        }
+        var profile = Arrays.asList(request.getEmail(), request.getAddress(), request.getCertificateType(),
+                request.getCertificateNumber(), request.getCreditCode(), request.getLegalRepresentative(),
+                request.getRegisteredAddress(), request.getGender(), request.getBirthDate(),
+                request.getCustomerStatus(), request.getOwnerVerification(), request.getCustomerTags(),
+                request.getBackupPhone(), request.getEmergencyName(), request.getEmergencyRelation(),
+                request.getEmergencyPhone(), request.getContactName(), request.getContactTitle(),
+                request.getContactMobile(), request.getIndustry(), request.getCardNumber(), request.getPlateNumbers(),
+                request.getParkingAreaId(), request.getParkingSpaceId(), request.getInvoiceType(), request.getInvoiceTitle(),
+                request.getTaxNumber(), request.getBankName(), request.getBankAccount(), request.getInvoiceAddress(),
+                request.getRemark(), account == null ? null : account.getUsername(),
+                account == null ? null : account.getPassword());
+        var previous = profiles.putIfAbsent(key, profile);
+        if (previous != null && !previous.equals(profile)) return Mono.error(error("import_profile_conflict", 400));
+        Mono<Void> checkAccount = Mono.empty();
+        if (previous == null && account != null) {
+            if (!logins.add(account.getUsername().toLowerCase(Locale.ROOT)))
+                return Mono.error(error("account_duplicate", 409));
+            newAccounts.add(index);
+            checkAccount = Mono.defer(() -> resolveAccount(projectId, request, request.getCustomerType()))
+                    .then();
+        }
+        var row = new PropertyCustomerEntity();
+        BeanUtils.copyProperties(request, row);
+        return houses.requireCompleted(projectId, request.getSpaceId(), CrudAssetPermission.read)
+                .then(validateProfileDictionary(row, null))
+                .then("person".equals(request.getCustomerType())
+                        ? dictionaries.validateSelection("customer-nature", request.getNature(), null)
+                        : Mono.empty())
+                .then(Mono.defer(() -> customers.createQuery().where("projectId", projectId)
+                        .and("deleted", false).and("customerType", request.getCustomerType())
+                        .and("name", request.getName()).and("telephone", request.getTelephone()).count()))
+                .flatMap(count -> count == 0 ? Mono.empty() : Mono.error(error("import_existing", 409)))
+                .then(checkAccount);
     }
 
     private Mono<PropertyCustomerEntity> createOne(
@@ -426,7 +476,6 @@ public class PropertyCustomerService {
                                                     return authorizedCustomer(
                                                                     projectId,
                                                                     id,
-                                                                    CrudAssetPermission.save,
                                                                     true)
                                                             .flatMap(
                                                                     old ->
@@ -497,7 +546,8 @@ public class PropertyCustomerService {
         row.setDeleted(false);
         row.setCreateTime(System.currentTimeMillis());
         row.setModifyTime(row.getCreateTime());
-        return validateProfileDictionary(row, null)
+        return validateParking(projectId, row)
+                .then(validateProfileDictionary(row, null))
                 .then(scope.authenticated())
                 .flatMap(
                         auth -> {
@@ -524,11 +574,12 @@ public class PropertyCustomerService {
         if (request == null || request.getVersion() == null || request.getVersion() < 0)
             return Mono.error(error("invalid", 400));
         return writeLock(projectId)
-                .then(authorizedCustomer(projectId, id, CrudAssetPermission.save, false))
+                .then(authorizedCustomer(projectId, id, false))
                 .flatMap(
                         old ->
                                 updateProfile(old, request, false)
-                                        .then(updateNature(projectId, old, request)))
+                                        .then(updateNature(projectId, old, request))
+                                        .then(Mono.defer(() -> openAccount(old, request))))
                 .then(detail(projectId, id));
     }
 
@@ -559,12 +610,41 @@ public class PropertyCustomerService {
         optional.put("creditCode", row.getCreditCode());
         optional.put("legalRepresentative", row.getLegalRepresentative());
         optional.put("registeredAddress", row.getRegisteredAddress());
+        optional.put("gender", row.getGender());
+        optional.put("birthDate", row.getBirthDate());
+        optional.put("customerStatus", row.getCustomerStatus());
+        optional.put("ownerVerification", row.getOwnerVerification());
+        optional.put("customerTags", row.getCustomerTags());
+        optional.put("backupPhone", row.getBackupPhone());
+        optional.put("emergencyName", row.getEmergencyName());
+        optional.put("emergencyRelation", row.getEmergencyRelation());
+        optional.put("emergencyPhone", row.getEmergencyPhone());
+        optional.put("contactName", row.getContactName());
+        optional.put("contactTitle", row.getContactTitle());
+        optional.put("contactMobile", row.getContactMobile());
+        optional.put("industry", row.getIndustry());
+        optional.put("cardNumber", row.getCardNumber());
+        optional.put("plateNumbers", row.getPlateNumbers());
+        optional.put("parkingAreaId", row.getParkingAreaId());
+        optional.put("parkingSpaceId", row.getParkingSpaceId());
+        optional.put("invoiceType", row.getInvoiceType());
+        optional.put("invoiceTitle", row.getInvoiceTitle());
+        optional.put("taxNumber", row.getTaxNumber());
+        optional.put("bankName", row.getBankName());
+        optional.put("bankAccount", row.getBankAccount());
+        optional.put("invoiceAddress", row.getInvoiceAddress());
+        optional.put("remark", row.getRemark());
         optional.forEach(
                 (field, value) -> {
                     if (value == null) update.setNull(field);
                     else update.set(field, value);
                 });
-        return validateProfileDictionary(row, old)
+        return validateParking(old.getProjectId(), row)
+                .then(Mono.defer(() -> {
+                    if (row.getParkingNumbers() == null) update.setNull("parkingNumbers");
+                    else update.set("parkingNumbers", row.getParkingNumbers());
+                    return validateProfileDictionary(row, old);
+                }))
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
@@ -581,7 +661,7 @@ public class PropertyCustomerService {
     public Mono<RelationshipView> link(
             String projectId, String customerId, CustomerRequests.Link request) {
         return writeLock(projectId)
-                .then(authorizedCustomer(projectId, customerId, CrudAssetPermission.save, false))
+                .then(authorizedCustomer(projectId, customerId, false))
                 .flatMap(customer -> addRelationship(projectId, customer, request))
                 .flatMap(row -> relationshipDetail(projectId, row));
     }
@@ -589,9 +669,27 @@ public class PropertyCustomerService {
     private Mono<PropertyCustomerRelationshipEntity> addRelationship(
             String projectId, PropertyCustomerEntity customer, CustomerRequests.Link request) {
         validateLink(customer.getCustomerType(), request);
-        return houses.requireCompleted(projectId, request.getSpaceId(), CrudAssetPermission.save)
+        return houses.requireCompleted(projectId, request.getSpaceId(), CrudAssetPermission.read)
+                .then(scope.space(projectId, request.getSpaceId(), CrudAssetPermission.read))
+                .filter(space -> "space-room".equals(space.getSpaceKind()))
+                .switchIfEmpty(Mono.error(error("room_required", 400)))
+                .then(checkRoles(projectId, request, null))
                 .then(assertNoCurrent(projectId, customer.getId(), request.getSpaceId()))
                 .then(insertRelationship(projectId, customer, request));
+    }
+
+    private Mono<Void> checkRoles(String projectId, CustomerRequests.Link link, String currentId) {
+        if (!Boolean.TRUE.equals(link.getPrimaryContact()) && !Boolean.TRUE.equals(link.getPrimaryPayer()))
+            return Mono.empty();
+        return relationships.createQuery().where("projectId", projectId)
+                .and("spaceId", link.getSpaceId()).and("deleted", false).isNull("endTime").fetch()
+                .filter(other -> !other.getId().equals(currentId))
+                .<Void>handle((other, sink) -> {
+                    if (Boolean.TRUE.equals(link.getPrimaryContact()) && Boolean.TRUE.equals(other.getPrimaryContact()))
+                        sink.error(error("contact_exists", 409));
+                    else if (Boolean.TRUE.equals(link.getPrimaryPayer()) && Boolean.TRUE.equals(other.getPrimaryPayer()))
+                        sink.error(error("payer_exists", 409));
+                }).then();
     }
 
     private Mono<Void> assertNoCurrent(String projectId, String customerId, String spaceId) {
@@ -617,7 +715,7 @@ public class PropertyCustomerService {
         row.setProjectId(projectId);
         row.setCustomerId(customer.getId());
         row.setSpaceId(request.getSpaceId());
-        row.setNature(request.getNature());
+        BeanUtils.copyProperties(request, row);
         row.setStartTime(System.currentTimeMillis());
         Mono<Void> nature =
                 "person".equals(customer.getCustomerType())
@@ -635,8 +733,8 @@ public class PropertyCustomerService {
     @Transactional
     public Mono<Void> deleteRelationship(String projectId, String id, long version) {
         if (version < 0) return Mono.error(error("invalid", 400));
-        return writeLock(projectId, CrudAssetPermission.delete)
-                .then(authorizedRelationship(projectId, id, CrudAssetPermission.delete))
+        return writeLock(projectId)
+                .then(authorizedRelationship(projectId, id))
                 .flatMap(
                         row -> {
                             if (!active(row)) return Mono.error(error("version_conflict", 409));
@@ -675,14 +773,14 @@ public class PropertyCustomerService {
         if (request.getRelationshipVersion() == null || request.getRelationshipVersion() < 0)
             return Mono.error(error("relationship_invalid", 400));
         return authorizedRelationship(
-                        projectId, request.getRelationshipId(), CrudAssetPermission.save)
+                        projectId, request.getRelationshipId())
                 .flatMap(
                         row -> {
                             if (!customer.getId().equals(row.getCustomerId()) || !active(row))
                                 return Mono.error(error("relationship_invalid", 400));
                             var link = new CustomerRequests.Link();
+                            BeanUtils.copyProperties(request, link);
                             link.setSpaceId(row.getSpaceId());
-                            link.setNature(request.getNature());
                             validateLink(customer.getCustomerType(), link);
                             return ("person".equals(customer.getCustomerType())
                                             ? dictionaries.validateSelection(
@@ -690,6 +788,7 @@ public class PropertyCustomerService {
                                                     request.getNature(),
                                                     row.getNature())
                                             : Mono.<Void>empty())
+                                    .then(checkRoles(projectId, link, row.getId()))
                                     .then(scope.authenticated())
                                     .flatMap(
                                             auth -> {
@@ -701,6 +800,12 @@ public class PropertyCustomerService {
                                                 if (request.getNature() == null)
                                                     update.setNull("nature");
                                                 else update.set("nature", request.getNature());
+                                                var values = new org.springframework.beans.BeanWrapperImpl(link);
+                                                for (String field : RELATION_FIELDS) {
+                                                    Object value = values.getPropertyValue(field);
+                                                    if (value == null) update.setNull(field);
+                                                    else update.set(field, value);
+                                                }
                                                 return update.where("id", row.getId())
                                                         .and("projectId", projectId)
                                                         .and("deleted", false)
@@ -715,8 +820,8 @@ public class PropertyCustomerService {
     }
 
     private Mono<PropertyCustomerRelationshipEntity> authorizedRelationship(
-            String projectId, String id, CrudAssetPermission permission) {
-        return scope.spaces(projectId, null, permission)
+            String projectId, String id) {
+        return scope.spaces(projectId, null, CrudAssetPermission.read)
                 .flatMap(spaces -> scopedRelations(projectId, spaces))
                 .flatMap(
                         rows ->
@@ -746,12 +851,9 @@ public class PropertyCustomerService {
                                                                         row.getCustomerId()))));
     }
 
+    // 客户操作由控制器校验菜单动作，房间继承小区访问范围，客户变更不修改平台空间。
     private Mono<Void> writeLock(String projectId) {
-        return writeLock(projectId, CrudAssetPermission.save);
-    }
-
-    private Mono<Void> writeLock(String projectId, CrudAssetPermission permission) {
-        return scope.spaces(projectId, null, permission).then(scope.lock(projectId));
+        return scope.lock(projectId);
     }
 
     private Mono<Map<String, PropertyCustomerEntity>> customerMap(
@@ -810,14 +912,56 @@ public class PropertyCustomerService {
         return view;
     }
 
+    private Mono<Void> validateParking(String projectId, PropertyCustomerEntity row) {
+        String area = row.getParkingAreaId();
+        String spot = row.getParkingSpaceId();
+        if (area == null && spot == null) return Mono.empty();
+        if (!"person".equals(row.getCustomerType()) || StringUtils.isAnyBlank(area, spot)
+                || tooLong(area, 64) || tooLong(spot, 64))
+            return Mono.error(error("parking_invalid", 400));
+        return scope.spaces(projectId, null, CrudAssetPermission.read)
+                .map(PropertyCustomerService::indexSpaces)
+                .flatMap(nodes -> {
+                    var node = nodes.get(spot);
+                    if (node == null || !"space-parking-space".equals(node.getSpaceKind()))
+                        return Mono.error(error("parking_invalid", 400));
+                    var visited = new HashSet<String>();
+                    while (node.getParentId() != null && visited.add(node.getId())) {
+                        node = nodes.get(node.getParentId());
+                        if (node == null) break;
+                        if ("space-parking-area".equals(node.getSpaceKind())) {
+                            if (area.equals(node.getId())) {
+                                row.setParkingNumbers(node.getName() + " / " + nodes.get(spot).getName());
+                                return Mono.empty();
+                            }
+                            break;
+                        }
+                    }
+                    return Mono.error(error("parking_invalid", 400));
+                });
+    }
+
     private Mono<Void> validateProfileDictionary(
             PropertyCustomerEntity row, PropertyCustomerEntity old) {
+        if ("company".equals(row.getCustomerType()) && row.getIndustry() != null)
+            return dictionaries.validateSelection("customer-industry", row.getIndustry(),
+                    old == null ? null : old.getIndustry());
         if (!"person".equals(row.getCustomerType()) || row.getCertificateType() == null)
             return Mono.empty();
-        return dictionaries.validateSelection(
-                "certificate-type",
-                row.getCertificateType(),
-                old == null ? null : old.getCertificateType());
+        String value = row.getCertificateType();
+        if ("id-card".equals(value) && StringUtils.isBlank(row.getCertificateNumber()))
+            return Mono.error(error("certificate_required", 400));
+        if (!"id-card".equals(value) && StringUtils.isBlank(row.getCertificateNumber())) {
+            return dictionaries.items("certificate-type").flatMap(options -> {
+                var selected = options.stream().filter(item -> value.equals(item.value())).findFirst();
+                if (selected.isPresent() && Set.of("居民身份证", "身份证").contains(selected.get().text()))
+                    return Mono.error(error("certificate_required", 400));
+                if (selected.filter(SaasArchiveDictionary.Option::enabled).isPresent()
+                        || (old != null && value.equals(old.getCertificateType()))) return Mono.empty();
+                return Mono.error(ArchiveScope.error("dictionary_value_unavailable", 409));
+            });
+        }
+        return dictionaries.validateSelection("certificate-type", value, old == null ? null : old.getCertificateType());
     }
 
     static void validateProfile(CustomerRequests.Profile request, String type) {
@@ -832,6 +976,30 @@ public class PropertyCustomerService {
                 || tooLong(request.getCertificateNumber(), 128)
                 || tooLong(request.getCreditCode(), 128)
                 || tooLong(request.getLegalRepresentative(), 128)
+                || tooLong(request.getGender(), 12)
+                || tooLong(request.getBirthDate(), 10)
+                || tooLong(request.getCustomerStatus(), 16)
+                || (request.getOwnerVerification() != null
+                    && !Set.of("verified", "unbound").contains(request.getOwnerVerification()))
+                || tooLong(request.getCustomerTags(), 256)
+                || tooLong(request.getBackupPhone(), 64)
+                || tooLong(request.getEmergencyName(), 128)
+                || tooLong(request.getEmergencyRelation(), 64)
+                || tooLong(request.getEmergencyPhone(), 64)
+                || tooLong(request.getContactName(), 128)
+                || tooLong(request.getContactTitle(), 128)
+                || tooLong(request.getContactMobile(), 64)
+                || tooLong(request.getIndustry(), 128)
+                || tooLong(request.getCardNumber(), 128)
+                || tooLong(request.getPlateNumbers(), 256)
+                || tooLong(request.getInvoiceType(), 32)
+                || tooLong(request.getInvoiceTitle(), 256)
+                || tooLong(request.getTaxNumber(), 128)
+                || tooLong(request.getBankName(), 128)
+                || tooLong(request.getBankAccount(), 128)
+                || tooLong(request.getInvoiceAddress(), 512)
+                || tooLong(request.getRemark(), 1000)
+                || !validDate(request.getBirthDate())
                 || tooLong(request.getRegisteredAddress(), 512)) throw error("invalid", 400);
         if ("company".equals(type)
                 && (request.getCertificateType() != null || request.getCertificateNumber() != null))
@@ -844,7 +1012,16 @@ public class PropertyCustomerService {
     }
 
     static void validateLink(String type, CustomerRequests.Link request) {
-        if (request == null || StringUtils.isBlank(request.getSpaceId()))
+        if (request != null && (!validFileIds(request.getDocumentFileIds())
+                || !validFileIds(request.getFaceFileIds())
+                || ("company".equals(type) && request.getFaceFileIds() != null)))
+            throw error("relationship_invalid", 400);
+        if (request == null || StringUtils.isBlank(request.getSpaceId())
+                || tooLong(request.getOwnershipNumber(), 128) || tooLong(request.getLeaseNumber(), 128)
+                || !validDate(request.getMoveInDate()) || !validDate(request.getLeaseStart())
+                || !validDate(request.getLeaseEnd())
+                || (request.getLeaseStart() != null && request.getLeaseEnd() != null
+                    && request.getLeaseStart().compareTo(request.getLeaseEnd()) > 0))
             throw error("relationship_invalid", 400);
         if ("company".equals(type)) {
             if (request.getNature() != null) throw error("company_person_fields", 400);
@@ -853,6 +1030,19 @@ public class PropertyCustomerService {
                 || request.getNature().length() > 64) {
             throw error("relationship_invalid", 400);
         }
+    }
+
+    private static boolean validDate(String date) {
+        if (date == null) return true;
+        try {
+            return date.length() == 10 && java.time.LocalDate.parse(date).toString().equals(date);
+        } catch (java.time.format.DateTimeParseException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean validFileIds(String ids) {
+        return ids == null || (ids.length() <= 2048 && ids.matches("[a-zA-Z0-9_-]{1,128}(,[a-zA-Z0-9_-]{1,128}){0,19}"));
     }
 
     private static boolean tooLong(String value, int max) {

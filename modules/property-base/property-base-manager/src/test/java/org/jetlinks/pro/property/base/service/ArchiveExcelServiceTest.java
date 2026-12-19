@@ -20,10 +20,9 @@ class ArchiveExcelServiceTest {
     final ArchiveScope scope = mock(ArchiveScope.class);
     final PropertyHouseService houses = mock(PropertyHouseService.class);
     final PropertyCustomerService customers = mock(PropertyCustomerService.class);
-    final PropertyUserService users = mock(PropertyUserService.class);
     final SaasArchiveDictionary dictionary = mock(SaasArchiveDictionary.class);
     final ArchiveExcelService service =
-            new ArchiveExcelService(scope, houses, customers, users, dictionary);
+            new ArchiveExcelService(scope, houses, customers, dictionary);
 
     @Test
     void archiveIncludesRoomsParkingAndCommonAreasBeforePagingAndExport() {
@@ -110,33 +109,30 @@ class ArchiveExcelServiceTest {
     }
 
     @Test
-    void customerTemplatesLeaveEntrySheetBlankAndKeepOneSeparateExample() {
-        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
+    void customerTemplatesRequireRemovingInlineExample() {
+        when(scope.archiveName("project", CrudAssetPermission.read)).thenReturn(Mono.just("5G园区"));
         var first = new PropertyHouseService.HouseView();
+        first.setRoom(true);
         first.setCompleted(true);
         first.setFullName("5G园区/101");
         var second = new PropertyHouseService.HouseView();
+        second.setRoom(true);
         second.setCompleted(true);
         second.setFullName("5G园区/102");
         when(houses.export(eq("project"), isNull(), any()))
                 .thenReturn(Mono.just(List.of(first, second)));
         when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
-        when(users.customerReferences()).thenReturn(Mono.just(List.of()));
         for (String type : List.of("person", "company")) {
             var document = service.template("project", type).block();
-            assertTrue(document.data().rows().isEmpty());
-            assertFalse(document.options().containsKey("spacePath"));
-            var example =
-                    document.references().stream()
-                            .filter(sheet -> sheet.name().equals("填写示例"))
-                            .findFirst()
-                            .orElseThrow();
-            assertEquals(document.data().columns(), example.columns());
-            assertEquals(1, example.rows().size());
-            assertNotNull(
-                    example.rows()
-                            .get(0)
-                            .get("person".equals(type) ? "personName" : "companyName"));
+            assertTrue(document.references().isEmpty());
+            assertEquals(List.of("5G园区/101", "5G园区/102"), document.options().get("spacePath"));
+            assertEquals(1, document.data().rows().size());
+            var upload = mock(FilePart.class);
+            when(upload.filename()).thenReturn("customers.xlsx");
+            when(upload.content()).thenReturn(ArchiveExcel.write(document));
+            StepVerifier.create(service.importCustomers("project", type, upload))
+                    .expectErrorMatches(e -> "error.property_excel_example".equals(e.getMessage())).verify();
+            verifyNoInteractions(customers);
         }
     }
 
@@ -405,51 +401,26 @@ class ArchiveExcelServiceTest {
                 userRepo = mock(org.hswebframework.ezorm.rdb.mapping.ReactiveRepository.class);
         var domain =
                 new PropertyCustomerService(
-                        customerRepo, relationRepo, userRepo, scope, dictionary, houses);
-        when(scope.spaces("project", null, CrudAssetPermission.save))
-                .thenReturn(Mono.just(List.of()));
+                        customerRepo, relationRepo, userRepo, scope, dictionary, houses, mock(SaasUserSource.class));
         when(scope.lock("project")).thenReturn(Mono.empty());
-        var auth = new org.hswebframework.web.authorization.simple.SimpleAuthentication();
-        when(scope.authenticated()).thenReturn(Mono.just(auth));
-        var user = new PropertyUserEntity();
-        user.setStatus((byte) 1);
-        user.setDeleted(false);
-        when(userRepo.findById(anyString())).thenReturn(Mono.just(user));
-        when(customerRepo.findById(anyString())).thenReturn(Mono.empty());
-        org.hswebframework.ezorm.rdb.mapping.ReactiveQuery<PropertyCustomerRelationshipEntity>
-                query =
-                        mock(
-                                org.hswebframework.ezorm.rdb.mapping.ReactiveQuery.class,
-                                RETURNS_SELF);
-        when(relationRepo.createQuery()).thenReturn(query);
+        org.hswebframework.ezorm.rdb.mapping.ReactiveQuery<PropertyCustomerEntity> query =
+                mock(org.hswebframework.ezorm.rdb.mapping.ReactiveQuery.class, RETURNS_SELF);
+        when(customerRepo.createQuery()).thenReturn(query);
         when(query.count()).thenReturn(Mono.just(0));
         when(dictionary.validateSelection("customer-nature", "owner", null))
                 .thenReturn(Mono.empty());
-        when(houses.requireCompleted("project", "101", CrudAssetPermission.save))
+        when(houses.requireCompleted("project", "101", CrudAssetPermission.read))
                 .thenReturn(Mono.just(new PropertyHouseEntity()));
-        when(houses.requireCompleted("project", "102", CrudAssetPermission.save))
+        when(houses.requireCompleted("project", "102", CrudAssetPermission.read))
                 .thenReturn(
                         Mono.error(new BusinessException.NoStackTrace("house-incomplete", 409)));
         var first = person("alice", "101");
         var second = person("bob", "102");
-        try (var assets = mockStatic(org.jetlinks.pro.assets.AssetsHolder.class)) {
-            assets.when(
-                            () ->
-                                    org.jetlinks.pro.assets.AssetsHolder.assertPermission(
-                                            any(org.jetlinks.pro.assets.AssetType.class),
-                                            anyString(),
-                                            any(CrudAssetPermission.class)))
-                    .thenReturn(Mono.empty());
-            var rows = new ArrayList<>(Collections.nCopies(1001, first));
-            rows.set(1, second);
-            StepVerifier.create(domain.importCustomers("project", rows))
-                    .expectErrorSatisfies(
-                            error -> {
-                                assertInstanceOf(BusinessException.class, error);
-                                assertEquals(3, ((BusinessException) error).getArgs()[0]);
-                            })
-                    .verify();
-        }
+        StepVerifier.create(domain.importCustomers("project", List.of(first, second)))
+                .expectErrorSatisfies(error -> {
+                    assertInstanceOf(BusinessException.class, error);
+                    assertEquals(3, ((BusinessException) error).getArgs()[0]);
+                }).verify();
         verify(customerRepo, never()).insert(any(PropertyCustomerEntity.class));
         verify(relationRepo, never()).insert(any(PropertyCustomerRelationshipEntity.class));
     }
@@ -457,7 +428,6 @@ class ArchiveExcelServiceTest {
     private static org.jetlinks.pro.property.base.customer.CustomerRequests.Create person(
             String user, String space) {
         var row = new org.jetlinks.pro.property.base.customer.CustomerRequests.Create();
-        row.setUserId(user);
         row.setCustomerType("person");
         row.setName(user);
         row.setTelephone("001");

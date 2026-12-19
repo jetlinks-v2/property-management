@@ -100,7 +100,9 @@ public class PropertySpaceController {
     @ResourceAction(id = "query", name = "查询")
     public Mono<List<PropertySpaceService.SpaceView>> tree(
             @RequestParam String projectId,
-            @RequestParam(defaultValue = "false") boolean customerBound) {
+            @RequestParam(defaultValue = "false") boolean customerBound,
+            @RequestParam(defaultValue = "false") boolean roomsOnly) {
+        if (roomsOnly) return spaces.roomTree(projectId, customerBound);
         return customerBound ? spaces.customerTree(projectId) : spaces.tree(projectId);
     }
 

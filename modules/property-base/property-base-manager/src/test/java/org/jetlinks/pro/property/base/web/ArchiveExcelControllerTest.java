@@ -27,10 +27,9 @@ class ArchiveExcelControllerTest {
     final ArchiveScope scope = mock(ArchiveScope.class);
     final PropertyHouseService houses = mock(PropertyHouseService.class);
     final PropertyCustomerService customers = mock(PropertyCustomerService.class);
-    final PropertyUserService users = mock(PropertyUserService.class);
     final SaasArchiveDictionary dictionary = mock(SaasArchiveDictionary.class);
     final ArchiveExcelService excel =
-            new ArchiveExcelService(scope, houses, customers, users, dictionary);
+            new ArchiveExcelService(scope, houses, customers, dictionary);
     final WebTestClient client =
             WebTestClient.bindToController(
                             new PropertyHouseController(houses, excel, mock(org.jetlinks.pro.property.base.command.PropertyHouseholdCommandSupport.class)),

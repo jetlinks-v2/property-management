@@ -8,6 +8,8 @@ import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.command.CommandSupportManagerProviders;
 import org.jetlinks.sdk.server.auth.UserDetail;
 import org.jetlinks.sdk.server.auth.UserInfo;
+import org.jetlinks.sdk.server.auth.UserSaveRequest;
+import org.jetlinks.sdk.server.auth.cmd.CreateUserCommand;
 import org.jetlinks.sdk.server.auth.cmd.QueryUserDetailPageCommand;
 import org.jetlinks.sdk.server.commons.cmd.QueryListCommand;
 import org.jetlinks.sdk.server.commons.cmd.QueryPagerCommand;
@@ -38,6 +40,35 @@ public class SaasUserSource {
     static final int PAGE_SIZE = 200;
     private static final int AUTHORIZED_BATCH_SIZE = 1000;
     private static final int AUTHORIZED_QUERY_CONCURRENCY = 4;
+
+    /** 开户沿用操作员的身份和平台写权限。 */
+    public Mono<String> createCustomerAccount(UserSaveRequest.User user) {
+        var data = new UserSaveRequest();
+        data.setUser(user);
+        var command = new CreateUserCommand().setRequest(data);
+        return CommandSupportManagerProviders.getCommandSupport("authService:user")
+                .as(CommandSupportManagerProviders.clusterRouter(serverId))
+                .flatMap(support -> support.execute(command))
+                .filter(id -> text(id, 64))
+                .switchIfEmpty(Mono.error(new BusinessException.NoStackTrace(
+                        "error.property_user_source_unavailable", 503)))
+                .timeout(Duration.ofSeconds(20));
+    }
+
+    /** 精确查询保留当前人员的应用和租户上下文，不能使用后台同步的全量数据。 */
+    public Mono<Optional<UserDetail>> customerAccount(String username) {
+        var query = new QueryParamEntity();
+        query.setPageSize(2);
+        query.and("username", "eq", username);
+        return page(query).map(result -> {
+            if (result.getData() == null || result.getTotal() != result.getData().size()
+                    || result.getTotal() > 1) throw invalid();
+            if (result.getTotal() == 0) return Optional.<UserDetail>empty();
+            var user = result.getData().get(0);
+            if (!username.equals(user.getUsername()) || !text(user.getId(), 64)) throw invalid();
+            return Optional.of(user);
+        }).switchIfEmpty(Mono.error(invalid()));
+    }
 
     public Mono<Map<String, UserDetail>> fetchAll() {
         return Mono.defer(() -> readPage(0, -1, new LinkedHashMap<>()))

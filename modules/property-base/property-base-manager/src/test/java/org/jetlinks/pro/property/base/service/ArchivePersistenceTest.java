@@ -182,6 +182,19 @@ class ArchivePersistenceTest {
     }
 
     @Test
+    void customerManagementKeepsUnboundRoomsAndOnlyTheirAncestors() {
+        var tree = spaceService.roomTree("tower", false).contextWrite(all()).block(WAIT);
+        assertEquals(List.of("tower"), tree.stream().map(PropertySpaceService.SpaceView::getId).toList());
+        var branches = tree.get(0).getChildren();
+        assertEquals(List.of("middle"), branches.stream().map(PropertySpaceService.SpaceView::getId).toList());
+        assertEquals(List.of("room"), branches.get(0).getChildren().stream().map(PropertySpaceService.SpaceView::getId).toList());
+        assertTrue(spaceService.roomTree("tower", true).contextWrite(all()).block(WAIT).isEmpty());
+        spaces.createUpdate().set("spaceKind", "space-parking-space").where("id", "room").execute().block(WAIT);
+        assertTrue(spaceService.roomTree("tower", false).contextWrite(all()).block(WAIT).isEmpty());
+        assertFalse(spaceService.tree("tower").contextWrite(all()).block(WAIT).isEmpty());
+    }
+
+    @Test
     void financeTreeAndHousePageUseActiveCustomersAtAnyLevelWithoutChangingSourceLeaves() {
         spaces.createUpdate().set("spaceKind", "space-room").where("id", "middle").execute().block(WAIT);
         for (var id : List.of("unit", "middle", "room")) {

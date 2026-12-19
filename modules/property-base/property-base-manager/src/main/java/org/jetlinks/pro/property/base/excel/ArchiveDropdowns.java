@@ -28,13 +28,19 @@ final class ArchiveDropdowns {
         }
         int column = 0;
         for (var entry : document.options().entrySet()) {
-            String name = "_option_" + column;
+            String name = entry.getKey().startsWith("_parking_") ? entry.getKey() : "_option_" + column;
             range(book, column++, name, entry.getValue());
             int target = document.data().columns().indexOf(entry.getKey());
             if (ArchiveImportSchema.HOUSE_SHEETS.contains(entry.getKey())) {
                 validation(book.getSheet(entry.getKey()), 0, name, true);
             } else if (target >= 0) {
                 validation(book.getSheetAt(0), target, name, true);
+                if ("parkingArea".equals(entry.getKey())) {
+                    int slot = document.data().columns().indexOf("parkingSpace");
+                    String formula = "INDIRECT(\"_parking_\"&IFERROR(MATCH($" + letter(target)
+                            + "2," + name + ",0),0))";
+                    validation(book.getSheetAt(0), slot, formula, true);
+                }
             }
         }
         book.setSheetVisibility(book.getSheetIndex(source), SheetVisibility.VERY_HIDDEN);

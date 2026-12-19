@@ -10,6 +10,9 @@ import org.jetlinks.pro.property.base.house.PropertyHouseholdInfo;
 import reactor.core.publisher.Flux;
 
 import org.hswebframework.web.api.crud.entity.PagerResult;
+import org.hswebframework.web.exception.BusinessException;
+import org.hswebframework.web.i18n.LocaleUtils;
+import org.springframework.context.support.ResourceBundleMessageSource;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.annotation.Authorize;
 import org.hswebframework.web.authorization.annotation.Resource;
@@ -38,6 +41,28 @@ public class PropertyCustomerController {
     private final PropertyCustomerService customers;
     private final ArchiveExcelService excel;
     private final PropertyHouseholdCommandSupport households;
+
+    // 私有化网关不透传异常参数，在响应前按请求语言解析行号和具体原因。
+    private static final ResourceBundleMessageSource MESSAGES = new ResourceBundleMessageSource();
+    static {
+        MESSAGES.setBasename("i18n/property-base-manager/messages");
+        MESSAGES.setDefaultEncoding("UTF-8");
+    }
+
+    private static <T> Mono<T> customerError(BusinessException error) {
+        String key = error.getMessage();
+        if (key == null || !key.startsWith("error.property_")) return Mono.error(error);
+        return LocaleUtils.currentReactive().defaultIfEmpty(java.util.Locale.CHINESE).flatMap(locale -> {
+            Object[] args = error.getArgs() == null ? new Object[0] : error.getArgs().clone();
+            if ("error.property_excel_row".equals(key) && args.length == 2
+                    && args[1] instanceof String detail && detail.startsWith("error.property_")) {
+                args[1] = MESSAGES.getMessage(detail, null, detail, locale);
+            }
+            String text = MESSAGES.getMessage(key, args, key, locale);
+            return Mono.error(new BusinessException.NoStackTrace(text, error.getCode() == null ? key : error.getCode(),
+                    error.getStatus(), args));
+        });
+    }
 
     /** 双向只读关系查询与业务RPC共用权限、历史及逻辑删除过滤。 */
     @GetMapping("/{id}/houses")
@@ -80,11 +105,12 @@ public class PropertyCustomerController {
 
     @PostMapping
     @ResourceAction(id = "save", name = "保存")
-    @Operation(summary = "为同步客户用户建档并关联已完善房屋")
+    @Operation(summary = "创建客户、绑定已完善房间并按需开通平台账号")
     public Mono<CustomerView> create(
             @RequestParam String projectId,
             @RequestBody CustomerRequests.Create request) {
-        return customers.create(projectId, request);
+        return customers.register(projectId, request)
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @PutMapping("/{id}")
@@ -94,7 +120,8 @@ public class PropertyCustomerController {
             @RequestParam String projectId,
             @PathVariable String id,
             @RequestBody CustomerRequests.Profile request) {
-        return customers.update(projectId, id, request);
+        return customers.update(projectId, id, request)
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @PostMapping("/{id}/relationships")
@@ -104,7 +131,8 @@ public class PropertyCustomerController {
             @RequestParam String projectId,
             @PathVariable String id,
             @RequestBody CustomerRequests.Link request) {
-        return customers.link(projectId, id, request);
+        return customers.link(projectId, id, request)
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @DeleteMapping("/relationships/{id}")
@@ -113,7 +141,8 @@ public class PropertyCustomerController {
     public Mono<Void> deleteRelationship(
             @RequestParam String projectId,
             @PathVariable String id, @RequestParam long version) {
-        return customers.deleteRelationship(projectId, id, version);
+        return customers.deleteRelationship(projectId, id, version)
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @PostMapping("/_history")
@@ -133,7 +162,8 @@ public class PropertyCustomerController {
             @RequestParam String customerType,
             ServerHttpResponse response) {
         return excel.template(projectId, ArchiveImportSchema.customerType(customerType))
-                .flatMap(document -> excel.write(document, response));
+                .flatMap(document -> excel.write(document, response))
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @PostMapping(value = "/_import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -142,7 +172,8 @@ public class PropertyCustomerController {
             @RequestParam String projectId,
             @RequestParam String customerType,
             @RequestPart("file") FilePart file) {
-        return excel.importCustomers(projectId, customerType, file);
+        return excel.importCustomers(projectId, customerType, file)
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 
     @PostMapping("/_export")
@@ -154,6 +185,7 @@ public class PropertyCustomerController {
             @RequestBody QueryParamEntity query,
             ServerHttpResponse response) {
         return excel.exportCustomers(projectId, spaceId, query, history)
-                .flatMap(document -> excel.write(document, response));
+                .flatMap(document -> excel.write(document, response))
+                .onErrorResume(BusinessException.class, PropertyCustomerController::customerError);
     }
 }
