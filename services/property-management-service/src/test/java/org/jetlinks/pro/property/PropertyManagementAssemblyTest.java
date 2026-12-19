@@ -42,10 +42,13 @@ class PropertyManagementAssemblyTest {
         assertDoesNotThrow(() -> scanner.scan(
                 "org.jetlinks.pro.property", "org.jetlinks.pro.patrol", "org.jetlinks.pro.smartpark"));
         for (var name : List.of("propertyOrganizationService", "houseSettingService",
-                "decorationApplicationService", "patrolPointController", "repairOrderController",
-                "qualityTaskController", "facilityTaskController", "handoverProblemController",
+                "repairOrderController", "facilityTaskController", "officeController",
                 "warehouseDirectoryController", "warehouseDocumentController", "warehouseMasterController")) {
             assertTrue(registry.containsBeanDefinition(name), name);
+        }
+        for (var excluded : List.of("decorationApplicationService", "patrolPointController",
+                "qualityTaskController", "handoverProblemController")) {
+            assertFalse(registry.containsBeanDefinition(excluded), excluded);
         }
         for (var legacy : List.of("org.jetlinks.pro.property.base.PropertyBaseApplication",
                 "org.jetlinks.pro.property.finance.PropertyFinanceApplication",
@@ -61,10 +64,14 @@ class PropertyManagementAssemblyTest {
             var routes = new HashMap<String, com.fasterxml.jackson.databind.JsonNode>();
             rows.forEach(row -> assertNull(routes.put(row.path("path").asText(), row), "duplicate route"));
             for (var path : List.of("/property/**", "/property/finance/**",
-                    "/property/facility-energy/**", "/property/handover/**", "/park/patrol/**",
-                    "/repair/**", "/quality/**", "/decoration/**")) {
+                    "/property/facility-energy/**", "/repair/**")) {
                 assertTrue(routes.containsKey(path), path);
                 assertTrue(routes.get(path).path("authorize").asBoolean(), path);
+            }
+            for (var path : List.of("/property/handover/**", "/park/patrol/**", "/quality/**", "/decoration/**",
+                    "/v3/api-docs/cloud-patrol", "/v3/api-docs/property-quality-service",
+                    "/v3/api-docs/property-decoration-service", "/v3/api-docs/smart-park-handover-service")) {
+                assertFalse(routes.containsKey(path), path);
             }
             assertTrue(new PathPatternParser().parse("/property/**")
                     .matches(PathContainer.parsePath("/property/warehouse/projects")));
@@ -75,7 +82,7 @@ class PropertyManagementAssemblyTest {
             var parser = new PathPatternParser();
             assertTrue(parser.parse("/property/facility-energy/**")
                     .matches(PathContainer.parsePath("/property/facility-energy/tasks/_query")));
-            for (var domain : List.of("finance", "facility-energy", "handover")) {
+            for (var domain : List.of("finance", "facility-energy")) {
                 assertTrue(routes.get("/property/" + domain + "/**").path("order").asInt()
                         < routes.get("/property/**").path("order").asInt());
             }

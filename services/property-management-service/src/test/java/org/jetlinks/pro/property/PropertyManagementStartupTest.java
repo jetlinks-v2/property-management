@@ -95,15 +95,17 @@ class PropertyManagementStartupTest {
                 .block(Duration.ofSeconds(20));
         assertNotNull(tables);
         for (var table : List.of("pm_oa_entry", "pm_organization", "pm_fin_house_setting", "pm_fin_standard", "fe_standard",
-                "pd_application", "pt_task", "sp_repair_order", "pq_task", "fe_device", "sp_handover_problem")) {
+                "sp_repair_order", "fe_device", "pm_wh_stock")) {
             assertTrue(tables.contains(table), table);
         }
         web.get().uri("/property/oa").exchange().expectStatus().isUnauthorized();
         web.get().uri("/property/organization/_tree").exchange().expectStatus().isUnauthorized();
-        web.get().uri("/property/handover/problem/_query").exchange().expectStatus().isUnauthorized();
+        for (var table : List.of("pd_application", "pt_task", "pq_task", "sp_handover_problem")) {
+            assertFalse(tables.contains(table), table);
+        }
+        web.get().uri("/property/warehouse/projects").exchange().expectStatus().isUnauthorized();
         for (var path : List.of("/property/finance/subjects/_query", "/property/facility-energy/tasks/_query",
-                "/decoration/applications/_query", "/park/patrol/points/_query",
-                "/repair/orders/_query", "/quality/tasks/_query")) {
+                "/repair/orders/_query")) {
             web.post().uri(path).bodyValue(java.util.Map.of()).exchange().expectStatus().isUnauthorized();
         }
     }

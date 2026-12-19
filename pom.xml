@@ -27,12 +27,8 @@
     <modules>
         <module>modules/property-base</module>
         <module>modules/property-finance</module>
-        <module>modules/property-decoration</module>
-        <module>modules/property-patrol</module>
         <module>modules/property-repair</module>
-        <module>modules/property-quality</module>
         <module>modules/property-facility-energy</module>
-        <module>modules/property-handover</module>
         <module>modules/property-warehouse</module>
         <module>modules/property-oa</module>
         <module>modules/property-runtime-support</module>

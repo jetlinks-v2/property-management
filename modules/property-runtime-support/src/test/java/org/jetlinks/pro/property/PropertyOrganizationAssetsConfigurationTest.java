@@ -11,7 +11,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.assets.impl.supports.OrgIncludeChildrenAssetsAccessSupport;
 import org.jetlinks.pro.assets.impl.supports.OrgIncludeParentAssetsAccessSupport;
 import org.jetlinks.pro.authorize.OrgDimensionType;
-import org.jetlinks.pro.property.quality.asset.QualityOrganizationAssetsConfiguration;
 import org.jetlinks.pro.smartpark.repair.asset.RepairAssetsConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -40,9 +39,8 @@ class PropertyOrganizationAssetsConfigurationTest {
     @Test
     void expandedScopeMatchesEachOriginalDomainRuleForReadAndWrite() {
         var unified = new PropertyOrganizationAssetsConfiguration();
-        var quality = new QualityOrganizationAssetsConfiguration();
         var repair = new RepairAssetsConfiguration();
-        for (var type : List.of("qualityWorkOrder", "qualityTask", "repairOrder", "space", "facilityDevice")) {
+        for (var type : List.of("repairOrder", "space", "facilityDevice")) {
             for (var permission : List.of(CrudAssetPermission.read, CrudAssetPermission.save)) {
                 for (boolean organization : List.of(false, true)) {
                     var auth = new SimpleAuthentication();
@@ -51,9 +49,7 @@ class PropertyOrganizationAssetsConfigurationTest {
                     var actual = QueryParamEntity.of();
                     var expected = QueryParamEntity.of();
                     var parent = unified.orgIncludeParentAssetsAccessSupport(manager);
-                    var originalParent = type.startsWith("quality")
-                            ? quality.orgIncludeParentAssetsAccessSupport(manager)
-                            : repair.orgIncludeParentAssetsAccessSupport(manager);
+                    var originalParent = repair.orgIncludeParentAssetsAccessSupport(manager);
                     actual.toNestQuery(n -> parent.injectConditional0(n.nest(), auth, type, "id", permission).block());
                     expected.toNestQuery(n -> originalParent.injectConditional0(n.nest(), auth, type, "id", permission).block());
                     assertEquals(JSON.toJSONString(expected), JSON.toJSONString(actual), type + permission);
@@ -61,9 +57,7 @@ class PropertyOrganizationAssetsConfigurationTest {
                     actual = QueryParamEntity.of();
                     expected = QueryParamEntity.of();
                     var children = unified.orgIncludeChildrenAssetsAccessSupport(manager);
-                    var originalChildren = type.startsWith("quality")
-                            ? quality.orgIncludeChildrenAssetsAccessSupport(manager)
-                            : repair.orgIncludeChildrenAssetsAccessSupport(manager);
+                    var originalChildren = repair.orgIncludeChildrenAssetsAccessSupport(manager);
                     actual.toNestQuery(n -> children.injectConditional0(n.nest(), auth, type, "id", permission).block());
                     expected.toNestQuery(n -> originalChildren.injectConditional0(n.nest(), auth, type, "id", permission).block());
                     assertEquals(JSON.toJSONString(expected), JSON.toJSONString(actual), type + permission);

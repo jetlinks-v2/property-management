@@ -1,4 +1,4 @@
-package org.jetlinks.pro.property.quality;
+package org.jetlinks.pro.property;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
@@ -13,9 +13,9 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 独立业务库不注册 Cloud 文件入口，防止重启注册顺序改变附件的实际所有者。 */
-class QualityFileOwnershipTest {
+class PropertyFileOwnershipTest {
     @Test
-    void excludesPublicFileControllersAndCommandsButKeepsQualityExport() {
+    void excludesPublicFileControllersAndCommandsButKeepsWarehouseApi() {
         var registry = new DefaultListableBeanFactory();
         var scanner = new ClassPathBeanDefinitionScanner(registry);
         for (var filter : org.jetlinks.pro.property.PropertyManagementApplication.class
@@ -26,12 +26,12 @@ class QualityFileOwnershipTest {
             }
         }
         scanner.scan("org.jetlinks.pro.io.file.web", "org.jetlinks.pro.io.command",
-                     "org.jetlinks.pro.property.quality.web");
+                     "org.jetlinks.pro.property.warehouse.web");
         assertFalse(registry.containsBeanDefinition("fileManagerController"));
         assertFalse(registry.containsBeanDefinition("databaseFileManagerController"));
         assertFalse(registry.containsBeanDefinition("systemFileManagerController"));
         assertFalse(registry.containsBeanDefinition("fileCommandSupportManager"));
         assertFalse(registry.containsBeanDefinition("systemFileCommandSupportManager"));
-        assertTrue(registry.containsBeanDefinition("qualityReportController"));
+        assertTrue(registry.containsBeanDefinition("warehouseDirectoryController"));
     }
 }

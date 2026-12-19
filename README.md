@@ -1,6 +1,6 @@
 # 物业管理后端
 
-基于 JetLinks SaaS 2.20，基础档案、财务收费、装修管理、智能巡更、报事报修、品质核查、设施能源、承接查验、仓库管理和协同办公由一个启动工程统一运行，共用一个 PostgreSQL 数据库及 schema。业务模块、接口路径、命令契约、应用模板和资产权限边界保持独立。
+基于 JetLinks SaaS 2.20，基础档案、财务收费、报事报修、设施能源、仓库管理和协同办公由一个启动工程统一运行，共用一个 PostgreSQL 数据库及 schema。业务模块、接口路径、命令契约、应用模板和资产权限边界保持独立。
 
 ## 工程结构
 
@@ -9,12 +9,8 @@ property-management/
 ├── modules/
 │   ├── property-base/
 │   ├── property-finance/
-│   ├── property-decoration/
-│   ├── property-patrol/
 │   ├── property-repair/
-│   ├── property-quality/
 │   ├── property-facility-energy/
-│   ├── property-handover/
 │   ├── property-warehouse/
 │   ├── property-oa/                        协同办公，包含 core 和 manager
 │   └── property-runtime-support/           跨模块权限装配，无启动类

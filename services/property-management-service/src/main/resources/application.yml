@@ -63,7 +63,7 @@ jetlinks:
     seeds: ${CLUSTER_SEEDS:127.0.0.1:18800}
     event-namespace: property-management
     config-storage-namespace: property-management
-    namespace: default,property-management,property-base,property-finance,property-decoration,cloud-patrol,smart-park-repair,property-quality,property-facility-energy,smart-park-handover
+    namespace: default,property-management,property-base,property-finance,smart-park-repair,property-facility-energy
   microservice:
     discovery:
       enabled: true
@@ -133,21 +133,6 @@ jetlinks:
           dimension-column:
             org: organizationId
             business_application: applicationId
-        pq_configuration:
-          asset-type: qualityConfiguration
-          dimension-column:
-            org: organizationId
-            business_application: applicationId
-        pq_task:
-          asset-type: qualityTask
-          dimension-column:
-            org: organizationId
-            business_application: applicationId
-        pq_work_order:
-          asset-type: qualityWorkOrder
-          dimension-column:
-            org: organizationId
-            business_application: applicationId
         sp_repair_order:
           asset-type: repairOrder
           dimension-column:
@@ -172,10 +157,6 @@ springdoc:
     display-name: 基础档案
     packages-to-scan:
     - org.jetlinks.pro.property.base
-  - group: property-decoration-service
-    display-name: 装修管理
-    packages-to-scan:
-    - org.jetlinks.pro.property.decoration
   - group: property-facility-energy-service
     display-name: 设施设备能源
     packages-to-scan:
@@ -184,17 +165,6 @@ springdoc:
     display-name: 财务收费
     packages-to-scan:
     - org.jetlinks.pro.property.finance
-  - group: smart-park-handover-service
-    display-name: 承接查验
-    packages-to-scan:
-    - org.jetlinks.pro.smartpark.handover.web
-  - group: cloud-patrol
-    packages-to-scan:
-    - org.jetlinks.pro.patrol.web
-  - group: property-quality-service
-    display-name: 品质核查
-    packages-to-scan:
-    - org.jetlinks.pro.property.quality.web
   - group: smart-park-repair-service
     display-name: 报事报修
     packages-to-scan:

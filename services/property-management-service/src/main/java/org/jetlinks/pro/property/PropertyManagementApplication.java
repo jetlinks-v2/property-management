@@ -3,7 +3,6 @@ package org.jetlinks.pro.property;
 import org.hswebframework.web.authorization.basic.configuration.EnableAopAuthorize;
 import org.hswebframework.web.crud.annotation.EnableEasyormRepository;
 import org.hswebframework.web.logging.aop.EnableAccessLogger;
-import org.jetlinks.pro.property.quality.asset.QualityOrganizationAssetsConfiguration;
 import org.jetlinks.pro.property.configuration.PropertyOrganizationAssetsConfiguration;
 import org.jetlinks.pro.smartpark.repair.asset.RepairAssetsConfiguration;
 import org.springframework.boot.SpringApplication;
@@ -33,9 +32,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         @ComponentScan.Filter(type = FilterType.REGEX, pattern = {
                 "org\\.jetlinks\\.pro\\.io\\.file\\.web\\..*",
                 "org\\.jetlinks\\.pro\\.io\\.command\\..*"}),
-        @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {
-                RepairAssetsConfiguration.class,
-                QualityOrganizationAssetsConfiguration.class})
+        @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = RepairAssetsConfiguration.class)
 })
 @EnableScheduling
 @EnableCaching

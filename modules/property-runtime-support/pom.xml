@@ -14,27 +14,12 @@
     <dependencies>
         <dependency>
             <groupId>org.jetlinks.pro</groupId>
-            <artifactId>property-patrol-manager</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.jetlinks.pro</groupId>
             <artifactId>property-facility-energy-manager</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.jetlinks.pro</groupId>
             <artifactId>property-repair-manager</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.jetlinks.pro</groupId>
-            <artifactId>property-quality-manager</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.jetlinks.pro</groupId>
-            <artifactId>property-handover-manager</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
