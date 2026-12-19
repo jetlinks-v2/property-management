@@ -10,7 +10,7 @@ import javax.persistence.Table;
 @Getter
 @Setter
 @EnableEntityEvent
-@Table(name = "pm_space_binding")
+@Table(name = "fixture_space_binding")
 public class PropertySpaceBindingEntity extends ArchiveEntity {
     @Column(length = 64)
     private String organizationId;

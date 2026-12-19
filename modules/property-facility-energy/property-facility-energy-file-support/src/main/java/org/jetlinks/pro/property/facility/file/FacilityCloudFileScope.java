@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.facility.file;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,7 +19,6 @@ import org.jetlinks.pro.property.base.command.QueryPropertyProjectCommand;
 import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.io.file.FileInfo;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -40,7 +40,7 @@ public class FacilityCloudFileScope {
   }
 
   Mono<Scope> current(String project) {
-    return Mono.zip(TenantHolder.currentId(),
+    return Mono.zip(PropertyPartition.current(),
       AssetScopeContext.currentReactive().flatMap(c ->
         Mono.justOrEmpty(c.getScope(BusinessApplicationDimension.TYPE))),
       Authentication.currentReactive())
@@ -53,6 +53,11 @@ public class FacilityCloudFileScope {
           return Mono.error(new AccessDenyException());
         }
         var scope = new Scope(context.getT1(), context.getT2().id(), project);
+        if (PropertyPartition.local(scope.tenant())) {
+          return project(project).flatMap(value -> AssetsHolder.assertPermission(
+            AssetType.of("organization"), value.organizationId(), CrudAssetPermission.read))
+            .thenReturn(scope);
+        }
         var tenant = new TenantAssetsHolder(List.of(scope.tenant()), assets);
         return tenant.assertPermission0(AssetType.of("business_application"),
             List.of(scope.application()), CrudAssetPermission.read)

@@ -12,6 +12,7 @@ public class SaasSpaceInfo {
     private String code;
     private String parentId;
     private Long sortIndex;
+    private String spaceKind;
     private String spaceTypeId;
     private String spaceTypeName;
 }

@@ -24,9 +24,15 @@ class FacilityDirectoryTest {
 
   private SimpleAuthentication authentication() {
     var user = new SimpleUser();
-    user.setId("contractor");
+    user.setId("account-contractor");
     var auth = new SimpleAuthentication();
     auth.setUser(user);
+    var type = new org.hswebframework.web.authorization.DimensionType() {
+      public String getId() { return "person"; }
+      public String getName() { return "人员"; }
+    };
+    auth.setDimensions(List.of(org.hswebframework.web.authorization.simple.SimpleDimension.of(
+      "contractor", "员工", type, java.util.Map.of())));
     return auth;
   }
 

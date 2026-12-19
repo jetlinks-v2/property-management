@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
@@ -13,7 +14,6 @@ import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.PaymentRules;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -105,8 +105,7 @@ public class HandoverService {
                                                                     List.of(
                                                                             request.token(),
                                                                             inputKey(input))));
-                                            return TenantHolder.currentId()
-                                                    .defaultIfEmpty("")
+                                            return PropertyPartition.ledger()
                                                     .flatMap(
                                                             tenant -> {
                                                                 var id =
@@ -309,8 +308,7 @@ public class HandoverService {
 
     /** 预检只读现有边界，不初始化或锁期间；写入仍由既有事务门闩重验。 */
     Mono<Void> batchCheck(HandoverEntity row) {
-        return TenantHolder.currentId()
-                .defaultIfEmpty("")
+        return PropertyPartition.ledger()
                 .flatMap(
                         tenant ->
                                 periodControls
@@ -334,8 +332,7 @@ public class HandoverService {
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
-                                TenantHolder.currentId()
-                                        .defaultIfEmpty("")
+                                PropertyPartition.ledger()
                                         .flatMap(
                                                 tenant -> {
                                                     var fingerprint =
@@ -391,8 +388,7 @@ public class HandoverService {
                                                                             action,
                                                                             input.version(),
                                                                             input.reason())));
-                                            return TenantHolder.currentId()
-                                                    .defaultIfEmpty("")
+                                            return PropertyPartition.ledger()
                                                     .flatMap(
                                                             tenant -> {
                                                                 var key =

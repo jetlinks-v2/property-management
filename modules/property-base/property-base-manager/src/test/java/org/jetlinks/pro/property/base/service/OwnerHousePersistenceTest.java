@@ -60,15 +60,7 @@ class OwnerHousePersistenceTest {
         projects.deleteById(projects.createQuery().fetch().map(PropertyOrganizationEntity::getId))
                 .block();
         users.deleteById(users.createQuery().fetch().map(PropertyUserEntity::getId)).block();
-        var user = new PropertyUserEntity();
-        user.setId("owner");
-        user.setUsername("owner");
-        user.setName("住户");
-        user.setStatus((byte) 1);
-        user.setAccountType("user");
-        user.setDeleted(false);
-        user.setVersion(0L);
-        users.save(user).block();
+
         var project = new PropertyOrganizationEntity();
         project.setId("project");
         project.setName("园区");
@@ -86,7 +78,7 @@ class OwnerHousePersistenceTest {
         customer.setDeleted(false);
         customer.setVersion(0L);
         customers.save(customer).block();
-        var root = new PropertySpaceEntity();
+        var root = new PropertySpaceEntity(); root.setSpaceKind(ArchiveScope.COMMUNITY);
         root.setId("root");
         root.setRootId("root");
         root.setName("园区");
@@ -94,7 +86,7 @@ class OwnerHousePersistenceTest {
         root.setLeaf(false);
         root.setDeleted(false);
         spaces.save(root).block();
-        var room = new PropertySpaceEntity();
+        var room = new PropertySpaceEntity(); room.setSpaceKind(ArchiveScope.COMMUNITY);
         room.setId("room");
         room.setParentId("root");
         room.setRootId("root");

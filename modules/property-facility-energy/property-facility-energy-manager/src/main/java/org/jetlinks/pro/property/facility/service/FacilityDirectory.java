@@ -83,6 +83,7 @@ public class FacilityDirectory {
 
   public Mono<PropertyUserInfo> user(String id) {
     var command = new QueryPropertyUsersCommand();
+    command.setEmployeesOnly(true);
     command.setIds(List.of(id));
     return support()
       .flatMapMany(s -> s.execute(command))
@@ -92,7 +93,8 @@ public class FacilityDirectory {
   public Mono<PropertyUserInfo> employee(String id) {
     return Authentication.currentReactive()
       .flatMap(auth -> {
-        if (!id.equals(auth.getUser().getId())) return user(id);
+        if (id == null || id.isBlank()) return Mono.<PropertyUserInfo>empty();
+        if (!id.equals(org.jetlinks.pro.property.base.user.PropertyPerson.id(auth))) return user(id);
         // An employee executing their own task needs their effective identity,
         // not permission to browse the shared user directory.
         return CommandSupportManagerProviders.getCommandSupport(
@@ -102,6 +104,7 @@ public class FacilityDirectory {
           .map(employee -> {
             var info = new PropertyUserInfo();
             info.setId(employee.id());
+            info.setUserIds(employee.userIds());
             info.setName(employee.name());
             info.setTelephone(employee.telephone());
             info.setStatus((byte) 1);
@@ -166,7 +169,7 @@ public class FacilityDirectory {
       return Mono.error(new BusinessException("error.facility.project_employee_required", 400));
     }
     return Authentication.currentReactive().flatMap(auth -> {
-      if (userId.equals(auth.getUser().getId())) return currentEmployee(projectId);
+      if (userId.equals(org.jetlinks.pro.property.base.user.PropertyPerson.id(auth))) return currentEmployee(projectId);
       return projectEmployeeInfo(projectId, userId);
     }).switchIfEmpty(Mono.error(new BusinessException("error.facility.project_employee_required", 400)));
   }

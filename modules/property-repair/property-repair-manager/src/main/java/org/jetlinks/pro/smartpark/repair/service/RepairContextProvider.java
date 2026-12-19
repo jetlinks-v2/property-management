@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
@@ -7,7 +8,6 @@ import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.property.service.TenantAssetScope;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -19,12 +19,13 @@ public class RepairContextProvider {
 
     public Mono<RepairContext> current() {
         return Mono.zip(
-                TenantHolder.currentId(),
+                PropertyPartition.current(),
                 AssetScopeContext.currentReactive()
                     .flatMap(scope -> Mono.justOrEmpty(scope.getScope(BusinessApplicationDimension.TYPE))),
                 Authentication.currentReactive())
             .map(tuple -> new RepairContext(tuple.getT1(), tuple.getT2().id(),
-                tuple.getT3().getUser().getId(), tuple.getT3().getUser().getName()))
+                tuple.getT3().getUser().getId(), tuple.getT3().getUser().getName(),
+                org.jetlinks.pro.property.base.user.PropertyPerson.id(tuple.getT3())))
             .switchIfEmpty(Mono.error(new AccessDenyException()))
             .flatMap(context -> tenantScope
                 .assertOwned(AssetType.of("business_application"), context.applicationId())

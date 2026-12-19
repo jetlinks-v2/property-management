@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
@@ -9,7 +10,6 @@ import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,7 +35,7 @@ public class MonthClosingAutomaticService {
     public Mono<MonthClosingAutomaticRunEntity> execute(
             MonthClosingScheduleEntity candidate, Instant now, ZoneId zone) {
         return scope.project(candidate.getProjectId(), CrudAssetPermission.save)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             if (!Objects.equals(tenant, candidate.getTenantId()))

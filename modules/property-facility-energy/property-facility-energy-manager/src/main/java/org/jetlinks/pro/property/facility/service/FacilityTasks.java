@@ -42,9 +42,9 @@ public class FacilityTasks {
         .toNestQuery()
         .nest(n ->
           n
-            .is("assigneeId", c.userId())
+            .is("assigneeId", c.personId())
             .or()
-            .is("reviewerId", c.userId())
+            .is("reviewerId", c.personId())
         )
         .getParam();
       return scope
@@ -79,7 +79,7 @@ public class FacilityTasks {
     };
     require(!states.isEmpty(), "invalid_state");
     return scope.current().flatMap(c -> query(query.clone().toNestQuery()
-      .and("reviewerId", c.userId()).in("state", states).getParam(), false));
+      .and("reviewerId", c.personId()).in("state", states).getParam(), false));
   }
 
   public Flux<org.jetlinks.pro.property.base.user.PropertyEmployeeInfo> assignees(String id) {
@@ -112,7 +112,7 @@ public class FacilityTasks {
       .flatMap(task -> executions.before(task, action).thenReturn(task))
       .flatMap(task ->
         scope.current().flatMap(c ->
-          directory.employee(c.userId()).then(
+          directory.employee(c.personId()).then(
             Mono.defer(() -> {
               boolean submit = "submit".equals(action);
               // Replayed offline submissions are accepted only for the original actor and the same idempotency key.
@@ -125,13 +125,13 @@ public class FacilityTasks {
                     task.getSubmissionId()
                   ) &&
                 c
-                  .userId()
+                  .personId()
                   .equals(
                     task.getAssigneeId()
                   )
               ) {
                 require(!Set.of("closed", "cancelled").contains(task.getState()), "invalid_state");
-                return directory.taskAssignee(task, c.userId()).thenReturn(task);
+                return directory.taskAssignee(task, c.personId()).thenReturn(task);
               }
               require(
                 Objects.equals(command.getVersion(), task.getVersion()),
@@ -143,7 +143,7 @@ public class FacilityTasks {
               switch (action) {
                 case "claim" -> {
                   require("open".equals(from), "invalid_state");
-                  task.setAssigneeId(c.userId());
+                  task.setAssigneeId(c.personId());
                   task.setState("claimed");
                   task.setAssigneeName(c.userName());
                 }
@@ -173,7 +173,7 @@ public class FacilityTasks {
                 }
                 case "start" -> {
                   require(
-                    c.userId().equals(task.getAssigneeId()) &&
+                    c.personId().equals(task.getAssigneeId()) &&
                       Set.of("claimed", "rectify").contains(from),
                     "not_assignee"
                   );
@@ -181,7 +181,7 @@ public class FacilityTasks {
                 }
                 case "submit" -> {
                   require(
-                    c.userId().equals(task.getAssigneeId()) &&
+                    c.personId().equals(task.getAssigneeId()) &&
                       Set.of("claimed", "executing", "rectify").contains(from),
                     "not_assignee"
                   );
@@ -201,7 +201,7 @@ public class FacilityTasks {
                 case "approve" -> {
                   require(
                     Set.of("review", "external-submitted").contains(from) &&
-                      c.userId().equals(task.getReviewerId()),
+                      c.personId().equals(task.getReviewerId()),
                     "not_reviewer"
                   );
                   task.setState("completed");
@@ -210,7 +210,7 @@ public class FacilityTasks {
                 case "reject" -> {
                   require(
                     Set.of("review", "external-submitted").contains(from) &&
-                      c.userId().equals(task.getReviewerId()) &&
+                      c.personId().equals(task.getReviewerId()) &&
                       command.getComment() != null &&
                       !command.getComment().isBlank(),
                     "not_reviewer"
@@ -246,7 +246,7 @@ public class FacilityTasks {
                 )
               );
               if (Set.of("claim", "start", "submit").contains(action)) additional = additional.then(
-                directory.taskAssignee(task, c.userId())
+                directory.taskAssignee(task, c.personId())
               );
               return additional
                 .then(

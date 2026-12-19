@@ -30,6 +30,14 @@ public class QueryPropertyUsersCommand extends AbstractCommand<Flux<PropertyUser
         with("ids", ids);
     }
 
+    /** 显式按登录账号缩小人员范围，不能把账号 ID 与人员主键混用。 */
+    public void setAccountIds(java.util.List<String> ids) { with("accountIds", ids); }
+
+    @SuppressWarnings("unchecked")
+    public java.util.List<String> getAccountIds() {
+        return getOrNull("accountIds", java.util.List.class);
+    }
+
     public boolean isEmployeesOnly() {
         return Boolean.TRUE.equals(getOrNull("employeesOnly", Boolean.class));
     }

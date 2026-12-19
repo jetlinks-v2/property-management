@@ -1,8 +1,7 @@
 package org.jetlinks.pro.property.finance.service;
 
-import org.hswebframework.web.authorization.Authentication;
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.springframework.stereotype.Component;
@@ -13,8 +12,7 @@ import reactor.core.publisher.Mono;
 @Component
 public class OwnerApplicationScope {
     public Mono<String> current() {
-        return Authentication.currentReactive()
-                .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new))
+        return PropertyPartition.authenticated()
                 .flatMap(
                         auth ->
                                 AssetScopeContext.currentReactive()

@@ -141,7 +141,7 @@ public class FacilityReports {
       // 与审批队列一致：资产可见的主任务中，只计当前负责人的待审批。
       result.put("pendingReview", work.stream().filter(row ->
         Set.of("review", "external-submitted").contains(row.getState()) &&
-          t.getT6().userId().equals(row.getReviewerId())
+          t.getT6().personId().equals(row.getReviewerId())
       ).count());
       long dayStart = LocalDate.now(ZoneId.of("Asia/Shanghai"))
         .atStartOfDay(ZoneId.of("Asia/Shanghai"))

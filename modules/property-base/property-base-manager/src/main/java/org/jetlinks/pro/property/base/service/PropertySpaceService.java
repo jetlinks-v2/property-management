@@ -7,59 +7,49 @@ import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
-import org.hswebframework.web.authorization.Authentication;
-import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.entity.*;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
 
-/** 组织配置页与档案页共用的空间读取及根绑定入口，空间结构仍由 SaaS 管理。 */
+/** 组织和空间关联由平台维护，物业仅读取授权档案。 */
 @Service
 @RequiredArgsConstructor
 public class PropertySpaceService {
     private final ArchiveScope scope;
-    private final SpaceOrganizationAssets organizationAssets;
     private final ReactiveRepository<PropertySpaceEntity, String> spaces;
-    private final ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
-    private final ReactiveRepository<PropertyOrganizationEntity, String> organizations;
-    private final ReactiveRepository<PropertyHouseEntity, String> houses;
     private final PropertyCustomerService customers;
 
     public Mono<List<SpaceView>> roots() {
-        return scope.authenticated()
-                .thenMany(
-                        AssetsHolder.filterAssets(
-                                spaces.createQuery()
-                                        .where("deleted", false)
-                                        .isNull("parentId")
-                                        .fetch(),
-                                ArchiveScope.SPACE,
-                                PropertySpaceEntity::getId,
-                                CrudAssetPermission.read))
-                .concatMap(node -> binding(node.getId()).map(binding -> view(node, binding)))
-                .collectList();
+        return scope.projects().flatMapMany(Flux::fromIterable)
+                .map(project -> {
+                    var view = new SpaceView();
+                    view.setId(project.id());
+                    view.setRootId(project.id());
+                    view.setName(project.name());
+                    view.setOrganizationId(project.organizationId());
+                    return view;
+                }).collectList();
     }
 
-    /** 档案导航只展示有读取权限的空间，不加载组织归属。 */
+    /** 档案导航只加载当前人员获授权的小区及其下级空间。 */
     public Mono<List<SpaceView>> archiveTree() {
-        return scope.authenticated()
-                .thenMany(AssetsHolder.filterAssets(
-                        spaces.createQuery().where("deleted", false).fetch(),
-                        ArchiveScope.SPACE, PropertySpaceEntity::getId, CrudAssetPermission.read))
+        return scope.projects().flatMapMany(Flux::fromIterable)
+                .map(ArchiveScope.ProjectOption::id)
+                .buffer(256)
+                .concatMap(ids -> spaces.createQuery().in("rootId", ids).and("deleted", false).fetch())
                 .take(20001)
                 .collectList()
-                .map(nodes -> previewTree(nodes, null));
+                .map(nodes -> previewTree(nodes));
     }
 
     public Mono<List<SpaceView>> tree(String projectId) {
         return scope.spaces(projectId, null, CrudAssetPermission.read)
-                .map(nodes -> previewTree(nodes, null));
+                .map(nodes -> previewTree(nodes));
     }
 
     /** 收费空间仅保留有效客户所在节点及授权祖先，来源 leaf 不承担业务可选资格。 */
@@ -78,43 +68,15 @@ public class PropertySpaceService {
         return result;
     }
 
-    /** 组织配置中的只读预览，同时校验根空间和已关联组织的读取权限。 */
     public Mono<List<SpaceView>> rootTree(String rootId) {
-        return scope.authenticated()
-                .then(
-                        AssetsHolder.assertPermission(
-                                ArchiveScope.SPACE, rootId, CrudAssetPermission.read))
-                .then(spaces.findById(rootId))
-                .filter(node -> !node.getDeleted() && node.getParentId() == null)
+        return scope.authenticated().then(spaces.findById(rootId))
+                .filter(root -> root.getParentId() == null && !Boolean.TRUE.equals(root.getDeleted()))
                 .switchIfEmpty(Mono.error(error("space_not_root", 409)))
-                .then(binding(rootId))
-                .flatMap(
-                        current -> {
-                            Mono<Void> permission =
-                                    current.getOrganizationId() == null
-                                            ? Mono.empty()
-                                            : AssetsHolder.assertPermission(
-                                                    ArchiveScope.ORGANIZATION,
-                                                    current.getOrganizationId(),
-                                                    CrudAssetPermission.read);
-                            return permission
-                                    .thenMany(
-                                            AssetsHolder.filterAssets(
-                                                    spaces.createQuery()
-                                                            .where("rootId", rootId)
-                                                            .and("deleted", false)
-                                                            .fetch(),
-                                                    ArchiveScope.SPACE,
-                                                    PropertySpaceEntity::getId,
-                                                    CrudAssetPermission.read))
-                                    .take(20001)
-                                    .collectList()
-                                    .map(nodes -> previewTree(nodes, current));
-                        });
+                .then(tree(rootId));
     }
 
     private static List<SpaceView> previewTree(
-            List<PropertySpaceEntity> nodes, PropertySpaceBindingEntity binding) {
+            List<PropertySpaceEntity> nodes) {
         if (nodes.size() > 20000) throw error("too_many", 400);
         var order =
                 Comparator.comparing(
@@ -122,7 +84,7 @@ public class PropertySpaceService {
                                 Comparator.nullsLast(Long::compareTo))
                         .thenComparing(PropertySpaceEntity::getId);
         var byId = new LinkedHashMap<String, SpaceView>();
-        nodes.stream().sorted(order).forEach(node -> byId.put(node.getId(), view(node, binding)));
+        nodes.stream().sorted(order).forEach(node -> byId.put(node.getId(), view(node)));
         var result = new ArrayList<SpaceView>();
         byId.values()
                 .forEach(
@@ -134,161 +96,7 @@ public class PropertySpaceService {
         return result;
     }
 
-    @Transactional
-    public Mono<SpaceView> bind(String rootId, String organizationId, long version) {
-        return bind(rootId, organizationId, version, false);
-    }
-
-    private Mono<SpaceView> bind(String rootId, String organizationId, long version, boolean unassignedOnly) {
-        if (version < 0) return Mono.error(error("version_required", 400));
-        // 入口的绑定空间动作授权关系变更，资产读取权限限定可操作的空间和项目。
-        return scope.authenticated()
-                .flatMap(
-                        auth ->
-                                AssetsHolder.assertPermission(
-                                                ArchiveScope.SPACE,
-                                                rootId,
-                                                CrudAssetPermission.read)
-                                        .then(binding(rootId))
-                                        // 首次读和加锁后的版本必须一致，确保校验的原项目就是实际被移除的项目。
-                                        .filter(old -> old.getVersion() == version)
-                                        .switchIfEmpty(Mono.error(error("version_conflict", 409)))
-                                        .flatMap(
-                                                old ->
-                                                        lockOrganizations(
-                                                                old.getOrganizationId(),
-                                                                organizationId))
-                                        .then(lockRoot(rootId))
-                                        .then(binding(rootId))
-                                        .flatMap(current -> {
-                                            if (unassignedOnly && current.getOrganizationId() != null) {
-                                                return Mono.error(error("root_already_bound", 409));
-                                            }
-                                            return applyBinding(auth, rootId, organizationId, version, current);
-                                        }));
-    }
-
-    @Transactional
-    public Mono<List<SpaceView>> bindAll(String organizationId, List<RootBinding> items) {
-        if (items.size() != 1) {
-            return Mono.error(error("single_root_required", 400));
-        }
-        var item = items.get(0);
-        return bind(item.rootId(), organizationId, item.version(), true).map(List::of);
-    }
-
-    private Mono<Void> lockOrganizations(String previous, String next) {
-        var ids = new TreeSet<String>();
-        if (previous != null) ids.add(previous);
-        if (next != null) ids.add(next);
-        // 按稳定顺序锁定变更前后组织，避免两个根交换组织时出现相反的加锁顺序。
-        return Flux.fromIterable(ids)
-                .concatMap(
-                        id ->
-                                AssetsHolder.assertPermission(
-                                                ArchiveScope.ORGANIZATION,
-                                                id,
-                                                CrudAssetPermission.read)
-                                        .then(scope.lockOrganization(id)))
-                .then();
-    }
-
-    private Mono<SpaceView> applyBinding(
-            Authentication auth,
-            String rootId,
-            String organizationId,
-            long version,
-            PropertySpaceBindingEntity current) {
-        return validateBinding(current, organizationId, version)
-                .then(Mono.defer(() -> persistBinding(auth, rootId, organizationId, version)))
-                .flatMap(view -> organizationAssets
-                        .change(rootId, current.getOrganizationId(), organizationId)
-                        .thenReturn(view));
-    }
-
-    private Mono<Void> validateBinding(
-            PropertySpaceBindingEntity current, String organizationId, long version) {
-        if (current.getVersion() != version) return Mono.error(error("version_conflict", 409));
-        if (Objects.equals(current.getOrganizationId(), organizationId)) return Mono.empty();
-        // 目标组织已加行锁，同一组织的关联请求串行检查。
-        Mono<Void> available = organizationId == null ? Mono.empty() : bindings.createQuery()
-                .where("organizationId", organizationId)
-                .count()
-                .flatMap(count -> count == 0
-                        ? Mono.empty()
-                        : Mono.error(error("organization_already_bound", 409)));
-        return available.then(houses.createQuery()
-                .where("rootId", current.getId())
-                .count()
-                .flatMap(count -> count == 0
-                        ? Mono.empty()
-                        : Mono.error(error("binding_in_use", 409))));
-    }
-
-    private Mono<SpaceView> persistBinding(
-            Authentication auth,
-            String rootId,
-            String organizationId,
-            long version) {
-        var saved = new PropertySpaceBindingEntity();
-        saved.setId(rootId);
-        saved.setOrganizationId(organizationId);
-        PropertyDictionaryService.init(saved, auth);
-        saved.setVersion(version + 1);
-        return bindings.findById(rootId)
-                .hasElement()
-                .flatMap(
-                        exists ->
-                                exists
-                                        ? updateBinding(auth, rootId, organizationId, version)
-                                        : bindings.insert(saved).then())
-                .then(spaces.findById(rootId))
-                .map(node -> view(node, saved));
-    }
-
-    private Mono<Void> updateBinding(
-            Authentication auth,
-            String rootId,
-            String organizationId,
-            long version) {
-        var update = PropertyDictionaryService.audit(bindings.createUpdate(), auth, version);
-        if (organizationId == null) update.setNull("organizationId");
-        else update.set("organizationId", organizationId);
-        return update.where("id", rootId)
-                .and("version", version)
-                .execute()
-                .flatMap(
-                        changed ->
-                                changed == 1
-                                        ? Mono.empty()
-                                        : Mono.error(error("version_conflict", 409)));
-    }
-
-    private Mono<PropertySpaceBindingEntity> binding(String id) {
-        return bindings.findById(id).defaultIfEmpty(emptyBinding(id));
-    }
-
-    private Mono<PropertySpaceEntity> lockRoot(String id) {
-        var query = new org.hswebframework.web.api.crud.entity.QueryParamEntity();
-        query.setForUpdate(true);
-        return spaces.createQuery()
-                .setParam(query)
-                .where("id", id)
-                .and("deleted", false)
-                .isNull("parentId")
-                .fetchOne()
-                .switchIfEmpty(Mono.error(error("space_not_root", 409)));
-    }
-
-    private static PropertySpaceBindingEntity emptyBinding(String id) {
-        var result = new PropertySpaceBindingEntity();
-        result.setId(id);
-        result.setVersion(0L);
-        result.setDeleted(false);
-        return result;
-    }
-
-    private static SpaceView view(PropertySpaceEntity node, PropertySpaceBindingEntity binding) {
+    private static SpaceView view(PropertySpaceEntity node) {
         var result = new SpaceView();
         result.setId(node.getId());
         result.setName(node.getName());
@@ -296,22 +104,22 @@ public class PropertySpaceService {
         result.setRootId(node.getRootId());
         result.setFullName(node.getFullName());
         result.setSpaceTypeId(node.getSpaceTypeId());
+        result.setSpaceKind(node.getSpaceKind());
         result.setSpaceTypeName(node.getSpaceTypeName());
         result.setSpaceLocation(node.getSpaceLocation());
         result.setSortIndex(node.getSortIndex());
         result.setLeaf(node.getLeaf());
-        result.setVersion(binding == null ? 0L : binding.getVersion());
-        result.setOrganizationId(binding == null ? null : binding.getOrganizationId());
+        result.setVersion(0L);
         return result;
     }
 
-    public record RootBinding(String rootId, long version) {}
 
     @Getter
     @Setter
     public static class SpaceView {
         private String id, name, parentId, rootId, fullName, organizationId;
         private String spaceTypeId, spaceTypeName, spaceLocation;
+        private String spaceKind;
         private Long sortIndex, version;
         private Boolean leaf;
         private Boolean customerBound;

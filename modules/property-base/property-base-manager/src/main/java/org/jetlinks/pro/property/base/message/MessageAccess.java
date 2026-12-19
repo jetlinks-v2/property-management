@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.base.message;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.web.authorization.*;
@@ -11,7 +12,6 @@ import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.property.base.command.PropertyDirectoryCommandSupport;
 import org.jetlinks.pro.property.base.entity.MessageEntry;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Mono;
@@ -35,7 +35,7 @@ class MessageAccess {
 
     Mono<Actor> require(String project, String resource, String action) {
         return Mono.zip(
-                        TenantHolder.currentId(),
+                        PropertyPartition.current(),
                         AssetScopeContext.currentReactive()
                                 .flatMap(
                                         c ->
@@ -115,6 +115,6 @@ class MessageAccess {
                                                                 .contextWrite(
                                                                         AssetScopeContext.replace(
                                                                                 a.context()))))
-                .contextWrite(TenantHolder.makeCurrent(row.getTenantId()));
+                .contextWrite(PropertyPartition.restore(row.getTenantId()));
     }
 }

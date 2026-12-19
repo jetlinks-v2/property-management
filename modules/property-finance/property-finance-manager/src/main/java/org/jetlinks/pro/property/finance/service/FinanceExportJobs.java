@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -93,8 +94,7 @@ public class FinanceExportJobs implements SmartLifecycle {
                                                                     "report_export_authority"))
                                                     .flatMap(
                                                             saved ->
-                                                                    TenantHolder.currentId()
-                                                                            .defaultIfEmpty("")
+                                                                    PropertyPartition.ledger()
                                                                             .flatMap(
                                                                                     tenant -> {
                                                                                         var task =
@@ -147,8 +147,7 @@ public class FinanceExportJobs implements SmartLifecycle {
         return scope.authenticated()
                 .flatMap(
                         auth ->
-                                TenantHolder.currentId()
-                                        .defaultIfEmpty("")
+                                PropertyPartition.ledger()
                                         .flatMap(
                                                 tenant ->
                                                         tasks.findById(id)

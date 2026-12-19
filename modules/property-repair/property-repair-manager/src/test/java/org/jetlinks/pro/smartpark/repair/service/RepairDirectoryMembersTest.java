@@ -51,12 +51,12 @@ class RepairDirectoryMembersTest {
             QueryPropertyUsersCommand command = call.getArgument(0);
             assertEquals("space-root", command.getProjectId());
             assertTrue(command.isEmployeesOnly());
-            assertTrue(command.getIds().size() <= 200);
-            requested.addAll(command.getIds());
+            assertTrue(command.getIds().isEmpty());
+            requested.addAll(command.getAccountIds());
             // 基础命令仍可剔除禁用、非员工或当前调用者不可见的成员。
             return Flux.deferContextual(context -> {
                 assertEquals("caller-scope", context.get("test-scope"));
-                return Flux.fromIterable(command.getIds()).filter(id -> !"user-3".equals(id)).map(id -> {
+                return Flux.fromIterable(command.getAccountIds()).filter(id -> !"user-3".equals(id)).map(id -> {
                     var person = new PropertyUserInfo(); person.setId(id); return person;
                 });
             });
@@ -67,7 +67,7 @@ class RepairDirectoryMembersTest {
                 assertEquals(449, result.size()); assertFalse(result.contains("user-3"));
                 assertFalse(result.contains("outsider")); assertEquals(ids, requested);
             }).verifyComplete();
-        verify(foundation, times(3)).execute(any(QueryPropertyUsersCommand.class));
+        verify(foundation, times(1)).execute(any(QueryPropertyUsersCommand.class));
     }
 
     @Test

@@ -1,13 +1,12 @@
 package org.jetlinks.pro.property.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
-import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.jetlinks.pro.assets.AssetManager;
 import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -22,19 +21,27 @@ import java.util.List;
 public class TenantAssetScope {
     private final AssetManager assetManager;
 
-    private Mono<TenantAssetsHolder> current() {
-        return TenantHolder.currentId()
-            .switchIfEmpty(Mono.error(new AccessDenyException()))
-            .map(tenantId -> new TenantAssetsHolder(List.of(tenantId), assetManager));
-    }
-
     public Mono<QueryParamEntity> injectQuery(QueryParamEntity query, AssetType type, String property) {
-        return current().flatMap(holder -> holder.injectQuery(
-            query.clone().toNestQuery().getParam(), type.getId(), property, CrudAssetPermission.read));
+        return PropertyPartition.current().flatMap(key -> {
+            if (PropertyPartition.local(key)) {
+                if ("device".equals(type.getId())) return Mono.just(query);
+                return Mono.just(query.clone().toNestQuery().and("tenantId", key).getParam());
+            }
+            return new TenantAssetsHolder(List.of(key), assetManager).injectQuery(
+                    query.clone().toNestQuery().getParam(), type.getId(), property, CrudAssetPermission.read);
+        });
     }
 
     public Mono<Void> assertOwned(AssetType type, String id) {
-        return current().flatMap(holder -> holder.assertPermission0(
-            type, List.of(id), CrudAssetPermission.read));
+        return PropertyPartition.current().flatMap(key -> {
+            if (PropertyPartition.local(key)) {
+                if ("business_application".equals(type.getId())) {
+                    return PropertyPartition.assertApplication(key, id);
+                }
+                return org.jetlinks.pro.assets.AssetsHolder.assertPermission(type, id, CrudAssetPermission.read);
+            }
+            return new TenantAssetsHolder(List.of(key), assetManager)
+                    .assertPermission0(type, List.of(id), CrudAssetPermission.read);
+        });
     }
 }

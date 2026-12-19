@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
@@ -288,8 +289,7 @@ public class HouseSettingService {
                             next.setId(UUID.randomUUID().toString());
                             next.setConfigVersion(version + 1);
                             init(next, auth);
-                            return org.jetlinks.pro.tenant.holder.TenantHolder.currentId()
-                                    .defaultIfEmpty("")
+                            return PropertyPartition.ledger()
                                     .flatMap(
                                             tenant -> {
                                                 next.setTenantId(tenant);

@@ -23,7 +23,6 @@ import org.jetlinks.pro.property.base.space.ProjectInitializer;
 @RequiredArgsConstructor
 public class SpaceSyncWriter {
     private final ReactiveRepository<PropertySpaceEntity, String> spaces;
-    private final SpaceOrganizationAssets organizationAssets;
     private final ReactiveRepository<SpaceSyncStateEntity, String> states;
 
     private final List<ProjectInitializer> initializers;
@@ -125,7 +124,6 @@ public class SpaceSyncWriter {
                         .concatMap(node -> Flux.fromIterable(initializers)
                                 .concatMap(initializer -> initializer.initializeProject(node.getId()))))
                 .then()
-                .then(Mono.defer(() -> organizationAssets.synchronize(existing, snapshot)))
                 .then(
                         Mono.defer(
                                 () ->
@@ -147,6 +145,8 @@ public class SpaceSyncWriter {
                         .set(PropertySpaceEntity::getSourceUpdateTime, now);
         if (entity.getSourceCode() == null) update.setNull(PropertySpaceEntity::getSourceCode);
         else update.set(PropertySpaceEntity::getSourceCode, entity.getSourceCode());
+        if (entity.getSpaceKind() == null) update.setNull(PropertySpaceEntity::getSpaceKind);
+        else update.set(PropertySpaceEntity::getSpaceKind, entity.getSpaceKind());
         if (entity.getSpaceTypeId() == null) update.setNull(PropertySpaceEntity::getSpaceTypeId);
         else update.set(PropertySpaceEntity::getSpaceTypeId, entity.getSpaceTypeId());
         if (entity.getSpaceTypeName() == null)

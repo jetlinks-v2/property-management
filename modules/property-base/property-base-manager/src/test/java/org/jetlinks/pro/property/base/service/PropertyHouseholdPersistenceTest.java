@@ -52,7 +52,7 @@ class PropertyHouseholdPersistenceTest {
         var root=new PropertySpaceBindingEntity();root.setId("root");root.setOrganizationId("project");root.setVersion(0L);root.setDeleted(false);bindings.insert(root).block();
         spaces.insert(SpaceSnapshot.from(List.of(SpaceSnapshotTest.node("root", null, "项目"))).get("root")).block();
         for(String id:List.of("house","denied")){
-            var space=new PropertySpaceEntity();space.setId(id);space.setName(id);space.setFullName(id);space.setRootId("root");space.setLeaf(true);space.setDeleted(false);spaces.insert(space).block();
+            var space=new PropertySpaceEntity(); space.setSpaceKind(ArchiveScope.COMMUNITY);space.setId(id);space.setName(id);space.setFullName(id);space.setRootId("root");space.setLeaf(true);space.setDeleted(false);spaces.insert(space).block();
             var house=new PropertyHouseEntity();house.setId(id);house.setProjectId("root");house.setRootId("root");house.setHouseType("residential");house.setHouseState("delivered");house.setBillingArea(BigDecimal.TEN);house.setVersion(0L);house.setDeleted(false);houses.insert(house).block();
         }
         person("alice");person("bob");relationship("alice-live","alice","house",false,null,1L);relationship("bob-live","bob","house",false,null,1L);
@@ -101,8 +101,11 @@ class PropertyHouseholdPersistenceTest {
     private void relationship(String id,String customer,String space,boolean deleted,Long end,Long start){var r=new PropertyCustomerRelationshipEntity();r.setId(id);r.setProjectId("root");r.setCustomerId(customer);r.setSpaceId(space);r.setNature("owner");r.setVersion(0L);r.setDeleted(deleted);r.setStartTime(start);r.setEndTime(end);relations.insert(r).block();}
     private Context access(String userId,Set<String> allowed){var holder=mock(AssetsHolder.class);
         when(holder.assertPermission(anyString(),anyCollection(),any())).thenAnswer(call->{Collection<?> ids=call.getArgument(1);return "organization".equals(call.getArgument(0))||ids.stream().allMatch(id -> "root".equals(id) || allowed.contains(id))?Mono.empty():Mono.error(new AccessDenyException());});
-        when(holder.filter(any(Flux.class),any(),any(Function.class),any())).thenAnswer(call->{Flux<PropertySpaceEntity> source=call.getArgument(0);return source.filter(row->allowed.contains(row.getId()));});
-        var user=new SimpleUser();user.setId(userId);var auth=new SimpleAuthentication();auth.setUser(user);return Context.of(Authentication.class,auth,AssetsHolder.class,holder);}
+        when(holder.filter(any(Flux.class),any(),any(Function.class),any())).thenAnswer(call->{Flux<Object> source = call.getArgument(0);
+            return source.filter(row -> row instanceof PlatformOrganization || row instanceof PropertySpaceEntity space
+                    && ("root".equals(space.getId()) || allowed.contains(space.getId())));});
+        var user=new SimpleUser();user.setId(userId);var auth=new SimpleAuthentication();auth.setUser(user);return Context.of(Authentication.class,auth,AssetsHolder.class,holder)
+                .putAll(org.jetlinks.pro.tenant.holder.TenantHolder.makeCurrent("tenant-a").readOnly());}
     @Import({OrganizationPersistenceTest.Config.class,ArchiveScope.class,PropertyHouseholdCommandSupport.class})
     static class Config {@Bean PropertyDirectoryCommandSupport directory(){return mock(PropertyDirectoryCommandSupport.class);}}
 }

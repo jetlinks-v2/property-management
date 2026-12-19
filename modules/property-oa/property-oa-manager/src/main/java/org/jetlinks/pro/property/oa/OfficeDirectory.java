@@ -82,7 +82,7 @@ public class OfficeDirectory {
             var employee = new Staff(old == null ? id() : old.id(), code, text(row.name()), row.phone(),
                 row.department(), row.job(), joined, account, projects, old == null ? null : old.confirmed(),
                 old == null ? null : old.departed());
-            Mono<Void> verify = account == null || account.equals(c.actor().user()) ? Mono.empty() :
+            Mono<Void> verify = account == null ? Mono.empty() :
                 access.accounts(projects.get(0), null, account).filter(a -> account.equals(a.id())).next()
                     .switchIfEmpty(Mono.error(denied())).then();
             return (old == null ? Mono.<Void>empty() : c.write(old.projects())).then(verify)

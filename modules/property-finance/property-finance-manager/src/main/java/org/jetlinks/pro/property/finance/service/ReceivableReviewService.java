@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -16,7 +17,6 @@ import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -59,8 +59,7 @@ public class ReceivableReviewService {
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
-                                TenantHolder.currentId()
-                                        .defaultIfEmpty("")
+                                PropertyPartition.ledger()
                                         .flatMap(
                                                 tenant ->
                                                         Mono.defer(

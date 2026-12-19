@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
@@ -15,7 +16,6 @@ import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.carry.*;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -124,8 +124,7 @@ public class CarryForwardPlanService {
                                             return lockSubjects(
                                                             project, input.getSubjectIds(), true)
                                                     .then(
-                                                            TenantHolder.currentId()
-                                                                    .defaultIfEmpty(""))
+                                                            PropertyPartition.ledger())
                                                     .flatMap(
                                                             tenant ->
                                                                     insert(

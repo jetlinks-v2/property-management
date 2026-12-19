@@ -1,11 +1,11 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import org.hswebframework.web.exception.BusinessException;
 import org.hswebframework.web.id.IDGenerator;
 import org.jetlinks.pro.io.file.FileManager;
 import org.jetlinks.pro.smartpark.repair.entity.RepairQrUploadEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.http.codec.multipart.FilePart;
@@ -43,7 +43,7 @@ public class RepairQrUploadService {
                     receipt.setQrId(grant.qr.getId());receipt.setFileId(file.getId());receipt.setExpiresAt(System.currentTimeMillis()+86_400_000L);
                     return uploads.insert(receipt).thenReturn(receipt.getId());
                 })).onErrorResume(error->files.delete(file.getId()).then(Mono.error(error))))
-                .contextWrite(TenantHolder.makeCurrent(grant.context().tenantId()));
+                .contextWrite(PropertyPartition.restore(grant.context().tenantId()));
         });
     }
     Mono<List<RepairQrUploadEntity>> receipts(List<String> ids,RepairQrGrantProvider.Grant grant) {

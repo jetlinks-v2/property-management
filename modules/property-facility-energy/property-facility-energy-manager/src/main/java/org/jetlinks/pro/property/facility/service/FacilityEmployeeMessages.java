@@ -118,11 +118,20 @@ public class FacilityEmployeeMessages {
   }
 
   private Mono<Void> eligible(FacilityEntity parent, NotificationEntity row, String permission, String action, Supplier<Mono<Void>> authorize) {
-    return execution.asUser(parent, row.getUserId(), () -> Authentication.currentReactive()
+    String personId = row.getUserId();
+    return directory.projectEmployee(parent.getProjectId(), personId)
+      .flatMapMany(person -> Flux.fromIterable(person.userIds()))
+      .concatMap(account -> execution.asUser(parent, account, () -> Authentication.currentReactive()
+      .filter(auth -> personId.equals(org.jetlinks.pro.property.base.user.PropertyPerson.id(auth)))
       .filter(auth -> auth.hasPermission(permission, "query") && auth.hasPermission(permission, action))
       .switchIfEmpty(Mono.error(new AccessDenyException()))
-      .flatMap(auth -> directory.projectEmployee(parent.getProjectId(), row.getUserId()))
-      .flatMap(person -> authorize.get().thenReturn(true)))
+      .flatMap(auth -> directory.projectEmployee(parent.getProjectId(), personId))
+      .flatMap(person -> authorize.get().thenReturn(account)))
+        .onErrorResume(AccessDenyException.class, error -> Mono.empty()))
+      .next().doOnNext(account -> {
+        row.setUserId(account);
+        row.setRecipientKey(account);
+      })
       .switchIfEmpty(Mono.error(new AccessDenyException())).then();
   }
 

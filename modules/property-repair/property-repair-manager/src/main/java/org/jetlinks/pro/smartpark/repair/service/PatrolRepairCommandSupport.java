@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.ReactiveAuthenticationHolder;
@@ -18,7 +19,6 @@ import org.jetlinks.pro.smartpark.repair.api.PatrolRepairRequest;
 import org.jetlinks.pro.smartpark.repair.api.PatrolRepairSource;
 import org.jetlinks.pro.smartpark.repair.api.PatrolRepairTicket;
 import org.jetlinks.pro.smartpark.repair.entity.PatrolRepairLinkEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
@@ -83,7 +83,7 @@ public class PatrolRepairCommandSupport {
         return Mono.defer(() -> {
             var verifier = source.getIfAvailable();
             if (verifier == null) return Mono.error(new AccessDenyException());
-            return Mono.zip(TenantHolder.currentId(),
+            return Mono.zip(PropertyPartition.current(),
                 AssetScopeContext.currentReactive().flatMap(scope -> Mono.justOrEmpty(scope.getScope(BusinessApplicationDimension.TYPE))),
                 verifier.authorize(executionId, transfer))
                 .map(tuple -> {

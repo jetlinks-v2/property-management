@@ -385,7 +385,7 @@ class InvoiceCompanyPersistenceTest {
         user.setUsername("财务测试");
         var auth = new SimpleAuthentication();
         auth.setUser(user);
-        return Context.of(Authentication.class, auth);
+        return FinanceTestApplication.member(auth);
     }
 
     static InvoiceCompanyInput.BankInput bank(

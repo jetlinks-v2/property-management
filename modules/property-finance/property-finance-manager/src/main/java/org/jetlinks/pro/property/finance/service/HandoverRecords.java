@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
@@ -10,7 +11,6 @@ import org.hswebframework.web.api.crud.entity.*;
 import org.hswebframework.web.crud.query.QueryHelper;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 
 import reactor.core.publisher.*;
@@ -86,7 +86,7 @@ public class HandoverRecords {
             return Mono.error(error("handover_invalid", 400));
         }
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             var q = HandoverSources.limit();
@@ -454,7 +454,7 @@ public class HandoverRecords {
     public Mono<PagerResult<Candidate>> candidates(
             String project, String type, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.save)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 Mono.defer(
@@ -578,7 +578,7 @@ public class HandoverRecords {
 
     public Mono<PagerResult<HandoverEntity>> query(String project, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 permissions
@@ -612,7 +612,7 @@ public class HandoverRecords {
 
     public Mono<Detail> detail(String project, String id) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 require(project, id, tenant, false)

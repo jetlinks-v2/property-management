@@ -74,6 +74,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <systemPropertyVariables>
+                        <property.standalone>true</property.standalone>
+                    </systemPropertyVariables>
                     <!-- 各测试类独立 JVM：隔离继承测试共用的静态数据库、升级 DDL 和全局 Reactor 资源。 -->
                     <forkCount>1</forkCount>
                     <reuseForks>false</reuseForks>

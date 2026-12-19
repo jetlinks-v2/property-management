@@ -25,8 +25,7 @@ final class ArchiveImportMatcher {
                 users.stream()
                         .filter(
                                 u ->
-                                        Boolean.TRUE.equals(u.getOwner())
-                                                && !Boolean.TRUE.equals(u.getDeleted())
+                                        !Boolean.TRUE.equals(u.getDeleted())
                                                 && Byte.valueOf((byte) 1).equals(u.getStatus()))
                         .collect(
                                 Collectors.groupingBy(
@@ -37,10 +36,15 @@ final class ArchiveImportMatcher {
                                                                 : u.getName())));
         var result = new ArrayList<Map<String, Object>>();
         for (int i = 0; i < rows.size(); i++) {
-            int line = i + 2;
             var row = new LinkedHashMap<>(rows.get(i));
+            int line = (int) row.getOrDefault("_line", i + 2);
             String path = text(row, "spacePath", line, true);
-            var space = unique(spaceIndex.getOrDefault(path, List.of()), line, "spacePath", path);
+            var candidates = spaceIndex.getOrDefault(path, List.of());
+            if ("house".equals(type)) {
+                candidates = candidates.stream()
+                        .filter(space -> row.get("_sheet").equals(ArchiveExcelService.profileLabel(space))).toList();
+            }
+            var space = unique(candidates, line, "spacePath", path);
             row.put("spaceId", space.getSpaceId());
             if (!"house".equals(type)) {
                 String field = "person".equals(type) ? "personName" : "companyName";

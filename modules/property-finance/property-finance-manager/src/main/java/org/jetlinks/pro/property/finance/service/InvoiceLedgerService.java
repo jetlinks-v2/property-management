@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import com.alibaba.fastjson.JSON;
 
 import lombok.RequiredArgsConstructor;
@@ -14,7 +15,6 @@ import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.report.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
@@ -76,8 +76,7 @@ public class InvoiceLedgerService {
     }
 
     private Mono<LedgerSql> prepare(InvoiceLedgerInput input, Set<String> projects) {
-        return TenantHolder.currentId()
-                .defaultIfEmpty("")
+        return PropertyPartition.ledger()
                 .flatMap(
                         tenant ->
                                 Flux.fromIterable(projects)

@@ -1,11 +1,11 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import org.jetlinks.pro.smartpark.repair.api.CreateRepairRequest;
 import org.jetlinks.pro.smartpark.repair.api.PublicRepairRequest;
 import org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairQrUploadEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Mono;
@@ -76,7 +76,7 @@ public class RepairPublicService {
                     return Mono.empty();
                 },order->binder.bind("repairOrder",order.getId(),grant),grant.spaces.get(input.getSpaceId()))
                     .flatMap(order->uploads.consume(receipts,order.getId()).thenReturn(Map.of("number",order.getNumber())))
-                    .contextWrite(TenantHolder.makeCurrent(grant.context().tenantId()));
+                    .contextWrite(PropertyPartition.restore(grant.context().tenantId()));
             });
         }));
     }

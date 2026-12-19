@@ -1,10 +1,10 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.jetlinks.pro.property.finance.entity.AccountingPeriodEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 
 import reactor.core.publisher.*;
@@ -28,8 +28,7 @@ public class MonthClosingBatchService {
 
     public Mono<List<Row>> preview(String project, String action, Input input, LocalDate today) {
         var items = ordered(action, input);
-        return TenantHolder.currentId()
-                .defaultIfEmpty("")
+        return PropertyPartition.ledger()
                 .flatMap(
                         tenant ->
                                 periods.createQuery()

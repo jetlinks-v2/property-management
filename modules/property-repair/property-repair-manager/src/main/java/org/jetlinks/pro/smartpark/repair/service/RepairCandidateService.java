@@ -41,12 +41,12 @@ public class RepairCandidateService {
 
     public Mono<Void> accept(RepairOrderEntity order, RepairContext context) {
         if (order.getCandidateRoleId() == null) return Mono.empty();
-        return people.findProjectEmployee(order.getBusinessProjectId(), context.userId())
+        return people.findProjectEmployee(order.getBusinessProjectId(), context.personId())
             .flatMap(person -> assignees.canHandle(person, order, context, order.getCandidateRoleId()))
             .defaultIfEmpty(false)
             .doOnNext(allowed -> RepairFlowRules.require(allowed, "candidate_not_eligible"))
             .doOnNext(ignore -> {
-                order.setAssignedUserId(context.userId());
+                order.setAssignedUserId(context.personId());
                 order.setAssignedUserName(context.userName());
                 order.setCandidateRoleId(null);
                 order.setCandidateSource(null);

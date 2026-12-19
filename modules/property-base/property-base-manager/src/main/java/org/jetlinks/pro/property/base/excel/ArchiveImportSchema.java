@@ -10,11 +10,16 @@ public final class ArchiveImportSchema {
                     "spacePath",
                     "houseType",
                     "houseState",
+                    "parkingNature",
+                    "commonUse",
                     "billingArea",
                     "personName",
                     "companyName",
                     "telephone",
                     "nature");
+
+    public static final List<String> HOUSE_SHEETS = List.of("房间", "公区", "车位");
+    public static final String EXAMPLE = "【示例，请删除】";
 
     private ArchiveImportSchema() {}
 
@@ -30,7 +35,7 @@ public final class ArchiveImportSchema {
 
     public static List<String> columns(String type) {
         return switch (type) {
-            case "house" ->
+            case "house", "房间" ->
                     List.of(
                             "spacePath",
                             "houseType",
@@ -38,8 +43,9 @@ public final class ArchiveImportSchema {
                             "billingArea",
                             "buildingArea",
                             "insideArea",
-                            "deliveryDate",
                             "remark");
+            case "公区" -> List.of("spacePath", "commonUse", "billingArea", "remark");
+            case "车位" -> List.of("spacePath", "parkingNature", "billingArea", "remark");
             case "person" ->
                     List.of(
                             "spacePath",

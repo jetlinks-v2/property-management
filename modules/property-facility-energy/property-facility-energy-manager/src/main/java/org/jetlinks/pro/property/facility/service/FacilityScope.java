@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.facility.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
@@ -13,7 +14,6 @@ import org.jetlinks.pro.assets.scope.AssetScopeContext;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.property.facility.entity.FacilityEntity;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -26,7 +26,7 @@ public class FacilityScope {
 
   public Mono<FacilityContext> current() {
     return Mono.zip(
-      TenantHolder.currentId(),
+      PropertyPartition.current(),
       AssetScopeContext.currentReactive().flatMap(s ->
         Mono.justOrEmpty(s.getScope(BusinessApplicationDimension.TYPE))
       ),
@@ -38,12 +38,13 @@ public class FacilityScope {
           t.getT1(),
           t.getT2().id(),
           t.getT3().getUser().getId(),
-          t.getT3().getUser().getName()
+          t.getT3().getUser().getName(),
+          org.jetlinks.pro.property.base.user.PropertyPerson.id(t.getT3())
         )
       )
       .switchIfEmpty(Mono.error(new AccessDenyException()))
       .flatMap(c ->
-        tenant(c)
+        PropertyPartition.local(c.tenantId()) ? Mono.just(c) : tenant(c)
           .assertPermission0(
             AssetType.of("business_application"),
             List.of(c.applicationId()),
@@ -82,7 +83,7 @@ public class FacilityScope {
     return current().flatMap(c -> {
       var param = applicationQuery(query, c);
       return AssetsHolder.injectQueryParam(param, type, property).flatMap(q ->
-        tenant(c).injectQuery(
+        PropertyPartition.local(c.tenantId()) ? Mono.just(q) : tenant(c).injectQuery(
           q,
           type.getId(),
           property,
@@ -128,9 +129,11 @@ public class FacilityScope {
         !c.applicationId().equals(row.getApplicationId()) ||
         !c.tenantId().equals(row.getTenantId())
       ) return Mono.error(new AccessDenyException());
+      var access = AssetsHolder.assertPermission(type, assetId, permission);
+      if (PropertyPartition.local(c.tenantId())) return access;
       return tenant(c)
         .assertPermission0(type, List.of(assetId), CrudAssetPermission.read)
-        .then(AssetsHolder.assertPermission(type, assetId, permission));
+        .then(access);
     });
   }
 

@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.init;
 
@@ -242,8 +243,7 @@ public class FinanceImportQueue implements SmartLifecycle, FinanceImportQueueMBe
                                                                                             task
                                                                                                     ::setExecutorSnapshot))
                                                             .then(
-                                                                    TenantHolder.currentId()
-                                                                            .defaultIfEmpty(""))
+                                                                    PropertyPartition.ledger())
                                                             .doOnNext(task::setTenantId)
                                                             .then(
                                                                     Mono.defer(
@@ -376,8 +376,7 @@ public class FinanceImportQueue implements SmartLifecycle, FinanceImportQueueMBe
                                 FinanceJobAuthority.capture(auth, "collection_authority_invalid")
                                         .flatMap(
                                                 snapshot ->
-                                                        TenantHolder.currentId()
-                                                                .defaultIfEmpty("")
+                                                        PropertyPartition.ledger()
                                                                 .flatMap(
                                                                         tenant ->
                                                                                 TransactionalOperator
@@ -592,10 +591,7 @@ public class FinanceImportQueue implements SmartLifecycle, FinanceImportQueueMBe
                                                                                             "collection_authority_invalid")
                                                                                     .flatMap(
                                                                                             snapshot ->
-                                                                                                    TenantHolder
-                                                                                                            .currentId()
-                                                                                                            .defaultIfEmpty(
-                                                                                                                    "")
+                                                                                                    PropertyPartition.ledger()
                                                                                                             .flatMap(
                                                                                                                     tenant -> {
                                                                                                                         if (!Objects

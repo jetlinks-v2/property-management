@@ -115,7 +115,7 @@ public class FacilityTaskController {
     return tasks.read(id).flatMap(task ->
       scope.current().map(c -> {
         FacilityScope.require(
-          c.userId().equals(task.getAssigneeId()),
+          c.personId().equals(task.getAssigneeId()),
           "not_assignee"
         );
         FacilityScope.require(

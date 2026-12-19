@@ -7,15 +7,11 @@ import org.jetlinks.sdk.server.auth.OrganizationInfo;
 import org.jetlinks.sdk.server.auth.cmd.QueryOrganizationTreeCommand;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
-import reactor.util.context.Context;
 
 import java.time.Duration;
 import java.util.List;
 
-/**
- * 固定、可信 SaaS 集群的全量来源；不接受来自 HTTP 的来源地址或筛选条件。
- * 组织类型维护权限在请求入口校验；此处始终执行同一系统快照，避免个人资产范围造成误删除。
- */
+/** 复用当前调用者的认证、租户和资产上下文读取平台组织。 */
 @Component
 public class SaasOrganizationSource {
     public Mono<List<OrganizationInfo>> fetchAll() {
@@ -34,8 +30,6 @@ public class SaasOrganizationSource {
                                     .take(OrganizationSnapshot.MAX_NODES + 1L)
                                     .collectList()
                                     .timeout(Duration.ofSeconds(30));
-                            // 该服务只被内部同步器调用：不把用户的租户、资产筛选或数据库事务传给全量来源。
-                        })
-                .contextWrite(ignored -> Context.empty());
+                        });
     }
 }

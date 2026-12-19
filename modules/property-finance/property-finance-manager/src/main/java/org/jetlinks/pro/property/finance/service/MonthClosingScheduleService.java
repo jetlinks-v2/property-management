@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -14,7 +15,6 @@ import org.hswebframework.web.crud.query.QueryHelper;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,7 +39,7 @@ public class MonthClosingScheduleService {
 
     public Mono<View> get(String project) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 row(project, tenant, false)
@@ -53,8 +53,7 @@ public class MonthClosingScheduleService {
                 .then(scope.authenticated())
                 .flatMap(
                         auth ->
-                                TenantHolder.currentId()
-                                        .defaultIfEmpty("")
+                                PropertyPartition.ledger()
                                         .flatMap(tenant -> save(project, tenant, input, auth)))
                 .as(MonoTracer.create("property.finance.month-closing.schedule.save"));
     }
@@ -150,7 +149,7 @@ public class MonthClosingScheduleService {
     public Mono<PagerResult<MonthClosingAutomaticRunEntity>> history(
             String project, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             var query = SubjectService.page(input);

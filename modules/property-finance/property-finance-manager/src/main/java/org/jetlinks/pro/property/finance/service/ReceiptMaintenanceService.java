@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.audit;
 
@@ -9,7 +10,6 @@ import org.hswebframework.web.authorization.Authentication;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.DocumentEntity;
 import org.jetlinks.pro.property.finance.payment.PaymentRules;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.*;
@@ -56,7 +56,7 @@ public class ReceiptMaintenanceService {
 
     private Mono<Void> printState(String project, Target item, boolean printed, String reason) {
         return scope.project(project, CrudAssetPermission.save).then(scope.authenticated())
-                .flatMap(auth -> TenantHolder.currentId().defaultIfEmpty("")
+                .flatMap(auth -> PropertyPartition.ledger()
                         .flatMap(tenant -> store.require(project, "RECEIPT", item.id(), tenant, true))
                         .flatMap(row -> store.lines(row, CrudAssetPermission.save)
                                 .then(Mono.defer(() -> update(row, item, printed, reason, auth)))));

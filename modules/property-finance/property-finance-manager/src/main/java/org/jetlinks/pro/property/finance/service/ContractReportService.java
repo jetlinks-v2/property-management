@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import lombok.RequiredArgsConstructor;
@@ -14,7 +15,6 @@ import org.jetlinks.pro.property.finance.calculation.ContractMonthAllocation;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.report.*;
 import org.jetlinks.pro.property.finance.report.ContractReportResult.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
@@ -97,8 +97,7 @@ public class ContractReportService {
                     return authorize(input.getProjectId(), action)
                             .flatMap(
                                     project ->
-                                            TenantHolder.currentId()
-                                                    .defaultIfEmpty("")
+                                            PropertyPartition.ledger()
                                                     .flatMap(
                                                             tenant ->
                                                                     selectedContracts(

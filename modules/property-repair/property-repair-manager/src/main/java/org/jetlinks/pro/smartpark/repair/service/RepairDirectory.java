@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.ReactiveAuthenticationHolder;
@@ -18,7 +19,6 @@ import org.jetlinks.pro.property.base.organization.PropertyOrganizationInfo;
 import org.jetlinks.pro.property.base.user.PropertyUserInfo;
 import org.jetlinks.pro.property.base.space.PropertySpaceInfo;
 import org.jetlinks.pro.smartpark.repair.entity.RepairOrderEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.jetlinks.sdk.server.SdkServices;
 import org.jetlinks.sdk.server.auth.DimensionUserBindInfo;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
 
-/** 报修只依赖基础模块公共契约，标注及空间绑定每次从同一个服务读取，不保存第二份镜像。 */
+/** 报修只依赖基础模块公共契约，人员及空间绑定每次从同一个服务读取，不保存第二份镜像。 */
 @Service @RequiredArgsConstructor
 public class RepairDirectory {
     private final AssetScopeResolverManager resolver;
@@ -58,9 +58,10 @@ public class RepairDirectory {
             .filter(binding -> BusinessApplicationDimension.TYPE.equals(binding.getType())
                 && applicationId.equals(binding.getId()))
             .flatMapIterable(DimensionUserBindInfo::getUserId)
-            .distinct().buffer(200).concatMap(ids -> {
+            .distinct().take(20_001).collectList().flatMapMany(ids -> {
+                if (ids.isEmpty()) return Flux.empty();
                 var employees = new QueryPropertyUsersCommand();
-                employees.setEmployeesOnly(true); employees.setIds(ids); employees.setProjectId(projectId);
+                employees.setEmployeesOnly(true); employees.setAccountIds(ids); employees.setProjectId(projectId);
                 return support().flatMapMany(s -> s.execute(employees));
             });
     }
@@ -68,8 +69,25 @@ public class RepairDirectory {
         var command = new QueryPropertyUsersCommand(); command.setIds(List.of(id));
         return support().flatMapMany(s -> s.execute(command)).next();
     }
+    Mono<PropertyUserInfo> byPerson(String id) {
+        if (id == null || id.isBlank()) return Mono.empty();
+        var command = new QueryPropertyUsersCommand();
+        command.setEmployeesOnly(true);
+        command.setIds(List.of(id));
+        return support().flatMapMany(s -> s.execute(command)).singleOrEmpty();
+    }
+
+    Mono<PropertyUserInfo> byAccount(String projectId, String accountId) {
+        if (projectId == null || accountId == null || accountId.isBlank()) return Mono.empty();
+        var command = new QueryPropertyUsersCommand();
+        command.setEmployeesOnly(true);
+        command.setProjectId(projectId);
+        command.setAccountIds(List.of(accountId));
+        return support().flatMapMany(s -> s.execute(command)).singleOrEmpty();
+    }
+
     public Mono<PropertyUserInfo> employee(String id) {
-        return user(id).filter(p -> p.isEmployee() && p.getStatus() != null && p.getStatus() == 1)
+        return byPerson(id).filter(p -> p.isEmployee() && p.getStatus() != null && p.getStatus() == 1)
             .switchIfEmpty(Mono.error(new BusinessException("error.repair.employee_required", 400)));
     }
     public Mono<PropertyUserInfo> employee(String projectId, String id) {
@@ -126,6 +144,6 @@ public class RepairDirectory {
                 Mono.defer(action).contextWrite(c -> c.put(Authentication.class, active.authentication()).put(AssetsHolder.class, holder))
                     .contextWrite(AssetScopeContext.replace(active.context()))))
             .switchIfEmpty(Mono.error(new AccessDenyException()))
-            .contextWrite(TenantHolder.makeCurrent(context.tenantId()));
+            .contextWrite(PropertyPartition.restore(context.tenantId()));
     }
 }

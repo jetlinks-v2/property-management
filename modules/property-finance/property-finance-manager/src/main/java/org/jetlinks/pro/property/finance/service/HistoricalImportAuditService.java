@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.audit;
 
@@ -284,9 +285,7 @@ public class HistoricalImportAuditService {
                                                                             draft.getLineNumber(),
                                                                             "房屋/客户/科目/标准/日期",
                                                                             "historical_duplicate_file"))
-                                                    : org.jetlinks.pro.tenant.holder.TenantHolder
-                                                            .currentId()
-                                                            .defaultIfEmpty("")
+                                                    : PropertyPartition.ledger()
                                                             .flatMap(
                                                                     tenant -> {
                                                                         bill.setTenantId(tenant);

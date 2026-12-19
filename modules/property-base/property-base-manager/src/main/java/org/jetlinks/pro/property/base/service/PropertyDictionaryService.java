@@ -1,9 +1,9 @@
 package org.jetlinks.pro.property.base.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.authorization.Authentication;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.dictionary.PropertyDictionaryOption;
 import org.springframework.stereotype.Service;
@@ -354,8 +354,7 @@ public class PropertyDictionaryService {
     }
 
     private Mono<Authentication> authenticated() {
-        return Authentication.currentReactive()
-                .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new));
+        return PropertyPartition.authenticated();
     }
 
     static void init(ArchiveEntity entity, Authentication auth) {

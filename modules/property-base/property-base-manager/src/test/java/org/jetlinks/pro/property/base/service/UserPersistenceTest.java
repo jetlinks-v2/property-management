@@ -9,7 +9,6 @@ import org.hswebframework.web.authorization.simple.SimpleUser;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.AssetsHolder;
 import org.jetlinks.pro.property.base.entity.*;
-import org.jetlinks.pro.property.base.user.UserIdentity;
 import org.jetlinks.pro.property.base.user.UserOrganizationTerm;
 import org.jetlinks.sdk.server.auth.UserDetail;
 import org.jetlinks.sdk.server.auth.OrganizationInfo;
@@ -49,7 +48,6 @@ class UserPersistenceTest {
     @Autowired ReactiveRepository<UserSyncStateEntity, String> states;
     @Autowired ReactiveRepository<PropertyOrganizationEntity, String> tree;
     @Autowired PropertyUserService service;
-    @Autowired PropertyMarkingImportService markings;
     @Autowired UserSyncService sync;
     @Autowired UserSyncWriter writer;
     @Autowired SaasUserSource source;
@@ -72,74 +70,10 @@ class UserPersistenceTest {
     }
 
     @Test
-    void identityWorkbookPrefillsAuthorizedUsersAndRollsBackStaleRows() throws Exception {
-        snapshot(user("a"), user("b"), user("hidden"));
-        sync.synchronize().block(WAIT);
-        var context = access(Set.of("a", "b"));
-        var template = markings.userTemplate().contextWrite(context).block(WAIT);
-        assertEquals(List.of("a", "b"),
-                template.data().rows().stream().map(row -> row.get("identityUserId")).toList());
-        var file = mock(org.springframework.http.codec.multipart.FilePart.class);
-        when(file.filename()).thenReturn("identities.xlsx");
-        try (var book = readWorkbook(template)) {
-            var sheet = book.getSheetAt(0);
-            var column = template.data().columns().indexOf("newIdentity");
-            assertTrue(sheet.getDataValidations().stream().anyMatch(validation ->
-                    validation.getRegions().getCellRangeAddresses()[0].getFirstColumn() == column));
-            sheet.getRow(1).getCell(column, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
-                    .setCellValue("客户和员工");
-            sheet.getRow(2).getCell(column, org.apache.poi.ss.usermodel.Row.MissingCellPolicy.CREATE_NULL_AS_BLANK)
-                    .setCellValue("员工");
-            int versionColumn = template.data().columns().indexOf("version");
-            sheet.getRow(2).createCell(versionColumn).setCellValue("9");
-            setWorkbook(file, book);
-            StepVerifier.create(markings.importUsers(file).contextWrite(context))
-                    .expectErrorSatisfies(error -> {
-                        var business = assertInstanceOf(BusinessException.class, error);
-                        assertEquals(409, business.getStatus());
-                        assertEquals(3, business.getArgs()[0]);
-                    })
-                    .verify(WAIT);
-            verify(context.get(AssetsHolder.class), times(1))
-                    .assertPermission(eq("user"), argThat(ids -> ids.contains("a")), any());
-            assertEquals(0L, users.findById("a").block(WAIT).getVersion());
-
-            sheet.getRow(2).getCell(column).setBlank();
-            setWorkbook(file, book);
-            assertEquals(1, markings.importUsers(file).contextWrite(context).block(WAIT).count());
-        }
-        assertEquals(List.of(UserIdentity.owner, UserIdentity.employee),
-                users.findById("a").block(WAIT).getIdentities());
-        assertEquals(0L, users.findById("b").block(WAIT).getVersion());
-        assertEquals(0L, users.findById("hidden").block(WAIT).getVersion());
-    }
-
-    private static org.apache.poi.ss.usermodel.Workbook readWorkbook(
-            org.jetlinks.pro.property.base.excel.ArchiveExcel.Document document) throws java.io.IOException {
-        var buffer = org.springframework.core.io.buffer.DataBufferUtils
-                .join(org.jetlinks.pro.property.base.excel.ArchiveExcel.write(document)).block(WAIT);
-        assertNotNull(buffer);
-        var bytes = new byte[buffer.readableByteCount()];
-        buffer.read(bytes);
-        org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
-        return org.apache.poi.ss.usermodel.WorkbookFactory.create(new java.io.ByteArrayInputStream(bytes));
-    }
-
-    private static void setWorkbook(org.springframework.http.codec.multipart.FilePart file,
-                                    org.apache.poi.ss.usermodel.Workbook workbook) throws java.io.IOException {
-        var bytes = new java.io.ByteArrayOutputStream();
-        workbook.write(bytes);
-        when(file.content()).thenReturn(Flux.defer(() -> Flux.just(
-                org.springframework.core.io.buffer.DefaultDataBufferFactory.sharedInstance.wrap(bytes.toByteArray()))));
-    }
-
-    @Test
-    void thousandsOfNewUsersFitPostgresBindLimitAndKeepLocalIdentities() {
+    void thousandsOfNewUsersFitPostgresBindLimit() {
         var existing = user("existing-owner");
         snapshot(existing);
         sync.synchronize().block(WAIT);
-        service.updateIdentities(existing.getId(), Set.of(UserIdentity.owner), 0)
-                .contextWrite(access(Set.of(existing.getId()))).block(WAIT);
         var batch = new LinkedHashMap<String, UserDetail>();
         batch.put(existing.getId(), existing);
         for (int index = 0; index < 4087; index++) {
@@ -150,156 +84,13 @@ class UserPersistenceTest {
         var result = sync.synchronize().block(Duration.ofSeconds(60));
         assertEquals(4087, result.added());
         assertEquals(4088, users.createQuery().count().block(WAIT));
-        assertTrue(users.findById(existing.getId()).block(WAIT).getOwner());
-        assertFalse(users.findById("owner-04086").block(WAIT).getOwner());
         assertEquals("succeeded", sync.status().block(WAIT).status());
     }
 
     @Test
-    void identityAuditStoresDisplayNameAndFallsBackToUsername() {
-        snapshot(user("a"));
-        sync.synchronize().block(WAIT);
-        var context = access(Set.of("a"));
-        var actor = (SimpleUser) context.get(Authentication.class).getUser();
-        actor.setUsername("pm_account");
-        actor.setName("超级管理员");
-
-        var saved =
-                service.updateIdentities("a", Set.of(UserIdentity.owner), 0)
-                        .contextWrite(context)
-                        .block(WAIT);
-        assertEquals("超级管理员", saved.getModifierName());
-        assertEquals("超级管理员", users.findById("a").block(WAIT).getModifierName());
-
-        actor.setName(" ");
-        saved = service.updateIdentities("a", Set.of(), 1).contextWrite(context).block(WAIT);
-        assertEquals("pm_account", saved.getModifierName());
-    }
-
-    @Test
-    void legacyAuditNamesResolveInDetailAndPageWithoutChangingStoredSnapshots() {
-        var actor = user("actor");
-        actor.setName("超级管理员");
-        snapshot(user("a"), user("b"), user("c"), user("d"), actor);
-        sync.synchronize().block(WAIT);
-        for (String id : List.of("a", "b", "c")) {
-            users.createUpdate()
-                    .set("modifierId", "actor")
-                    .set("modifierName", id.equals("a") ? "account-actor" : "历史姓名")
-                    .where("id", id)
-                    .execute()
-                    .block(WAIT);
-        }
-        users.createUpdate().setNull("modifierName").where("id", "c").execute().block(WAIT);
-        users.createUpdate()
-                .set("modifierId", "missing")
-                .set("modifierName", "原账号")
-                .where("id", "d")
-                .execute()
-                .block(WAIT);
-
-        // 只允许读取目标用户；审计姓名补全不能暴露操作人的账号详情或扩大列表范围。
-        var context = access(Set.of("a", "b", "c", "d"));
-        assertEquals(
-                "超级管理员", service.detail("a").contextWrite(context).block(WAIT).getModifierName());
-        var page = service.query(new QueryParamEntity()).contextWrite(context).block(WAIT);
-        assertEquals(4, page.getTotal());
-        var names =
-                page.getData().stream()
-                        .collect(
-                                java.util.stream.Collectors.toMap(
-                                        PropertyUserEntity::getId,
-                                        PropertyUserEntity::getModifierName));
-        assertEquals("超级管理员", names.get("a"));
-        assertEquals("历史姓名", names.get("b"));
-        assertEquals("超级管理员", names.get("c"));
-        assertEquals("原账号", names.get("d"));
-        assertEquals("account-actor", users.findById("a").block(WAIT).getModifierName());
-        assertNull(users.findById("c").block(WAIT).getModifierName());
-    }
-
-    @Test
-    void dualIdentityClearAndSourceRenameNeverOverwriteLocalVersion() {
-        var a = user("a");
-        a.setTelephone("123");
-        a.setEmail("a@example.com");
-        snapshot(a, user("b"));
-        sync.synchronize().block(WAIT);
-        assertEquals(0, sync.synchronize().block(WAIT).updated());
-        var saved =
-                service.updateIdentities("a", Set.of(UserIdentity.owner, UserIdentity.employee), 0)
-                        .contextWrite(access(Set.of("a", "b")))
-                        .block(WAIT);
-        assertEquals(2, saved.getIdentities().size());
-        assertEquals("tester", saved.getModifierId());
-        a = user("a");
-        a.setName("修改姓名");
-        snapshot(a, user("b"));
-        sync.synchronize().block(WAIT);
-        var updated = service.detail("a").contextWrite(access(Set.of("a"))).block(WAIT);
-        assertEquals("修改姓名", updated.getName());
-        assertNull(updated.getTelephone());
-        assertNull(updated.getEmail());
-        assertEquals(2, updated.getIdentities().size());
-        assertEquals(1L, updated.getVersion());
-        var counts =
-                service.counts(new QueryParamEntity())
-                        .contextWrite(access(Set.of("a", "b")))
-                        .block(WAIT);
-        assertEquals(new PropertyUserService.Counts(2, 1, 1, 1), counts);
-        saved =
-                service.updateIdentities("a", Set.of(), 1)
-                        .contextWrite(access(Set.of("a")))
-                        .block(WAIT);
-        assertTrue(saved.getIdentities().isEmpty());
-        assertEquals(2L, saved.getVersion());
-    }
-
-    @Test
-    void casHasOneWinnerAndDisabledUsersCannotBeMarked() {
-        snapshot(user("a"));
-        sync.synchronize().block(WAIT);
-        var results =
-                Flux.merge(
-                                service.updateIdentities("a", Set.of(UserIdentity.owner), 0)
-                                        .materialize(),
-                                service.updateIdentities("a", Set.of(UserIdentity.employee), 0)
-                                        .materialize())
-                        .contextWrite(access(Set.of("a")))
-                        .collectList()
-                        .block(WAIT);
-        assertEquals(1, results.stream().filter(value -> value.isOnNext()).count());
-        assertEquals(
-                1,
-                results.stream()
-                        .filter(
-                                value ->
-                                        value.getThrowable() instanceof BusinessException e
-                                                && e.getStatus() == 409)
-                        .count());
-        var disabled = user("a");
-        disabled.setStatus((byte) 0);
-        snapshot(disabled);
-        sync.synchronize().block(WAIT);
-        var before = users.findById("a").block(WAIT).getIdentities();
-        StepVerifier.create(
-                        service.updateIdentities("a", Set.of(), 1)
-                                .contextWrite(access(Set.of("a"))))
-                .expectErrorMatches(
-                        error ->
-                                error instanceof BusinessException e
-                                        && e.getMessage().contains("disabled"))
-                .verify(WAIT);
-        assertEquals(before, users.findById("a").block(WAIT).getIdentities());
-    }
-
-    @Test
-    void deletionNeedsExplicitRecheckAndRestorationPreservesIdentity() {
+    void deletionNeedsExplicitRecheckAndRestoration() {
         snapshot(user("a"), user("b"));
         sync.synchronize().block(WAIT);
-        service.updateIdentities("b", Set.of(UserIdentity.owner), 0)
-                .contextWrite(access(Set.of("b")))
-                .block(WAIT);
         snapshot(user("a"));
         when(source.find("b")).thenReturn(Mono.just(Optional.of(user("b"))));
         assertEquals(0, sync.synchronize().block(WAIT).deleted());
@@ -309,8 +100,7 @@ class UserPersistenceTest {
         assertTrue(users.findById("b").block(WAIT).getDeleted());
         snapshot(user("a"), user("b"), user("new-b"));
         sync.synchronize().block(WAIT);
-        assertEquals(List.of(UserIdentity.owner), users.findById("b").block(WAIT).getIdentities());
-        assertTrue(users.findById("new-b").block(WAIT).getIdentities().isEmpty());
+        assertFalse(users.findById("b").block(WAIT).getDeleted());
     }
 
     @Test
@@ -368,7 +158,7 @@ class UserPersistenceTest {
     }
 
     @Test
-    void permissionsApplyBeforePagingAndCountsAndRejectForgedDetailOrSave() {
+    void permissionsApplyBeforePaging() {
         snapshot(user("a"), user("b"), user("c"));
         sync.synchronize().block(WAIT);
         var query = new QueryParamEntity();
@@ -377,17 +167,7 @@ class UserPersistenceTest {
         var page = service.query(query).contextWrite(access(Set.of("b", "c"))).block(WAIT);
         assertEquals(2, page.getTotal());
         assertEquals("b", page.getData().get(0).getId());
-        assertEquals(
-                2, service.counts(query).contextWrite(access(Set.of("b", "c"))).block(WAIT).all());
         assertEquals(0, service.query(query).contextWrite(access(Set.of())).block(WAIT).getTotal());
-        StepVerifier.create(service.detail("a").contextWrite(access(Set.of("b"))))
-                .expectError(AccessDenyException.class)
-                .verify(WAIT);
-        StepVerifier.create(
-                        service.updateIdentities("a", Set.of(UserIdentity.owner), 0)
-                                .contextWrite(access(Set.of("b"))))
-                .expectError(AccessDenyException.class)
-                .verify(WAIT);
         StepVerifier.create(service.query(query))
                 .expectError(
                         org.hswebframework.web.authorization.exception.UnAuthorizedException.class)
@@ -415,29 +195,6 @@ class UserPersistenceTest {
                 0,
                 service.query(query).contextWrite(access(Set.of("a", "b"))).block(WAIT).getTotal());
         assertEquals(1, orgs.createQuery().where("deleted", true).count().block(WAIT));
-    }
-
-    @Test
-    void sourceSyncAndIdentityEditDoNotOverwriteEachOther() throws InterruptedException {
-        snapshot(user("a"));
-        sync.synchronize().block(WAIT);
-        var gate = Sinks.<Map<String, UserDetail>>one();
-        var started = new java.util.concurrent.CountDownLatch(1);
-        when(source.fetchAll())
-                .thenReturn(gate.asMono().doOnSubscribe(ignored -> started.countDown()));
-        var running = sync.synchronize().toFuture();
-        assertTrue(started.await(20, java.util.concurrent.TimeUnit.SECONDS));
-        service.updateIdentities("a", Set.of(UserIdentity.owner), 0)
-                .contextWrite(access(Set.of("a")))
-                .block(WAIT);
-        var renamed = user("a");
-        renamed.setName("来源新姓名");
-        gate.tryEmitValue(new LinkedHashMap<>(Map.of("a", renamed)));
-        running.join();
-        var row = users.findById("a").block(WAIT);
-        assertEquals("来源新姓名", row.getName());
-        assertEquals(List.of(UserIdentity.owner), row.getIdentities());
-        assertEquals(1L, row.getVersion());
     }
 
     @Test
@@ -483,34 +240,6 @@ class UserPersistenceTest {
                         });
     }
 
-    @Test
-    void employeeCommandsKeepPagingAssetScopeAndSelfIdentityWithoutDirectoryPermission() {
-        snapshot(user("staff"), user("customer"), user("hidden"));
-        sync.synchronize().block(WAIT);
-        users.createUpdate().set("employee", true).in("id", List.of("staff", "hidden")).execute().block(WAIT);
-        when(source.authorizedIds(anyList())).thenAnswer(call ->
-                Flux.fromIterable(call.<List<String>>getArgument(0)).filter(id -> Set.of("staff", "customer").contains(id)));
-        var provider = new org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport(users, orgs, new PropertyUserScope(users, source, mock(ArchiveScope.class)), mock(ArchiveScope.class));
-        var command = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
-        command.setQuery(QueryParamEntity.newQuery().is("id", "staff").or().is("id", "hidden").orderByAsc("id").getParam());
-        var roundTrip = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
-        roundTrip.with(command.asMap());
-        assertEquals(2, roundTrip.getQuery().getTerms().size());
-        var page = provider.query(roundTrip).contextWrite(access(Set.of("staff", "customer"))).block(WAIT);
-        assertEquals(1, page.getTotal());
-        assertEquals("staff", page.getData().get(0).id());
-        var self = access(Set.of());
-        ((SimpleUser) self.get(Authentication.class).getUser()).setId("staff");
-        assertEquals("staff", provider.current(new org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand())
-                .contextWrite(self).block(WAIT).id());
-        users.createUpdate().set("status", 0).where("id", "staff").execute().block(WAIT);
-        StepVerifier.create(provider.current(new org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand())
-                .contextWrite(self)).verifyComplete();
-        ((SimpleUser) self.get(Authentication.class).getUser()).setId("customer");
-        StepVerifier.create(provider.current(new org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand())
-                .contextWrite(self)).verifyComplete();
-    }
-
     Context access(Set<String> allowed) {
         var holder = mock(AssetsHolder.class);
         when(holder.filter(any(Flux.class), any(org.jetlinks.pro.assets.AssetType.class), any(), any(org.jetlinks.pro.assets.AssetPermission[].class)))
@@ -524,69 +253,24 @@ class UserPersistenceTest {
         user.setUsername("测试人员");
         var auth = new SimpleAuthentication();
         auth.setUser(user);
-        return Context.of(AssetsHolder.class, holder, Authentication.class, auth);
-    }
-
-    @Test
-    void projectStaffFiltersOrganizationAndUserBeforePagingAndChecksSelfMembership() {
-        var child = new OrganizationInfo();
-        child.setId("child");
-        child.setName("下属组织");
-        var sibling = new OrganizationInfo();
-        sibling.setId("other");
-        sibling.setName("其他组织");
-        var allowed = user("staff");
-        allowed.setOrgList(List.of(child));
-        var hidden = user("hidden");
-        hidden.setOrgList(List.of(child));
-        var unrelated = user("unrelated");
-        unrelated.setOrgList(List.of(sibling));
-        snapshot(allowed, hidden, unrelated);
-        sync.synchronize().block(WAIT);
-        users.createUpdate().set("employee", true).in("id", List.of("staff", "hidden", "unrelated")).execute().block(WAIT);
-
-        var archive = mock(ArchiveScope.class);
-        when(archive.projectOrganizationIds("root")).thenReturn(Mono.just(List.of("park", "child")));
-        when(archive.projectOrganizationIds("missing"))
-                .thenReturn(Mono.error(new AccessDenyException.NoStackTrace()));
-        when(source.authorizedIds(anyList())).thenAnswer(call ->
-                Flux.fromIterable(call.<List<String>>getArgument(0)).filter(id -> !"hidden".equals(id)));
-        var userScope = new PropertyUserScope(users, source, archive);
-        var provider = new org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport(
-                users, orgs, userScope, archive);
-        var command = new org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand();
-        var query = new QueryParamEntity();
-        query.setPageSize(1);
-        command.setQuery(query);
-        command.setProjectId("root");
-        var context = access(Set.of("staff", "unrelated"));
-        var page = provider.query(command).contextWrite(context).block(WAIT);
-        assertEquals(1, page.getTotal());
-        assertEquals("staff", page.getData().get(0).id());
-        assertEquals("account-staff", page.getData().get(0).username());
-
-        var self = new org.jetlinks.pro.property.base.command.GetCurrentPropertyEmployeeCommand();
-        self.setProjectId("root");
-        ((SimpleUser) context.get(Authentication.class).getUser()).setId("unrelated");
-        StepVerifier.create(provider.current(self).contextWrite(context)).verifyComplete();
-        ((SimpleUser) context.get(Authentication.class).getUser()).setId("staff");
-        assertEquals("staff", provider.current(self).contextWrite(context).block(WAIT).id());
-
-        command.setProjectId("missing");
-        StepVerifier.create(provider.query(command).contextWrite(context))
-                .expectError(AccessDenyException.class).verify(WAIT);
+        return Context.of(AssetsHolder.class, holder, Authentication.class, auth)
+                .putAll(org.jetlinks.pro.tenant.holder.TenantHolder.makeCurrent("tenant-a").readOnly());
     }
 
     @Import({
         OrganizationPersistenceTest.Config.class,
         PropertyUserService.class,
         PropertyUserScope.class,
-        PropertyMarkingImportService.class,
         UserSyncWriter.class,
         UserSyncService.class,
         UserOrganizationTerm.class
     })
     static class Config {
+        @Bean
+        org.jetlinks.pro.assets.AssetManager assets() {
+            return OrganizationPersistenceTest.Config.tenantAssets();
+        }
+
         @Bean
         SaasUserSource userSource() {
             return mock(SaasUserSource.class);

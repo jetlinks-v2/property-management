@@ -30,10 +30,14 @@ public class FacilityFaults {
 
   private Mono<org.jetlinks.pro.property.base.user.PropertyEmployeeInfo> participant(FacilityEntity parent, String userId, String action) {
     return directory.projectEmployee(parent.getProjectId(), userId)
-      .then(execution.asUser(parent, userId, () -> org.hswebframework.web.authorization.Authentication.currentReactive()
+      .flatMapMany(person -> reactor.core.publisher.Flux.fromIterable(person.userIds()))
+      .concatMap(account -> execution.asUser(parent, account, () -> org.hswebframework.web.authorization.Authentication.currentReactive()
+        .filter(auth -> userId.equals(org.jetlinks.pro.property.base.user.PropertyPerson.id(auth)))
         .filter(auth -> auth.hasPermission("facility-fault", "query") && auth.hasPermission("facility-fault", action))
         .switchIfEmpty(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException()))
-        .flatMap(auth -> directory.projectEmployee(parent.getProjectId(), userId))))
+        .flatMap(auth -> directory.projectEmployee(parent.getProjectId(), userId)))
+        .onErrorResume(org.hswebframework.web.authorization.exception.AccessDenyException.class, error -> Mono.empty()))
+      .next()
       .switchIfEmpty(Mono.error(new org.hswebframework.web.authorization.exception.AccessDenyException()));
   }
 
@@ -101,7 +105,7 @@ public class FacilityFaults {
   @Transactional
   public Mono<FaultEntity> action(String id, String action, FaultCommand command) {
     return records.read(faults, id, FacilityAssetType.facilityFault, CrudAssetPermission.save)
-      .flatMap(row -> scope.current().flatMap(context -> directory.projectEmployee(row.getProjectId(), context.userId())
+      .flatMap(row -> scope.current().flatMap(context -> directory.projectEmployee(row.getProjectId(), context.personId())
         .flatMap(actor -> {
           String from = row.getState();
           // 先做状态判断再查询新接单人；错误版本或不合法动作不能产生附带修改。

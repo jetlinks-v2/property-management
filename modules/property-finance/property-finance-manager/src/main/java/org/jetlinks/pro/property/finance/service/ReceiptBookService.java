@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 import static org.jetlinks.pro.property.finance.service.ReceiptBookRules.*;
@@ -10,7 +11,6 @@ import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import reactor.core.publisher.*;
@@ -41,7 +41,7 @@ public class ReceiptBookService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Mono<List<Book>> query(String project) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(tenant -> list(project, tenant))
                 .flatMapMany(Flux::fromIterable)
                 .concatMap(this::stock).map(Stock::view).collectList();
@@ -51,7 +51,7 @@ public class ReceiptBookService {
 
     public Mono<List<Option>> options(String project) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(tenant -> list(project, tenant))
                 .flatMapMany(Flux::fromIterable).filter(b -> "ACTIVE".equals(b.getState()))
                 .concatMap(this::stock).map(Stock::view).filter(b -> b.next() != null)
@@ -117,7 +117,7 @@ public class ReceiptBookService {
     @Transactional(isolation = Isolation.SERIALIZABLE)
     public Mono<Void> change(String project, String action, Command input) {
         return scope.project(project, CrudAssetPermission.save).then(scope.authenticated())
-                .flatMap(auth -> TenantHolder.currentId().defaultIfEmpty("")
+                .flatMap(auth -> PropertyPartition.ledger()
                         .flatMap(tenant -> {
                             if (input == null) return Mono.error(error("receipt_book_input", 400));
                             if ("REGISTER".equals(action)) {

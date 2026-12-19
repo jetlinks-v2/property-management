@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.core.param.SqlTerm;
@@ -10,7 +11,6 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.operator.DatabaseOperator;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Mono;
@@ -26,8 +26,7 @@ class HandoverStateQuery {
     private final DatabaseOperator database;
 
     Mono<Snapshot> active(List<String> projects) {
-        return TenantHolder.currentId()
-                .defaultIfEmpty("")
+        return PropertyPartition.ledger()
                 .map(
                         tenant -> {
                             var q = new QueryParamEntity();

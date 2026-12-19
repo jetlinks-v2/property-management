@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.core.param.SqlTerm;
@@ -10,7 +11,6 @@ import org.hswebframework.web.crud.query.QueryHelper;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.document.DocumentLedgerRow;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
@@ -43,8 +43,7 @@ public class DocumentRecordService {
                         Mono.defer(
                                 () -> {
                                     DocumentStore.validateType(type);
-                                    return TenantHolder.currentId()
-                                            .defaultIfEmpty("")
+                                    return PropertyPartition.ledger()
                                             .flatMap(
                                                     tenant ->
                                                             documentPage(
@@ -61,7 +60,7 @@ public class DocumentRecordService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Mono<DocumentStore.Detail> detail(String project, String type, String id) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(tenant -> store.require(project, type, id, tenant, false))
                 .flatMap(row -> store.detail(row, CrudAssetPermission.read))
                 .flatMap(
@@ -85,7 +84,7 @@ public class DocumentRecordService {
 
     private Mono<List<DocumentEntity>> filtered(String project, String type, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(tenant -> visibility.documents(project).flatMap(permitted -> {
                     DocumentStore.validateType(type);
                     var q = page(input);
@@ -327,8 +326,7 @@ public class DocumentRecordService {
                         Mono.defer(
                                 () -> {
                                     DocumentStore.validateType(type);
-                                    return TenantHolder.currentId()
-                                            .defaultIfEmpty("")
+                                    return PropertyPartition.ledger()
                                             .flatMap(
                                                     tenant ->
                                                             authorizedLogs(

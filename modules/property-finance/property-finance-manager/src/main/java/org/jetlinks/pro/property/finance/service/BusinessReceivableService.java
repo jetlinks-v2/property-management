@@ -70,11 +70,10 @@ public class BusinessReceivableService {
     private <T> Mono<T> inProject(String project, CrudAssetPermission permission,
             java.util.function.Function<String, Mono<T>> action) {
         return scope.authenticated().then(Mono.defer(scope::currentTenant))
-                .filter(id -> !id.isBlank())
                 .switchIfEmpty(Mono.error(error("business_tenant_required", 403)))
                 .flatMap(tenant -> scope.project(project, permission)
                         .then(Mono.defer(() -> action.apply(tenant)))
-                        .contextWrite(TenantHolder.makeCurrent(tenant)));
+                        .contextWrite(tenant.isEmpty() ? reactor.util.context.Context.empty() : TenantHolder.makeCurrent(tenant)));
     }
 
     private <T> Mono<T> withHouse(String project, Input input,

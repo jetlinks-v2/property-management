@@ -38,8 +38,8 @@ public class RepairIntakeService {
 
     /** 从同一基础目录读取当前登记人电话，不额外要求 Cloud 用户管理菜单权限。 */
     Mono<Void> registrationPhone(RepairOrderEntity order,RepairContext context) {
-        return directory.user(context.userId())
-            .filter(user -> context.userId().equals(user.getId()))
+        return directory.byPerson(context.personId())
+            .filter(user -> context.personId().equals(user.getId()))
             .doOnNext(user -> order.setRegisterPhone(user.getTelephone()))
             .then();
     }

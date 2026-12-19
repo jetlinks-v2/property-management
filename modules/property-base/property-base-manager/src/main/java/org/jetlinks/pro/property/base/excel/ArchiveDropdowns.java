@@ -31,7 +31,11 @@ final class ArchiveDropdowns {
             String name = "_option_" + column;
             range(book, column++, name, entry.getValue());
             int target = document.data().columns().indexOf(entry.getKey());
-            if (target >= 0) validation(book.getSheetAt(0), target, name, true);
+            if (ArchiveImportSchema.HOUSE_SHEETS.contains(entry.getKey())) {
+                validation(book.getSheet(entry.getKey()), 0, name, true);
+            } else if (target >= 0) {
+                validation(book.getSheetAt(0), target, name, true);
+            }
         }
         book.setSheetVisibility(book.getSheetIndex(source), SheetVisibility.VERY_HIDDEN);
     }

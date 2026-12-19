@@ -29,7 +29,7 @@ public class RepairRoleService {
         return permitted(userId,null,action,order,context);
     }
     private Mono<Boolean> permitted(String userId,String roleId,String action,RepairOrderEntity order,RepairContext context){
-        return people.withUser(userId, context, () -> people.findProjectEmployee(order.getBusinessProjectId(), userId)
+        return people.withUser(userId, context, () -> people.byAccount(order.getBusinessProjectId(), userId)
             .flatMap(person -> org.hswebframework.web.authorization.Authentication.currentReactive())
             .filter(auth -> auth.hasPermission("repair-order", action)
                 && (roleId == null || auth.getDimensions("role").stream().anyMatch(role -> roleId.equals(role.getId()))))
@@ -46,7 +46,8 @@ public class RepairRoleService {
     public Mono<Void> assertAvailable(String roleId,String action,RepairOrderEntity order,RepairContext context){
         RepairFlowRules.require(roleId!=null&&!roleId.isBlank(),"review_role_required");
         return people.employeesFor(order)
-            .filterWhen(person->eligible(person.getId(),roleId,action,order,context),8).hasElements()
+            .flatMapIterable(org.jetlinks.pro.property.base.user.PropertyUserInfo::getUserIds)
+            .filterWhen(account->eligible(account,roleId,action,order,context),8).hasElements()
             .doOnNext(exists->RepairFlowRules.require(exists,"role_has_no_eligible_users")).then();
     }
 }

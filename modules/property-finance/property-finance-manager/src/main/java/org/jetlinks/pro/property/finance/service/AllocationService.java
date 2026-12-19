@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.service.InvoiceCompanyService.*;
 
@@ -19,7 +20,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.document.AllocationInput;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.PaymentRules;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.beans.BeanWrapperImpl;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -552,7 +552,7 @@ public class AllocationService {
     }
 
     private static Mono<String> tenant() {
-        return TenantHolder.currentId().defaultIfEmpty("");
+        return PropertyPartition.ledger();
     }
 
     private static QueryParamEntity page(QueryParamEntity input) {

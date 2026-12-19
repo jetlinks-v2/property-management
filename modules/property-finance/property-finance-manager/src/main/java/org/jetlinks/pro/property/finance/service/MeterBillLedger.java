@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import com.alibaba.fastjson.JSON;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -12,7 +13,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.facility.model.MeterUsageEvidence;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.meter.MeterBillingModels.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.*;
 
@@ -26,7 +26,7 @@ public class MeterBillLedger {
     return scope.authenticated().doOnNext(auth -> {
       if (!auth.hasPermission("facility-meter-billing","query")) throw FinanceScope.error("permission_denied",403);
     }).then(scope.project(project,CrudAssetPermission.read))
-      .then(TenantHolder.currentId().switchIfEmpty(Mono.error(FinanceScope.error("permission_denied",403))))
+      .then(PropertyPartition.ledger().switchIfEmpty(Mono.error(FinanceScope.error("permission_denied",403))))
       .flatMap(tenant -> {
         var q = SubjectService.page(input == null ? new QueryParamEntity() : input);
         q.setForUpdate(false);

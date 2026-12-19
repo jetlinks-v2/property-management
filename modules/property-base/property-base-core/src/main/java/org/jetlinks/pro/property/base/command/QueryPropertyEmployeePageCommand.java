@@ -10,7 +10,7 @@ import org.springframework.core.ResolvableType;
 import reactor.core.publisher.Mono;
 
 /**
- * 按当前 user 资产权限查询有效员工，先过滤再分页；不要求基础用户维护菜单。
+ * 按项目组织和人员资产查询内部员工，先过滤再分页；不要求基础用户维护菜单。
  * 调用方负责其业务查询动作和应用成员约束，不得通过此命令新增或修改员工。
  */
 public class QueryPropertyEmployeePageCommand extends AbstractCommand<

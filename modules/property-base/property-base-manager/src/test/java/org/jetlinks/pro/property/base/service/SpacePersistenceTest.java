@@ -45,7 +45,6 @@ class SpacePersistenceTest {
     @Autowired SpaceSyncWriter writer;
     @Autowired SpaceSyncService sync;
     @Autowired SaasSpaceSource source;
-    @Autowired SpaceOrganizationAssets organizationAssets;
 
     @BeforeEach
     void resetData() {
@@ -53,21 +52,6 @@ class SpacePersistenceTest {
                 .block(TIMEOUT);
         states.deleteById(SpaceSyncService.STATE_ID).block(TIMEOUT);
         reset(source);
-    }
-
-    @Test
-    void assetRegistrationFailureRollsBackSnapshotAndDoesNotReportSuccess() {
-        snapshot(node("a", null, "一栋"));
-        when(organizationAssets.synchronize(anyMap(), anyMap()))
-                .thenReturn(Mono.error(new IllegalStateException("asset store unavailable")));
-        try {
-            StepVerifier.create(sync.synchronize()).expectError().verify(TIMEOUT);
-            assertEquals(0, spaces.createQuery().count().block(TIMEOUT));
-            assertNull(sync.status().block(TIMEOUT).lastSuccessTime());
-            assertFalse(sync.status().block(TIMEOUT).running());
-        } finally {
-            when(organizationAssets.synchronize(anyMap(), anyMap())).thenReturn(Mono.empty());
-        }
     }
 
     @Test
@@ -266,13 +250,6 @@ class SpacePersistenceTest {
         }
 
         @Bean
-        SpaceOrganizationAssets organizationAssets() {
-            var assets = mock(SpaceOrganizationAssets.class);
-            when(assets.synchronize(anyMap(), anyMap())).thenReturn(Mono.empty());
-            return assets;
-        }
-
-        @Bean
         org.jetlinks.pro.property.base.space.ProjectInitializer initializer() {
             var initializer = mock(org.jetlinks.pro.property.base.space.ProjectInitializer.class);
             when(initializer.initializeProject(org.mockito.ArgumentMatchers.anyString())).thenReturn(Mono.empty());
@@ -283,9 +260,8 @@ class SpacePersistenceTest {
         SpaceSyncWriter spaceWriter(
                 ReactiveRepository<PropertySpaceEntity, String> spaces,
                 ReactiveRepository<SpaceSyncStateEntity, String> states,
-                SpaceOrganizationAssets organizationAssets,
                 java.util.List<org.jetlinks.pro.property.base.space.ProjectInitializer> initializers) {
-            return new SpaceSyncWriter(spaces, organizationAssets, states, initializers);
+            return new SpaceSyncWriter(spaces, states, initializers);
         }
 
         @Bean

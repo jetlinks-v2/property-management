@@ -1,10 +1,14 @@
 package org.jetlinks.pro.property.base.service;
 
+import org.jetlinks.pro.assets.AssetManager;
+import org.jetlinks.pro.assets.AssetType;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
+import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
+import java.util.List;
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
-import org.hswebframework.web.authorization.Authentication;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.pro.property.base.entity.PropertyUserEntity;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -24,6 +28,7 @@ public class PropertyUserScope {
     private final ReactiveRepository<PropertyUserEntity, String> users;
     private final SaasUserSource source;
     private final ArchiveScope archive;
+    private final AssetManager assetManager;
 
     @Value("${property.user-sync.max-users:100000}")
     private int maxUsers = 100000;
@@ -50,9 +55,14 @@ public class PropertyUserScope {
         candidates.setTotal(null);
         candidates.setIncludes(Set.of("id"));
         candidates.setExcludes(Set.of());
-        return Authentication.currentReactive()
-            .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new))
-            .thenMany(users.createQuery().setParam(candidates).fetch().take(maxUsers + 1L))
+        return PropertyPartition.authenticated()
+            .then(PropertyPartition.current())
+            .flatMapMany(key -> {
+                var rows = users.createQuery().setParam(candidates).fetch();
+                if (PropertyPartition.local(key)) return rows;
+                return new TenantAssetsHolder(List.of(key), assetManager).filter(
+                        rows, AssetType.of("user"), PropertyUserEntity::getId, false, CrudAssetPermission.read);
+            }).take(maxUsers + 1L)
             .collectList()
             .flatMap(rows -> {
                 if (rows.size() > maxUsers) return Mono.error(ArchiveScope.error("too_many", 400));

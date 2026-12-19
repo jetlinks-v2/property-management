@@ -610,7 +610,7 @@ class SubjectPersistenceTest {
         user.setUsername("科目测试");
         var auth = new SimpleAuthentication();
         auth.setUser(user);
-        return Context.of(Authentication.class, auth);
+        return FinanceTestApplication.member(auth);
     }
 
     @SpringBootConfiguration

@@ -37,14 +37,14 @@ public class PropertyHouseController {
 
     @GetMapping("/{projectId}/garages")
     @ResourceAction(id = "query", name = "查询")
-    @Operation(summary = "查询项目内有可见车位的车库")
+    @Operation(summary = "按空间类型查询项目内的车场")
     public Mono<List<PropertyParkingOption>> garages(@PathVariable String projectId) {
         return houses.parkingOptions(projectId, null);
     }
 
     @GetMapping("/{projectId}/garages/{garageId}/slots")
     @ResourceAction(id = "query", name = "查询")
-    @Operation(summary = "查询项目车库下的直属车位档案")
+    @Operation(summary = "按空间类型查询指定车场下的车位")
     public Mono<List<PropertyParkingOption>> parkingSlots(
             @PathVariable String projectId, @PathVariable String garageId) {
         return houses.parkingOptions(projectId, garageId);
@@ -68,7 +68,7 @@ public class PropertyHouseController {
             @RequestParam String projectId,
             @RequestParam(required = false) String spaceId,
             @RequestBody QueryParamEntity query) {
-        return houses.query(projectId, spaceId, query);
+        return houses.queryArchive(projectId, spaceId, query);
     }
 
     @GetMapping("/{spaceId}")

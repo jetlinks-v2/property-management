@@ -33,7 +33,7 @@ public class FacilityFaultController {
   public Mono<PagerResult<FaultEntity>> query(@RequestBody QueryParamEntity q,
     @RequestParam(defaultValue = "false") boolean mine) {
     return scope.current().flatMap(context -> queries.page(store, mine ? q.clone().toNestQuery()
-      .nest().is("assigneeId", context.userId()).or("reviewerId", context.userId()).end().getParam() : q,
+      .nest().is("assigneeId", context.personId()).or("reviewerId", context.personId()).end().getParam() : q,
       FacilityAssetType.facilityFault, "id"));
   }
 

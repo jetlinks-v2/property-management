@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.base.message;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import java.util.List;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -16,7 +17,6 @@ import org.jetlinks.pro.property.base.command.PropertyOwnerHouseCommandSupport;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
 import org.jetlinks.pro.property.base.entity.PropertyInboxMessage;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -83,7 +83,7 @@ public class PropertyInboxController {
     }
 
     Mono<QueryParamEntity> scoped(String side, String project) {
-        return Mono.zip(TenantHolder.currentId(), AssetScopeContext.currentReactive()
+        return Mono.zip(PropertyPartition.current(), AssetScopeContext.currentReactive()
                         .flatMap(c -> Mono.justOrEmpty(c.getScope(BusinessApplicationDimension.TYPE))), archive.authenticated())
                 .filter(t -> t.getT3().getDimension(BusinessApplicationDimension.TYPE, t.getT2().id())
                         .filter(dimension -> !AssetScopeActivation.isScopeOnly(dimension)).isPresent())

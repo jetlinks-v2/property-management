@@ -24,11 +24,11 @@ public class RepairTaskQuery {
         QueryParamEntity query = source.clone();
         if (!contains(query.getTerms())) return Mono.just(query);
         return Mono.zip(Authentication.currentReactive(), AssetsHolder.currentReactive(),
-                people.user(context.userId()).map(person -> person.isEmployee() && person.getStatus()!=null && person.getStatus()==1)
+                people.byPerson(context.personId()).map(person -> person.isEmployee() && person.getStatus()!=null && person.getStatus()==1)
                     .defaultIfEmpty(false))
             .flatMap(access -> access.getT2().injectQuery(new QueryParamEntity(), "repairOrder", "id", CrudAssetPermission.save)
                 .map(save -> {
-                    expand(query.getTerms(),context.userId(),access.getT1(),access.getT3(),save.getTerms());
+                    expand(query.getTerms(),context.personId(),access.getT1(),access.getT3(),save.getTerms());
                     return query;
                 }));
     }

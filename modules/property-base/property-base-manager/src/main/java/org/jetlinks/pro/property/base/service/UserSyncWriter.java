@@ -6,7 +6,7 @@ import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.property.base.entity.PropertyUserEntity;
 import org.jetlinks.pro.property.base.entity.PropertyUserOrganizationEntity;
 import org.jetlinks.pro.property.base.entity.UserSyncStateEntity;
-import org.jetlinks.pro.property.base.entity.PropertyOrganizationEntity;
+import org.jetlinks.pro.property.base.entity.PlatformOrganization;
 import org.jetlinks.sdk.server.auth.UserDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +23,7 @@ public class UserSyncWriter {
     private final ReactiveRepository<PropertyUserEntity, String> users;
     private final ReactiveRepository<PropertyUserOrganizationEntity, String> organizations;
     private final ReactiveRepository<UserSyncStateEntity, String> states;
-    private final ReactiveRepository<PropertyOrganizationEntity, String> organizationTree;
+    private final SaasOrganizationSource organizationTree;
 
     @Transactional
     public Mono<Result> apply(
@@ -70,11 +70,8 @@ public class UserSyncWriter {
                 .buffer(200)
                 .concatMap(users::insertBatch)
                 .then();
-        return organizationTree
-                .createQuery()
-                .where("deleted", false)
-                .fetch()
-                .collectMap(PropertyOrganizationEntity::getId)
+        return organizationTree.fetchAll()
+                .map(OrganizationSnapshot::from)
                 .flatMap(
                         tree ->
                                 inserts.thenMany(
@@ -103,7 +100,7 @@ public class UserSyncWriter {
     private Mono<Boolean> synchronizeUser(
             UserDetail user,
             PropertyUserEntity previous,
-            Map<String, PropertyOrganizationEntity> tree,
+            Map<String, PlatformOrganization> tree,
             long now) {
         return updateSource(user, now)
                 .then(updateOrganizations(user, tree))
@@ -180,7 +177,7 @@ public class UserSyncWriter {
     }
 
     private Mono<Boolean> updateOrganizations(
-            UserDetail user, Map<String, PropertyOrganizationEntity> tree) {
+            UserDetail user, Map<String, PlatformOrganization> tree) {
         return organizations
                 .createQuery()
                 .where("userId", user.getId())
@@ -291,7 +288,7 @@ public class UserSyncWriter {
     }
 
     private String organizationPath(
-            String id, String name, Map<String, PropertyOrganizationEntity> tree) {
+            String id, String name, Map<String, PlatformOrganization> tree) {
         var path = new java.util.LinkedList<String>();
         var visited = new HashSet<String>();
         var node = tree.get(id);

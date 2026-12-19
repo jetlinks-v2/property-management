@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.warehouse.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.hswebframework.web.api.crud.entity.PagerResult;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
@@ -93,7 +94,8 @@ public class WarehouseAccess {
     }
 
     private Mono<CommandSupport> support(String serviceId) {
-        return CommandSupportManagerProviders.getCommandSupport(serviceId)
+        return PropertyPartition.authenticated()
+                .then(Mono.defer(() -> CommandSupportManagerProviders.getCommandSupport(serviceId)))
                 .switchIfEmpty(Mono.error(() -> new IllegalStateException("Property directory is unavailable")));
     }
 }

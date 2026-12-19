@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -11,7 +12,6 @@ import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.PaymentRules;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Flux;
@@ -72,7 +72,7 @@ public class MonthClosingPreparation {
     /** 不做分页后过滤：任一来源的任一房屋无保存权限，拒绝整个期间，避免将部分可见误判为全部可结。 */
     public Mono<Result> prepare(String project, Period period) {
         return scope.project(project, CrudAssetPermission.save)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 Mono.defer(

@@ -52,13 +52,13 @@ public class RepairOrderManager {
  private final RepairCreationService creation;
  private final RepairFormOptionsService formOptions;
  public Mono<List<RepairFormOptionsService.StaffChoice>> staffIntakeOptions(String projectId) {
-  return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
+  return contexts.current().flatMap(ctx -> people.employee(ctx.personId())
    .then(extensions.project(projectId))
    .flatMap(project -> formOptions.staffChoices(ctx, project)));
  }
  @Transactional
  public Mono<RepairOrderEntity> create(CreateRepairRequest request){
-  return contexts.current().flatMap(ctx -> people.employee(ctx.userId())
+  return contexts.current().flatMap(ctx -> people.employee(ctx.personId())
    .then(Mono.zip(extensions.project(request.getBusinessProjectId()),configurations.enabled(request.getCategoryId(),"category",request.getBusinessProjectId(),ctx),configurations.enabled(request.getChannelId(),"channel",request.getBusinessProjectId(),ctx),formOptions.load(ctx,request.getBusinessProjectId())))
    .flatMap(tuple -> {tuple.getT4().normalizeStaff(request);return validateSpace(request).flatMap(space -> validateFiles(request.getAttachmentIds())
     .then(creation.create(request,tuple.getT1(),tuple.getT2(),tuple.getT3(),ctx,
@@ -82,7 +82,7 @@ public class RepairOrderManager {
  }
  public Mono<List<RepairFormOptionsService.StaffChoice>> staffActionOptions(String id,String action){
   return contexts.current().flatMap(ctx->editableOrder(id,ctx).flatMap(order->{
-   RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");
+   RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.personId()),"not_assignee");
    RepairFlowRules.require(order.getStatus()==1||"follow".equals(action)&&order.getStatus()==7,"invalid_state");
    return workflow.guard(order,action).then(extensions.project(order.getBusinessProjectId()))
     .then(Mono.defer(()->formOptions.actionChoices(ctx,order,action)));
@@ -94,7 +94,7 @@ public class RepairOrderManager {
    .flatMap(order->applyAuthorized(order,ctx,action,request)));
  }
  private Mono<RepairOrderEntity> editableOrder(String id,RepairContext ctx){
-  return people.employee(ctx.userId()).then(ownedOrder(id,ctx))
+  return people.employee(ctx.personId()).then(ownedOrder(id,ctx))
    .flatMap(order->AssetsHolder.assertPermission(RepairAssetType.repairOrder,id,CrudAssetPermission.save).thenReturn(order));
  }
  Mono<RepairOrderEntity> applyAuthorized(RepairOrderEntity order,RepairContext ctx,String action,RepairActionRequest request){
@@ -110,13 +110,13 @@ public class RepairOrderManager {
    Map<String,Object> flow=category.getConfiguration()==null?Map.of():category.getConfiguration();
    // 停用流程不等于分类停用；旧版缺少有效流程时仍进入回访，不直接归档。
    boolean callback=!RepairFlowConfiguration.enabled(flow)||Boolean.TRUE.equals(flow.get("callbackRequired"));
-   int before=order.getStatus();int after=RepairFlowRules.nextStatus(order,action,ctx.userId(),request,callback);
+   int before=order.getStatus();int after=RepairFlowRules.nextStatus(order,action,ctx.personId(),request,callback);
    Mono<Void> preparation=switch(action){
     case "dispatch" -> assign(order,ctx,request);
     case "accept" -> candidates.accept(order,ctx);
     case "transfer" -> transfer(order,ctx,request,flow);
-    case "grab" -> people.employee(order.getBusinessProjectId(), ctx.userId()).flatMap(person->assignees.assertCanHandle(person,order,ctx))
-     .doOnNext(person->{order.setAssignedUserId(ctx.userId());order.setAssignedUserName(ctx.userName());}).then();
+    case "grab" -> people.employee(order.getBusinessProjectId(), ctx.personId()).flatMap(person->assignees.assertCanHandle(person,order,ctx))
+     .doOnNext(person->{order.setAssignedUserId(ctx.personId());order.setAssignedUserName(ctx.userName());}).then();
     case "changeCategory" -> changeCategory(order,ctx,request);
     case "follow" -> before==7?Mono.fromRunnable(()->order.setFinishDeadline(System.currentTimeMillis()+days(flow)*86400000L)):Mono.empty();
     case "callback" -> {
@@ -206,7 +206,7 @@ public class RepairOrderManager {
  }
  private long days(Map<String,Object> flow){RepairFlowConfiguration.requireEnabled(flow);return ((Number)flow.getOrDefault("finishTimeLimitDays",1)).longValue();}
  private Mono<Void> callbackActor(RepairOrderEntity order,RepairContext ctx,String role){
-  if(role.isBlank()){RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.userId()),"not_assignee");return Mono.empty();}
+  if(role.isBlank()){RepairFlowRules.require(Objects.equals(order.getAssignedUserId(),ctx.personId()),"not_assignee");return Mono.empty();}
   return roles.assertRole(role,"callback",order,ctx);
  }
  private Mono<PropertySpaceInfo> validateSpace(CreateRepairRequest request){

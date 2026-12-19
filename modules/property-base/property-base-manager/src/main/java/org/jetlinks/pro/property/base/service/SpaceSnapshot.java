@@ -28,6 +28,7 @@ final class SpaceSnapshot {
                             ? null
                             : source.getParentId());
             entity.setSortIndex(source.getSortIndex());
+            entity.setSpaceKind(source.getSpaceKind());
             entity.setSpaceTypeId(source.getSpaceTypeId());
             entity.setSpaceTypeName(source.getSpaceTypeName());
             if (result.putIfAbsent(entity.getId(), entity) != null) throw invalid();
@@ -87,6 +88,7 @@ final class SpaceSnapshot {
                 || !Objects.equals(before.getParentId(), after.getParentId())
                 || !Objects.equals(before.getRootId(), after.getRootId())
                 || !Objects.equals(before.getFullName(), after.getFullName())
+                || !Objects.equals(before.getSpaceKind(), after.getSpaceKind())
                 || !Objects.equals(before.getSpaceTypeId(), after.getSpaceTypeId())
                 || !Objects.equals(before.getSpaceTypeName(), after.getSpaceTypeName())
                 || !Objects.equals(before.getSpaceLocation(), after.getSpaceLocation())

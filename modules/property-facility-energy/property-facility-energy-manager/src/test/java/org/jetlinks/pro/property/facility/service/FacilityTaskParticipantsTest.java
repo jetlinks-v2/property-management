@@ -26,8 +26,14 @@ class FacilityTaskParticipantsTest {
   }
 
   SimpleAuthentication actor() {
-    var user = new SimpleUser(); user.setId("worker");
-    var auth = new SimpleAuthentication(); auth.setUser(user); return auth;
+    var user = new SimpleUser(); user.setId("account-worker");
+    var auth = new SimpleAuthentication(); auth.setUser(user); var type = new org.hswebframework.web.authorization.DimensionType() {
+      public String getId() { return "person"; }
+      public String getName() { return "人员"; }
+    };
+    auth.setDimensions(List.of(org.hswebframework.web.authorization.simple.SimpleDimension.of(
+      "worker", "员工", type, java.util.Map.of())));
+    return auth;
   }
 
   void employee(String id, String... organizations) {

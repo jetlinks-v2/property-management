@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.oa;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
@@ -13,7 +14,6 @@ import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
 import org.jetlinks.pro.property.base.command.QueryPropertyProjectOptionsCommand;
 import org.jetlinks.pro.property.base.organization.PropertyProjectInfo;
 import org.jetlinks.pro.property.oa.OfficeStore.Scope;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -27,7 +27,7 @@ class OfficeAccess {
     private final OfficeStore store;
     static AccessDenyException denied() { return new AccessDenyException.NoStackTrace(); }
     record Actor(String tenant, Authentication auth, List<PropertyProjectInfo> projects) {
-        String user() { return auth.getUser().getId(); }
+        String user() { return org.jetlinks.pro.property.base.user.PropertyPerson.id(auth); }
         boolean can(String action) { return auth.hasPermission("property-oa", action); }
         boolean sees(String project) { return projects.stream().anyMatch(p -> p.id().equals(project)); }
         void check(boolean allowed) { if (!allowed) throw denied(); }
@@ -50,7 +50,7 @@ class OfficeAccess {
         return CommandSupportManagerProviders.getCommandSupport(service).switchIfEmpty(Mono.error(denied()));
     }
     Mono<Actor> actor() {
-        return Mono.zip(TenantHolder.currentId(), Authentication.currentReactive(),
+        return Mono.zip(PropertyPartition.current(), Authentication.currentReactive(),
             support(QueryPropertyProjectOptionsCommand.SERVICE_ID)
                 .flatMapMany(s -> s.execute(new QueryPropertyProjectOptionsCommand())).collectList())
             .map(t -> new Actor(t.getT1(), t.getT2(), t.getT3())).switchIfEmpty(Mono.error(denied()));
@@ -61,7 +61,7 @@ class OfficeAccess {
             .switchIfEmpty(Mono.error(denied()));
     }
     record Login(String id, String name) {}
-    // 账号仅用于审批身份绑定，绝不把项目用户同步为员工。
+    // 审批绑定使用平台人员 ID。
     Flux<Login> accounts(String project, String keyword, String userId) {
         var query = QueryParamEntity.newQuery();
         if (present(userId)) query.where("id", userId);

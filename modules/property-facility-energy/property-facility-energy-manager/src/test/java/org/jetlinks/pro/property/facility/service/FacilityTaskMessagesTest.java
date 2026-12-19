@@ -17,6 +17,7 @@ class FacilityTaskMessagesTest {
   final FacilityNotificationPolicies policies = mock(FacilityNotificationPolicies.class);
   final FacilityTaskMessages service = spy(new FacilityTaskMessages(mock(TaskStore.class), store, execution, directory, mock(FacilityRecords.class), policies, mock(FacilityTaskReminders.class), mail));
   @org.junit.jupiter.api.BeforeEach void setupPolicies() { doCallRealMethod().when(store).insertMessage(any(),any());
+    when(directory.projectEmployee(any(),anyString())).thenAnswer(call -> Mono.just(person(call.getArgument(1))));
     when(mail.deliver(any())).thenReturn(Mono.empty()); when(policies.enabled(any(), anyString())).thenReturn(Mono.just(true)); }
   TaskEntity task() {
     var task = new TaskEntity(); task.setId("parent"); task.setTenantId("tenant"); task.setApplicationId("app");
@@ -24,17 +25,17 @@ class FacilityTaskMessagesTest {
     task.setState("open"); task.setReviewerId("reviewer"); task.setDeviceCount(3); task.setSubmittedDeviceCount(0);
     return task;
   }
-  PropertyEmployeeInfo person(String id) { return new PropertyEmployeeInfo(id, id, null, List.of("project")); }
+  PropertyEmployeeInfo person(String id) { return new PropertyEmployeeInfo(id, id, null, List.of("project"), id, List.of("login-" + id)); }
   @Test void newTasksNotifyOnlyEligibleProjectCandidatesAndNotEveryDevice() {
     var task=task();
     when(directory.taskAssignees(task)).thenReturn(Flux.just(person("worker"), person("no-permission"), person("worker")));
     when(store.findById(anyString())).thenReturn(Mono.empty());
-    doReturn(Mono.just(true)).when(service).eligible(task,"worker","new");
-    doReturn(Mono.just(false)).when(service).eligible(task,"no-permission","new");
+    doReturn(Mono.just(true)).when(service).eligible(task,"login-worker","new");
+    doReturn(Mono.just(false)).when(service).eligible(task,"login-no-permission","new");
     doReturn(Mono.empty()).when(service).store(any(), anyString(), anyString());
     StepVerifier.create(service.enqueue(task,"new")).verifyComplete();
-    verify(service).store(task,"new","worker"); verify(service,never()).store(task,"new","reviewer");
-    verify(service,never()).store(task,"new","no-permission");
+    verify(service).store(task,"new","login-worker"); verify(service,never()).store(task,"new","login-reviewer");
+    verify(service,never()).store(task,"new","login-no-permission");
   }
   @Test void claimedWarningsGoToCurrentAssigneeAndResponsiblePersonWithNoPoolBroadcast() {
     var task=task(); task.setState("claimed"); task.setAssigneeId("worker");
@@ -42,7 +43,7 @@ class FacilityTaskMessagesTest {
     doReturn(Mono.just(true)).when(service).eligible(any(), anyString(), anyString());
     doReturn(Mono.empty()).when(service).store(any(), anyString(), anyString());
     StepVerifier.create(service.enqueue(task,"warning")).verifyComplete();
-    verify(service).store(task,"warning","worker"); verify(service).store(task,"warning","reviewer");
+    verify(service).store(task,"warning","login-worker"); verify(service).store(task,"warning","login-reviewer");
     verify(directory,never()).taskAssignees(any());
   }
   @Test void persistedMessagesAreNotSentAgainAndWriteFailureIsNotSwallowed() {
@@ -63,6 +64,9 @@ class FacilityTaskMessagesTest {
     var tasks=mock(TaskStore.class); var records=mock(FacilityRecords.class); var reminders=mock(FacilityTaskReminders.class);
     var current=task(); current.setState("claimed"); current.setAssigneeId("worker");
     var auth=mock(org.hswebframework.web.authorization.Authentication.class);
+    var person = mock(org.hswebframework.web.authorization.Dimension.class);
+    when(person.getId()).thenReturn("worker");
+    when(auth.getDimensions("person")).thenReturn(List.of(person));
     when(auth.hasPermission("facility-task","query")).thenReturn(true);
     when(auth.hasPermission("facility-task","save")).thenReturn(true);
     when(execution.asUser(eq(current),eq("worker"),any())).thenAnswer(call -> {

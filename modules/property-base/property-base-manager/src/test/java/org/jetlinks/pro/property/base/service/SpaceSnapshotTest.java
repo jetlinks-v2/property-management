@@ -80,7 +80,7 @@ class SpaceSnapshotTest {
     }
 
     static SaasSpaceInfo node(String id, String parent, String name) {
-        var node = new SaasSpaceInfo();
+        var node = new SaasSpaceInfo(); node.setSpaceKind(ArchiveScope.COMMUNITY);
         node.setId(id);
         node.setParentId(parent);
         node.setName(name);

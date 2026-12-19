@@ -27,7 +27,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 
-/** 空间结构只读，唯一维护动作是组织关联；同步固定使用 SaaS 命令来源。 */
+/** 组织及空间关联由平台维护，物业提供项目查询与空间档案同步。 */
 @RestController
 @RequestMapping("/property/space")
 @Resource(id = "property-space", name = "物业空间配置")
@@ -104,21 +104,6 @@ public class PropertySpaceController {
         return customerBound ? spaces.customerTree(projectId) : spaces.tree(projectId);
     }
 
-    @PutMapping("/{rootId}/organization")
-    @ResourceAction(id = "save", name = "关联空间")
-    public Mono<PropertySpaceService.SpaceView> bind(
-            @PathVariable String rootId, @Valid @RequestBody BindingUpdate input) {
-        return spaces.bind(rootId, input.organizationId(), input.version());
-    }
-
-    @PutMapping("/_bind")
-    @ResourceAction(id = "save", name = "关联空间")
-    public Mono<List<PropertySpaceService.SpaceView>> bindAll(@Valid @RequestBody BatchBindingUpdate input) {
-        return spaces.bindAll(input.organizationId(), input.items().stream()
-                .map(item -> new PropertySpaceService.RootBinding(item.rootId(), item.version()))
-                .toList());
-    }
-
     @GetMapping("/{rootId}/_tree")
     @ResourceAction(id = "query", name = "查询")
     public Mono<List<PropertySpaceService.SpaceView>> rootTree(@PathVariable String rootId) {
@@ -128,22 +113,12 @@ public class PropertySpaceController {
     @PostMapping("/_sync")
     @ResourceAction(id = "sync", name = "同步空间")
     public Mono<SpaceSyncResult> synchronize() {
-        return sync.synchronize();
+        return scope.authenticated().then(Mono.defer(sync::synchronize));
     }
 
     @GetMapping("/_sync/status")
     @ResourceAction(id = "query", name = "查询")
     public Mono<SpaceSyncStatus> status() {
-        return sync.status();
+        return scope.authenticated().then(Mono.defer(sync::status));
     }
-
-    public record BatchBindingUpdate(
-            @NotBlank String organizationId,
-            @NotNull @Size(min = 1, max = 1) List<@NotNull @Valid BindingItem> items) {}
-
-    public record BindingItem(@NotBlank String rootId, @NotNull @Min(0) Long version) {}
-
-    public record BindingUpdate(
-            @com.fasterxml.jackson.annotation.JsonProperty(required = true) String organizationId,
-            @NotNull @Min(0) Long version) {}
 }

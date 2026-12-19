@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.ezorm.rdb.executor.SqlRequests;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
@@ -224,10 +225,13 @@ public class RepairDefaultLevelService {
     private Mono<Void> bind(RepairContext context, PropertyOrganizationInfo project, List<RepairConfigurationEntity> rows) {
         var ids = rows.stream().map(RepairConfigurationEntity::getId).toList();
         String assetType = RepairAssetType.repairConfiguration.getId();
-        return bindings.bindAssets(Flux.just(
-            new AssetBindRequest("tenant", context.tenantId(), assetType, ids, List.of(), true, null),
+        var targets = Flux.just(
             new AssetBindRequest("business_application", context.applicationId(), assetType, ids, List.of(), true, null),
-            new AssetBindRequest("org", project.getOrganizationId(), assetType, ids, List.of(), true, null)));
+            new AssetBindRequest("org", project.getOrganizationId(), assetType, ids, List.of(), true, null));
+        if (!PropertyPartition.local(context.tenantId())) {
+            targets = targets.startWith(new AssetBindRequest("tenant", context.tenantId(), assetType, ids, List.of(), true, null));
+        }
+        return bindings.bindAssets(targets);
     }
 
     private static String initializationId(RepairContext context, String project) {

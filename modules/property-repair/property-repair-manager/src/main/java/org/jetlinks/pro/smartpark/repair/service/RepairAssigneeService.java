@@ -33,7 +33,9 @@ public class RepairAssigneeService {
         }
         AssetScope scope = AssetScope.of(BusinessApplicationDimension.TYPE, context.applicationId());
         // 原始认证尚未激活应用授权；复用平台 resolver 才能获得该候选人的真实应用权限。
-        return ReactiveAuthenticationHolder.get(person.getId())
+        return reactor.core.publisher.Flux.fromIterable(person.getUserIds())
+            .concatMap(account -> ReactiveAuthenticationHolder.get(account)
+            .filter(auth -> person.getId().equals(org.jetlinks.pro.property.base.user.PropertyPerson.id(auth)))
             .flatMap(auth -> scopeResolver.resolve(scope, auth))
             .filter(activation -> roleId == null || activation.authentication().getDimensions("role").stream()
                 .anyMatch(role -> roleId.equals(role.getId())))
@@ -44,7 +46,7 @@ public class RepairAssigneeService {
                 List.of(order.getId()), CrudAssetPermission.save))
             .defaultIfEmpty(false)
             // 未加入应用或没有目标资产授权属于候选资格不满足；基础设施异常仍正常上报。
-            .onErrorReturn(AccessDenyException.class, false);
+            .onErrorReturn(AccessDenyException.class, false)).any(Boolean.TRUE::equals);
     }
 
     public Mono<PropertyUserInfo> assertCanHandle(PropertyUserInfo person, RepairOrderEntity order,

@@ -431,7 +431,7 @@ class RecordedInfoPersistenceTest {
         user.setUsername("入账测试");
         var authentication = new SimpleAuthentication();
         authentication.setUser(user);
-        return Context.of(Authentication.class, authentication);
+        return FinanceTestApplication.member(authentication);
     }
 
     /** HTTP 测试使用真实服务及项目边界；平台统一响应包装与菜单拦截由宿主装配。 */

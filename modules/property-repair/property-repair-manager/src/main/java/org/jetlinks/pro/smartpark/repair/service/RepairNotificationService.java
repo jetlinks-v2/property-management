@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.extern.slf4j.Slf4j;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.i18n.LocaleUtils;
@@ -10,7 +11,6 @@ import org.jetlinks.pro.smartpark.repair.entity.RepairNotificationEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairOrderEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairProcessEntity;
 import org.jetlinks.pro.smartpark.repair.entity.RepairReviewEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -66,11 +66,11 @@ public class RepairNotificationService {
         boolean remind=Set.of("urge","timeout").contains(action);
         if(intake||remind){
             if(order.getCandidateRoleId()!=null)targets.add(new Target(null,order.getCandidateRoleId(),"accept"));
-            else if(remind&&order.getAssignedUserId()!=null)targets.add(new Target(order.getAssignedUserId(),null,"query"));
+            else if(remind&&order.getAssignedUserId()!=null)targets.add(new Target(null,null,"query"));
             else targets.add(new Target(null,null,"dispatch"));
         }
         if(Set.of("dispatch","transfer","sign","review").contains(action)&&order.getAssignedUserId()!=null)
-            targets.add(new Target(order.getAssignedUserId(),null,"query"));
+            targets.add(new Target(null,null,"query"));
         if(Set.of("accept","grab","follow","finish","callback","review","quote","close","abandonApply").contains(action)
             &&order.getCreatorId()!=null)targets.add(new Target(order.getCreatorId(),null,"query"));
         Flux<Target> callback="finish".equals(action)&&order.getStatus()==8
@@ -79,7 +79,7 @@ public class RepairNotificationService {
                 .filter(category->RepairFlowConfiguration.enabled(category.getConfiguration()))
                 .flatMapMany(category->Mono.justOrEmpty(category.getConfiguration().get("callbackRoleId")).flux())
                 .map(role->new Target(null,role.toString(),"callback"))
-                .switchIfEmpty(order.getAssignedUserId()==null?Flux.empty():Flux.just(new Target(order.getAssignedUserId(),null,"callback"))) : Flux.empty();
+                .switchIfEmpty(order.getAssignedUserId()==null?Flux.empty():Flux.just(new Target(null,null,"callback"))) : Flux.empty();
         // 等级、延期、非关和废弃使用已落库的审核角色快照，不从客户端读角色ID。
         boolean firstFollow="follow".equals(action)&&Objects.equals(process.getBeforeStatus(),7);
         Flux<Target> review=Flux.empty();
@@ -99,7 +99,9 @@ public class RepairNotificationService {
 
     private Flux<Recipient> recipients(Target target,RepairOrderEntity order,RepairContext context){
         Flux<String> users=target.userId()!=null?Flux.just(target.userId()):
-            people.employeesFor(order).map(PropertyUserInfo::getId);
+            people.employeesFor(order)
+                .filter(person -> "dispatch".equals(target.action()) || target.roleId() != null || person.getId().equals(order.getAssignedUserId()))
+                .flatMapIterable(PropertyUserInfo::getUserIds);
         return users.filterWhen(user->allowed(user,target.roleId(),target.action(),order,context),8)
             .map(user->new Recipient(user,target.roleId(),target.action()));
     }
@@ -143,7 +145,7 @@ public class RepairNotificationService {
                 .doOnNext(ignore->sent.incrementAndGet()).thenReturn(true))
             .switchIfEmpty(store.createUpdate().set(RepairNotificationEntity::getState,"cancelled")
                 .where(RepairNotificationEntity::getId,entry.getId()).execute().thenReturn(false))
-            .then().contextWrite(TenantHolder.makeCurrent(entry.getTenantId()));
+            .then().contextWrite(PropertyPartition.restore(entry.getTenantId()));
     }
 
     private Mono<Void> retry(RepairNotificationEntity entry,int attempts,Throwable error){

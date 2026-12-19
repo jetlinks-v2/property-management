@@ -7,7 +7,7 @@ import reactor.core.publisher.Mono;
 import java.io.Serial;
 import java.util.List;
 
-/** 不传车库时列出项目车库，指定车库时仅返回其直属车位。占用情况由业务模块判断。 */
+/** 按空间类型列出项目车场或指定车场下的车位，无需完善档案。占用情况由业务模块判断。 */
 public class QueryPropertyParkingOptionsCommand
         extends AbstractCommand<Mono<List<PropertyParkingOption>>, QueryPropertyParkingOptionsCommand> {
     @Serial private static final long serialVersionUID = 1L;

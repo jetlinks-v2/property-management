@@ -36,6 +36,12 @@ public class PropertyHouseEntity extends ArchiveEntity {
 
     @Column private Long deliveryDate;
 
+    @Column(length = 64)
+    private String parkingNature;
+
+    @Column(length = 128)
+    private String commonUse;
+
     @Column(length = 2000)
     private String remark;
 }

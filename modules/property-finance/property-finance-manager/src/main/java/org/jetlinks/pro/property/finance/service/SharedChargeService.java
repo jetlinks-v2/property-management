@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import static org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMath.*;
 
@@ -23,7 +24,6 @@ import org.jetlinks.pro.property.base.archive.PropertyHousePage;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.payment.FinanceDocumentNumbers;
 import org.jetlinks.pro.property.finance.sharedcharge.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
@@ -114,7 +114,7 @@ public class SharedChargeService {
                     if (input == null || input.requestId() == null || !input.requestId().matches("[a-f0-9]{32}")
                             || input.fingerprint() == null)
                         throw error("shared_preview_changed", 409);
-                    return TenantHolder.currentId().defaultIfEmpty("")
+                    return PropertyPartition.ledger()
                             .flatMap(tenant -> periods.lock(project).flatMap(control ->
                                     replay(project, input).switchIfEmpty(Mono.defer(() ->
                                             draft(project, input, true).flatMap(draft ->

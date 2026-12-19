@@ -1,11 +1,11 @@
 package org.jetlinks.pro.smartpark.repair.service;
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;import org.springframework.stereotype.Component;
 import org.hswebframework.web.authorization.*;import org.hswebframework.web.authorization.annotation.Authorize;import org.hswebframework.web.authorization.exception.AccessDenyException;import org.hswebframework.web.exception.NotFoundException;
 import org.jetlinks.core.annotation.command.CommandHandler;import org.jetlinks.pro.annotation.command.CommandService;
 import org.jetlinks.pro.assets.*;import org.jetlinks.pro.assets.scope.*;import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.smartpark.repair.api.*;import org.jetlinks.pro.smartpark.repair.entity.QualityRepairLinkEntity;
-import org.jetlinks.pro.property.service.TenantAssetScope;import org.jetlinks.pro.tenant.holder.TenantHolder;
-import reactor.core.publisher.*;import java.util.*;import java.nio.charset.StandardCharsets;import java.util.function.Supplier;
+import org.jetlinks.pro.property.service.TenantAssetScope;import reactor.core.publisher.*;import java.util.*;import java.nio.charset.StandardCharsets;import java.util.function.Supplier;
 /** 品质转报修公开边界：先确认来源动作，再用同一真实用户激活目标应用；不继承来源角色或提升为系统身份。 */
 @Component @Authorize @RequiredArgsConstructor @CommandService(id=CreateQualityRepairCommand.SERVICE_ID,name="品质报修联动",description="读取报修表单配置、幂等创建及读取品质关联工单")
 public class QualityRepairCommandSupport {
@@ -25,7 +25,7 @@ public class QualityRepairCommandSupport {
  private Mono<QualityRepairInfo> read(QualityRepairLinkEntity link,String target){
   RepairFlowRules.require(target.equals(link.getTargetApplicationId()),"request_conflict");return manager.read(link.getOrderId()).map(o->new QualityRepairInfo(o.getId(),o.getNumber(),o.getStatus(),o.getApplicationId()));
  }
- private Mono<QualityRepairLinkEntity> origin(String record){return Mono.zip(TenantHolder.currentId(),AssetScopeContext.currentReactive().flatMap(s->Mono.justOrEmpty(s.getScope(BusinessApplicationDimension.TYPE)))).map(t->{var link=new QualityRepairLinkEntity();link.setTenantId(t.getT1());link.setSourceApplicationId(t.getT2().id());link.setSourceRecordId(record);link.setId(UUID.nameUUIDFromBytes((t.getT1()+":"+t.getT2().id()+":"+record).getBytes(StandardCharsets.UTF_8)).toString().replace("-",""));return link;});}
+ private Mono<QualityRepairLinkEntity> origin(String record){return Mono.zip(PropertyPartition.current(),AssetScopeContext.currentReactive().flatMap(s->Mono.justOrEmpty(s.getScope(BusinessApplicationDimension.TYPE)))).map(t->{var link=new QualityRepairLinkEntity();link.setTenantId(t.getT1());link.setSourceApplicationId(t.getT2().id());link.setSourceRecordId(record);link.setId(UUID.nameUUIDFromBytes((t.getT1()+":"+t.getT2().id()+":"+record).getBytes(StandardCharsets.UTF_8)).toString().replace("-",""));return link;});}
  private <T> Mono<T> withTarget(String target,String action,Supplier<Mono<T>> work){return Authentication.currentReactive().filter(auth->auth.hasPermission("quality-work-order","transferRepair"))
   .flatMap(auth->tenantScope.assertOwned(AssetType.of("business_application"),target)
    // 来源认证已裁剪到品质应用；重新加载同一用户的实时授权，交给目标 scope 重新裁剪。

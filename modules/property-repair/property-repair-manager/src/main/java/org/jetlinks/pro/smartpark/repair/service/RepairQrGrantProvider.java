@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
@@ -18,7 +19,6 @@ import org.jetlinks.pro.property.base.space.PropertySpaceInfo;
 import org.jetlinks.pro.property.service.TenantAssetScope;
 import org.jetlinks.pro.smartpark.repair.asset.RepairAssetType;
 import org.jetlinks.pro.smartpark.repair.entity.RepairConfigurationEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import java.util.List;
@@ -57,7 +57,7 @@ public class RepairQrGrantProvider {
                             .contextWrite(AssetScopeContext.replace(activation.context()))))
                     .switchIfEmpty(Mono.error(new AccessDenyException()))
                     // 租户仅来自唯一二维码存储记录；请求头不能扩张或切换这个授权。
-                    .contextWrite(TenantHolder.makeCurrent(tenant));
+                    .contextWrite(PropertyPartition.restore(tenant));
             });
     }
 

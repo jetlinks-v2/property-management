@@ -13,7 +13,7 @@ import java.util.List;
 import javax.persistence.Column;
 import javax.persistence.Table;
 
-/** SaaS 空间全量镜像。同步只维护来源字段，项目绑定与物业档案由独立表保存。 */
+/** SaaS 空间全量镜像。组织绑定由平台实时提供。 */
 @Getter
 @Setter
 @EnableEntityEvent
@@ -34,6 +34,9 @@ public class PropertySpaceEntity extends GenericEntity<String> {
 
     @Column(length = 4096, nullable = false)
     private String fullName;
+
+    @Column(length = 128)
+    private String spaceKind;
 
     /** 来源空间类型，不使用物业字典重新定义层级。 */
     @Column(length = 64)

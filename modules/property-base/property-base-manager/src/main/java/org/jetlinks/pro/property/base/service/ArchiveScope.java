@@ -1,12 +1,12 @@
 package org.jetlinks.pro.property.base.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
@@ -25,8 +25,9 @@ import java.util.*;
 public class ArchiveScope {
     public static final AssetType SPACE = AssetType.of("space");
     public static final AssetType ORGANIZATION = AssetType.of("organization");
-    private final ReactiveRepository<PropertyOrganizationEntity, String> organizations;
-    private final ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
+    private final PropertyOrganizationService organizations;
+    private final SaasProjectSource source;
+    public static final String COMMUNITY = "space-residential-community";
     private final ReactiveRepository<PropertySpaceEntity, String> spaces;
 
     /** 沿完整镜像的父链派生展示字段；权限裁剪后仅返回允许访问的空间记录。 */
@@ -51,67 +52,83 @@ public class ArchiveScope {
     }
 
     public Mono<Authentication> authenticated() {
-        return Authentication.currentReactive()
-                .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new));
+        return PropertyPartition.authenticated();
     }
 
     public Mono<List<ProjectOption>> projects() {
         return projects(null, false);
     }
 
-    /** 组织范围用于定位，组织和空间根节点分别按资产读取权限过滤。 */
+    /** 参数只缩小本人在职组织范围。多个组织关联同一小区时按组织 ID 稳定选取展示项。 */
     public Mono<List<ProjectOption>> projects(String organizationId, boolean includeDescendants) {
-        var query = organizations.createQuery().where("deleted", false);
-        if (organizationId != null && !includeDescendants) {
-            query.and("id", organizationId);
-        }
-        var candidates = query.fetch();
-        if (organizationId != null && includeDescendants) {
-            candidates = candidates.collectList()
-                    .flatMapMany(nodes -> Flux.fromIterable(organizationSubtree(nodes, organizationId)));
-        }
-        return authenticated()
-                .thenMany(AssetsHolder.filterAssets(
-                        candidates,
-                        ArchiveScope.ORGANIZATION,
-                        PropertyOrganizationEntity::getId,
-                        CrudAssetPermission.read))
-                .collectMap(PropertyOrganizationEntity::getId)
-                .flatMap(allowed -> {
-                    if (allowed.isEmpty() || organizationId != null && !allowed.containsKey(organizationId)) {
-                        return Mono.just(List.<ProjectOption>of());
-                    }
-                    return bindings.createQuery()
-                            .in("organizationId", allowed.keySet())
-                            .and("deleted", false)
-                            .fetch()
-                            .collectMap(PropertySpaceBindingEntity::getId)
-                            .flatMap(linked -> {
-                                if (linked.isEmpty()) return Mono.just(List.<ProjectOption>of());
-                                return AssetsHolder.filterAssets(
-                                                spaces.createQuery().in("id", linked.keySet())
-                                                        .isNull("parentId").and("deleted", false).fetch(),
-                                                ArchiveScope.SPACE,
-                                                PropertySpaceEntity::getId,
-                                                CrudAssetPermission.read)
-                                        .map(root -> {
-                                            var organization = allowed.get(linked.get(root.getId()).getOrganizationId());
-                                            return new ProjectOption(root.getId(), root.getName(),
-                                                    organization.getId(), organization.getName());
-                                        })
-                                        .sort(Comparator.comparing(ProjectOption::organizationName)
-                                                .thenComparing(ProjectOption::name)
-                                                .thenComparing(ProjectOption::id))
-                                        .collectList();
+        return resolve(organizationId, includeDescendants)
+                .distinct(project -> project.root().getId())
+                .map(project -> new ProjectOption(project.root().getId(), project.root().getName(),
+                        project.organization().getId(), project.organization().getName()))
+                .sort(Comparator.comparing(ProjectOption::organizationName)
+                        .thenComparing(ProjectOption::name).thenComparing(ProjectOption::id))
+                .collectList();
+    }
+
+    private Flux<Project> resolve(String filter, boolean descendants) {
+        return authenticated().flatMap(source::memberships)
+                .filter(ids -> !ids.isEmpty())
+                .flatMapMany(ids -> organizations.platformRows().flatMapMany(rows -> {
+                    var candidates = filter == null ? rows : descendants
+                            ? organizationSubtree(rows, filter)
+                            : rows.stream().filter(row -> filter.equals(row.getId())).toList();
+                    return organizations.readable(candidates)
+                            .collectMap(PlatformOrganization::getId)
+                            .filter(allowed -> filter == null || allowed.containsKey(filter))
+                            .flatMapMany(allowed -> {
+                                allowed.keySet().retainAll(ids);
+                                if (allowed.isEmpty()) return Flux.empty();
+                                return linkedProjects(allowed);
                             });
+                }));
+    }
+
+    private Flux<Project> linkedProjects(Map<String, PlatformOrganization> allowed) {
+        var query = spaces.createQuery().where("deleted", false)
+                .isNull("parentId").and("spaceKind", COMMUNITY);
+        return AssetsHolder.filterAssets(query.fetch(), SPACE, PropertySpaceEntity::getId, CrudAssetPermission.read)
+                .buffer(256)
+                .concatMap(batch -> {
+                    var roots = new HashMap<String, PropertySpaceEntity>();
+                    batch.forEach(root -> roots.put(root.getId(), root));
+                    return source.links(roots.keySet())
+                            .filter(link -> roots.containsKey(link.spaceId()) && allowed.containsKey(link.organizationId()))
+                            .sort(Comparator.comparing(SaasProjectSource.Link::organizationId))
+                            .map(link -> new Project(roots.get(link.spaceId()), allowed.get(link.organizationId())));
                 });
     }
 
+    private Flux<Project> authorized(String projectId) {
+        return authenticated().then(spaces.findById(projectId))
+                .filter(root -> !Boolean.TRUE.equals(root.getDeleted()) && root.getParentId() == null
+                        && COMMUNITY.equals(root.getSpaceKind()))
+                .switchIfEmpty(Mono.error(error("project_not_found", 404)))
+                .flatMapMany(root -> source.links(List.of(projectId))
+                        .filter(link -> projectId.equals(link.spaceId()))
+                        .map(SaasProjectSource.Link::organizationId).distinct().collectList()
+                        .flatMapMany(ids -> organizations.platformRows().flatMapMany(rows -> {
+                            var bound = rows.stream().filter(row -> ids.contains(row.getId())).toList();
+                            if (bound.isEmpty()) return Flux.error(error("project_not_found", 404));
+                            return AssetsHolder.assertPermission(SPACE, projectId, CrudAssetPermission.read)
+                                    .then(authenticated().flatMap(source::memberships))
+                                    .flatMapMany(member -> organizations.readable(bound)
+                                            .filter(row -> member.contains(row.getId())))
+                                    .sort(Comparator.comparing(PlatformOrganization::getId))
+                                    .map(row -> new Project(root, row))
+                                    .switchIfEmpty(Flux.error(new AccessDenyException.NoStackTrace()));
+                        })));
+    }
+
     // 按原始父子关系遍历，避免漏掉隔着不可见父节点、但本身有读取权限的下级组织。
-    private static List<PropertyOrganizationEntity> organizationSubtree(
-            List<PropertyOrganizationEntity> nodes, String rootId) {
-        var children = new HashMap<String, List<PropertyOrganizationEntity>>();
-        PropertyOrganizationEntity root = null;
+    private static List<PlatformOrganization> organizationSubtree(
+            List<PlatformOrganization> nodes, String rootId) {
+        var children = new HashMap<String, List<PlatformOrganization>>();
+        PlatformOrganization root = null;
         for (var node : nodes) {
             if (rootId.equals(node.getId())) root = node;
             if (node.getParentId() != null) {
@@ -120,9 +137,9 @@ public class ArchiveScope {
         }
         if (root == null) return List.of();
 
-        var queue = new ArrayDeque<PropertyOrganizationEntity>();
+        var queue = new ArrayDeque<PlatformOrganization>();
         var visited = new HashSet<String>();
-        var subtree = new ArrayList<PropertyOrganizationEntity>();
+        var subtree = new ArrayList<PlatformOrganization>();
         queue.add(root);
         while (!queue.isEmpty()) {
             var node = queue.remove();
@@ -136,7 +153,7 @@ public class ArchiveScope {
 
     public record ProjectOption(String id, String name, String organizationId, String organizationName) {}
 
-    public record Project(PropertySpaceEntity root, PropertyOrganizationEntity organization) {}
+    public record Project(PropertySpaceEntity root, PlatformOrganization organization) {}
 
     public Mono<Project> project(String projectId) {
         return project(projectId, false);
@@ -144,38 +161,45 @@ public class ArchiveScope {
 
     private Mono<Project> project(String projectId, boolean forUpdate) {
         if (projectId == null || projectId.isBlank()) return Mono.error(error("project_required", 400));
-        var query = new QueryParamEntity();
-        query.setForUpdate(forUpdate);
-        return authenticated()
-                .then(spaces.createQuery().setParam(query).where("id", projectId)
-                        .and("deleted", false).isNull("parentId").fetchOne())
-                .flatMap(root -> bindings.findById(projectId)
-                        .filter(binding -> !Boolean.TRUE.equals(binding.getDeleted()))
-                        .mapNotNull(PropertySpaceBindingEntity::getOrganizationId)
-                        .filter(id -> !id.isBlank())
-                        .flatMap(organizationId -> AssetsHolder.assertPermission(
-                                        ORGANIZATION, organizationId, CrudAssetPermission.read)
-                                .then(AssetsHolder.assertPermission(SPACE, projectId, CrudAssetPermission.read))
-                                .then(organizations.findById(organizationId))
-                                .filter(row -> !Boolean.TRUE.equals(row.getDeleted()))
-                                .map(organization -> new Project(root, organization))))
-                .switchIfEmpty(Mono.error(error("project_not_found", 404)));
+        return authorized(projectId).next()
+                .flatMap(project -> {
+                    if (!forUpdate) return Mono.just(project);
+                    var query = new QueryParamEntity();
+                    query.setForUpdate(true);
+                    return spaces.createQuery().setParam(query).where("id", projectId)
+                            .and("deleted", false).isNull("parentId").and("spaceKind", COMMUNITY)
+                            .fetchOne().map(root -> new Project(root, project.organization()))
+                            .switchIfEmpty(Mono.error(error("project_not_found", 404)));
+                });
+    }
+
+    /** 先校验可访问的小区，再取其直接绑定且可读的组织，不扩展子部门。 */
+    public Mono<Set<String>> employeeOrganizations(String projectId) {
+        Mono<List<String>> roots = projectId == null
+                ? projects().map(rows -> rows.stream().map(ProjectOption::id).toList())
+                : project(projectId).map(row -> List.of(row.root().getId()));
+        return roots.filter(ids -> !ids.isEmpty())
+                .flatMap(ids -> source.links(ids).filter(link -> ids.contains(link.spaceId()))
+                        .map(SaasProjectSource.Link::organizationId).collect(java.util.stream.Collectors.toSet()))
+                .filter(ids -> !ids.isEmpty())
+                .flatMap(ids -> organizations.platformRows().flatMapMany(rows -> organizations.readable(
+                                rows.stream().filter(org -> ids.contains(org.getId())).toList()))
+                        .map(PlatformOrganization::getId).collect(java.util.stream.Collectors.toSet()))
+                .defaultIfEmpty(Set.of());
     }
 
     public Mono<List<String>> projectOrganizationIds(String projectId) {
         return projectOrganizations(projectId)
-                .map(rows -> rows.stream().map(PropertyOrganizationEntity::getId).toList());
+                .map(rows -> rows.stream().map(PlatformOrganization::getId).toList());
     }
 
-    public Mono<List<PropertyOrganizationEntity>> projectOrganizations(String projectId) {
-        return project(projectId).flatMap(resolved -> organizations.createQuery()
-                .where("deleted", false)
-                .fetch()
-                .collectList()
-                .flatMap(rows -> AssetsHolder.filterAssets(
-                        Flux.fromIterable(organizationSubtree(rows, resolved.organization().getId())),
-                        ORGANIZATION, PropertyOrganizationEntity::getId, CrudAssetPermission.read)
-                        .collectList()));
+    public Mono<List<PlatformOrganization>> projectOrganizations(String projectId) {
+        if (projectId == null || projectId.isBlank()) return Mono.error(error("project_required", 400));
+        return authorized(projectId).map(Project::organization).collectList()
+                .flatMap(bound -> organizations.platformRows()
+                        .flatMapMany(rows -> organizations.readable(bound.stream()
+                                .flatMap(org -> organizationSubtree(rows, org.getId()).stream()).toList()))
+                        .distinct(PlatformOrganization::getId).collectList());
     }
 
     public Mono<String> archiveName(String projectId, CrudAssetPermission permission) {
@@ -189,14 +213,6 @@ public class ArchiveScope {
         return project(projectId, true).then();
     }
 
-    public Mono<Void> lockOrganization(String organizationId) {
-        var query = new QueryParamEntity();
-        query.setForUpdate(true);
-        return organizations.createQuery().setParam(query)
-                .where("id", organizationId).and("deleted", false)
-                .fetchOne().switchIfEmpty(Mono.error(error("project_not_found", 404))).then();
-    }
-
     public Mono<List<PropertySpaceEntity>> spaces(
             String projectId, String spaceId, CrudAssetPermission permission) {
         return project(projectId).flatMap(project -> spaces(project, spaceId, permission));
@@ -204,6 +220,17 @@ public class ArchiveScope {
 
     public Mono<List<PropertySpaceEntity>> spaces(
             Project project, String spaceId, CrudAssetPermission permission) {
+        return nodes(project, spaceId, permission, permission == CrudAssetPermission.read);
+    }
+
+    /** 客户身份及住户关系按原节点授权读取，避免空间导航权限扩大个人资料范围。 */
+    public Mono<List<PropertySpaceEntity>> customerSpaces(
+            String projectId, String spaceId, CrudAssetPermission permission) {
+        return project(projectId).flatMap(project -> nodes(project, spaceId, permission, false));
+    }
+
+    private Mono<List<PropertySpaceEntity>> nodes(
+            Project project, String spaceId, CrudAssetPermission permission, boolean inheritRead) {
         return spaces.createQuery().where("rootId", project.root().getId())
                 .and("deleted", false).fetch()
                 .take(20001)
@@ -225,24 +252,15 @@ public class ArchiveScope {
                                             changed |= selected.add(node.getId());
                                 } while (changed);
                             }
-                            Mono<Void> check =
-                                    spaceId == null || spaceId.isBlank()
-                                            ? Mono.empty()
-                                            : AssetsHolder.assertPermission(
-                                                    SPACE, spaceId, permission);
-                            return check.thenMany(
-                                            AssetsHolder.filterAssets(
-                                                    Flux.fromIterable(all)
-                                                            .filter(
-                                                                    e ->
-                                                                            selected.isEmpty()
-                                                                                    || selected
-                                                                                            .contains(
-                                                                                                    e
-                                                                                                            .getId())),
-                                                    SPACE,
-                                                    PropertySpaceEntity::getId,
-                                                    permission))
+                            var nodes = Flux.fromIterable(all)
+                                    .filter(node -> selected.isEmpty() || selected.contains(node.getId()));
+                            // 小区已按人员、组织和根空间授权。下级空间继承读取权限，写操作仍逐节点校验。
+                            if (inheritRead) return nodes.collectList();
+                            Mono<Void> check = selected.isEmpty()
+                                    ? Mono.empty()
+                                    : AssetsHolder.assertPermission(SPACE, spaceId, permission);
+                            return check.thenMany(AssetsHolder.filterAssets(
+                                            nodes, SPACE, PropertySpaceEntity::getId, permission))
                                     .collectList();
                         });
     }

@@ -49,18 +49,24 @@ public class FacilityTaskMessages {
   }
 
   private Mono<Void> enqueueEnabled(TaskEntity task, String type) {
-    Flux<String> recipients = "open".equals(task.getState())
-      ? directory.taskAssignees(task).map(person -> person.id())
-      : Mono.justOrEmpty(task.getAssigneeId()).flux();
-    if (!"new".equals(type)) recipients = recipients.concatWith(Mono.justOrEmpty(task.getReviewerId()).flux());
-    return recipients.distinct().concatMap(userId -> notifications.findById(message(task, type, userId).getId()).hasElement()
-      .flatMap(exists -> exists ? Mono.empty() : eligible(task, userId, type)
-        .filter(Boolean::booleanValue).flatMap(allowed -> store(task, type, userId)))).then();
+    var recipients = "open".equals(task.getState())
+      ? directory.taskAssignees(task)
+      : Mono.justOrEmpty(task.getAssigneeId()).flatMap(id -> directory.projectEmployee(task.getProjectId(), id)).flux();
+    if (!"new".equals(type)) recipients = recipients.concatWith(Mono.justOrEmpty(task.getReviewerId())
+      .flatMap(id -> directory.projectEmployee(task.getProjectId(), id)));
+    return recipients.distinct(person -> person.id()).concatMap(person ->
+      Flux.fromIterable(person.userIds()).concatMap(account ->
+        notifications.findById(message(task, type, account).getId()).hasElement()
+          .flatMap(exists -> exists ? Mono.empty() : eligible(task, account, type)
+            .filter(Boolean::booleanValue).flatMap(allowed -> store(task, type, account))))).then();
   }
 
   Mono<Boolean> eligible(TaskEntity task, String userId, String type) {
-    boolean reviewer = !"new".equals(type) && Objects.equals(userId, task.getReviewerId());
-    return execution.asUser(task, userId, () -> Authentication.currentReactive()
+    return execution.asUser(task, userId, () -> Authentication.currentReactive().flatMap(identity -> {
+      String personId = org.jetlinks.pro.property.base.user.PropertyPerson.id(identity);
+      if (personId.isBlank()) return Mono.just(false);
+      boolean reviewer = !"new".equals(type) && Objects.equals(personId, task.getReviewerId());
+      return Mono.just(identity)
       .filter(auth -> auth.hasPermission("facility-task", "query") &&
         (reviewer || auth.hasPermission("facility-task", "save")))
       .flatMap(auth -> records.read(tasks, task.getId(), FacilityAssetType.facilityTask,
@@ -70,12 +76,13 @@ public class FacilityTaskMessages {
         // 配置由任务创建人的授权读取；接收人只须具备任务权限，不要求预警规则管理权限。
         return execution.asOwner(current, () -> reminders.category(current, System.currentTimeMillis())).flatMap(category -> {
           if (!Objects.equals(category, type)) return Mono.just(false);
-          if (reviewer) return directory.taskAssignee(current, userId).thenReturn(true);
+          if (reviewer) return directory.taskAssignee(current, personId).thenReturn(true);
           if ("open".equals(current.getState())) return directory.canClaim(current);
-          return Objects.equals(current.getAssigneeId(), userId)
-            ? directory.taskAssignee(current, userId).thenReturn(true) : Mono.just(false);
+          return Objects.equals(current.getAssigneeId(), personId)
+            ? directory.taskAssignee(current, personId).thenReturn(true) : Mono.just(false);
         });
-      }).defaultIfEmpty(false))
+      }).defaultIfEmpty(false);
+    }))
       .onErrorResume(AccessDenyException.class, error -> Mono.just(false))
       .onErrorResume(BusinessException.class, error -> {
         if (Set.of("error.facility.employee_required", "error.facility.project_employee_required").contains(error.getMessage())) return Mono.just(false);

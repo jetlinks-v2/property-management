@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.jetlinks.pro.property.finance.parking.ParkingBillingMode;
 import static org.jetlinks.pro.property.finance.parking.ParkingRules.today;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
@@ -31,7 +32,6 @@ import org.jetlinks.pro.property.base.archive.PropertyHousePage;
 import org.jetlinks.pro.property.base.archive.PropertyParkingOption;
 import org.jetlinks.pro.property.finance.entity.*;
 import org.jetlinks.pro.property.finance.parking.ParkingRules;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
@@ -251,7 +251,7 @@ public class ParkingChargeService {
                                     return Mono.error(error("parking_standard", 409));
                                 row.setUnitPrice(standard.getPrice());
                                 row.setAmount(ParkingRules.amount(input.kind(), standard.getPrice(), row.getMonths(), row.getParkingMinutes()));
-                                return TenantHolder.currentId().defaultIfEmpty("")
+                                return PropertyPartition.ledger()
                                         .flatMap(tenant -> {
                                             var bill = ParkingBills.create(row, standard, tenant, house, customer, control, auth, day);
                                             row.setReceivableId(bill.getId());

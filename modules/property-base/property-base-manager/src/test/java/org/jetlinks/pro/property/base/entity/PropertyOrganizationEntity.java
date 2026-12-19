@@ -21,7 +21,7 @@ import java.util.List;
 @Getter
 @Setter
 @EnableEntityEvent
-@Table(name = "pm_organization")
+@Table(name = "fixture_organization")
 public class PropertyOrganizationEntity extends GenericEntity<String> {
     @Column(length = 64, nullable = false)
     private String name;

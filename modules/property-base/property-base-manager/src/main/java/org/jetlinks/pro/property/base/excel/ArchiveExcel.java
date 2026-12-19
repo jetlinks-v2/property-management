@@ -18,7 +18,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.*;
 
-/** ExcelUtils 负责输出；读取使用其 POI 底层保留物理行号，仅解析首张数据表，禁止公式和静默跳行。 */
+/** ExcelUtils 负责输出；读取使用其 POI 底层保留物理行号，房屋资料按工作表名称解析，禁止公式和静默跳行。 */
 public final class ArchiveExcel {
     public static final int MAX_BYTES = 10 * 1024 * 1024;
     public static final List<String> SPACE =
@@ -31,7 +31,6 @@ public final class ArchiveExcel {
                     "billingArea",
                     "buildingArea",
                     "insideArea",
-                    "deliveryDate",
                     "remark");
     public static final List<String> CUSTOMER =
             List.of(
@@ -52,7 +51,7 @@ public final class ArchiveExcel {
     private static final Map<String, String> HEADERS = new LinkedHashMap<>();
     private static final Map<String, String> GUIDES = new LinkedHashMap<>();
     private static final Set<String> NUMBERS = Set.of("billingArea", "buildingArea", "insideArea");
-    private static final Set<String> DATES = Set.of("deliveryDate", "startTime", "endTime");
+    private static final Set<String> DATES = Set.of("startTime", "endTime");
 
     static {
         HEADERS.put("completed", "房屋资料状态");
@@ -74,7 +73,8 @@ public final class ArchiveExcel {
         HEADERS.put("billingArea", "计费面积（㎡）");
         HEADERS.put("buildingArea", "建筑面积（㎡）");
         HEADERS.put("insideArea", "套内面积（㎡）");
-        HEADERS.put("deliveryDate", "交房日期");
+        HEADERS.put("parkingNature", "车位性质");
+        HEADERS.put("commonUse", "公区用途");
         HEADERS.put("remark", "备注");
         HEADERS.put("userId", "用户标识");
         HEADERS.put("customerType", "客户类型");
@@ -113,12 +113,13 @@ public final class ArchiveExcel {
         GUIDES.put("spacePath", "必填，手动填写当前项目完整房屋路径，例如园区/1栋/101；不创建房屋，重名或不存在时拒绝");
         GUIDES.put("personName", "必填，按同步用户姓名匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
         GUIDES.put("companyName", "必填，按同步用户企业名称匹配；重名再用联系电话区分，不存在或仍重名时拒绝");
-        GUIDES.put("houseType", "必填，填写字典参考中的房屋类型名称，例如住宅");
-        GUIDES.put("houseState", "必填，填写字典参考中的房态名称，例如自住");
+        GUIDES.put("houseType", "仅房间必填，从下拉列表选择房屋类型");
+        GUIDES.put("houseState", "仅房间必填，从下拉列表选择房态");
+        GUIDES.put("parkingNature", "仅车位必填，例如产权、租赁，最多64个字符");
+        GUIDES.put("commonUse", "仅公区必填，例如绿化、公共活动，最多128个字符");
         GUIDES.put("billingArea", "必填，大于0，最多2位小数");
         GUIDES.put("buildingArea", "选填，非负，最多2位小数");
         GUIDES.put("insideArea", "选填，非负，最多2位小数");
-        GUIDES.put("deliveryDate", "选填，YYYY-MM-DD");
         GUIDES.put("remark", "选填，备注");
         GUIDES.put("userId", "必填，复制用户参考中的用户标识");
         GUIDES.put("customerType", "必填，填写个人或企业");
@@ -186,7 +187,8 @@ public final class ArchiveExcel {
         for (var reference : document.references()) {
             var sheet = book.createSheet(reference.name());
             configure(sheet, reference.columns());
-            headerRow(sheet, reference.columns(), "填写示例".equals(reference.name()));
+            headerRow(sheet, reference.columns(), "填写示例".equals(reference.name())
+                    || ArchiveImportSchema.HOUSE_SHEETS.contains(reference.name()));
             for (int r = 0; r < reference.rows().size(); r++) {
                 var row = sheet.createRow(r + 1);
                 for (int c = 0; c < reference.columns().size(); c++) {
@@ -252,76 +254,107 @@ public final class ArchiveExcel {
         if (bytes.length == 0 || bytes.length > MAX_BYTES) throw failure("file");
         try (var book = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             if (book.getNumberOfSheets() == 0) throw failure("file");
-            var sheet = book.getSheetAt(0);
-            var title = sheet.getRow(0);
-            if (title == null || title.getLastCellNum() > 80) throw failure("headers");
-            Map<Integer, String> keys = new LinkedHashMap<>();
-            var seen = new HashSet<String>();
-            for (int c = 0; c < title.getLastCellNum(); c++) {
-                var cell = title.getCell(c);
-                if (cell == null || cell.getCellType() != CellType.STRING) throw failure("headers");
-                String text = cell.getStringCellValue().trim();
-                String key =
-                        HEADERS.entrySet().stream()
-                                .filter(e -> e.getValue().equals(text)
-                                        || ("spacePath".equals(e.getKey()) && "完整空间路径".equals(text)))
-                                .map(Map.Entry::getKey)
-                                .findFirst()
-                                .orElse(null);
-                if (key == null || !columns.contains(key) || !seen.add(key))
-                    throw failure("headers");
-                keys.put(c, key);
-            }
-            if (!seen.containsAll(required)) throw failure("headers");
-            int last = sheet.getLastRowNum();
-            while (last > 0 && blank(sheet.getRow(last), keys.size())) last--;
-            if (last == 0) throw failure("limit");
+            return readSheet(book.getSheetAt(0), columns, required, false);
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw failure("file");
+        }
+    }
+
+    public static List<Map<String, Object>> readProfiles(byte[] bytes) {
+        if (bytes.length == 0 || bytes.length > MAX_BYTES) throw failure("file");
+        try (var book = WorkbookFactory.create(new ByteArrayInputStream(bytes))) {
             var result = new ArrayList<Map<String, Object>>();
-            for (int r = 1; r <= last; r++) {
-                var row = sheet.getRow(r);
-                if (blank(row, keys.size())) throw cell(r + 1, "spacePath");
-                for (int c = keys.size(); c < row.getLastCellNum(); c++) {
-                    var extra = row.getCell(c);
-                    if (extra != null
-                            && extra.getCellType() != CellType.BLANK
-                            && (extra.getCellType() != CellType.STRING
-                                    || !extra.getStringCellValue().isBlank()))
-                        throw failure("headers");
-                }
-                var values = new LinkedHashMap<String, Object>();
-                for (var column : keys.entrySet()) {
-                    var source = row.getCell(column.getKey());
-                    String key = column.getValue();
-                    if (source == null || source.getCellType() == CellType.BLANK) continue;
-                    Object value;
-                    if (source.getCellType() == CellType.FORMULA
-                            || source.getCellType() == CellType.ERROR) throw cell(r + 1, key);
-                    if (source.getCellType() == CellType.STRING) {
-                        value = source.getStringCellValue().trim();
-                    } else if (source.getCellType() == CellType.NUMERIC && NUMBERS.contains(key)) {
-                        value =
-                                new BigDecimal(
-                                        org.apache.poi.ss.util.NumberToTextConverter.toText(
-                                                source.getNumericCellValue()));
-                    } else if (source.getCellType() == CellType.NUMERIC
-                            && DATES.contains(key)
-                            && DateUtil.isCellDateFormatted(source)) {
-                        value =
-                                source.getLocalDateTimeCellValue()
-                                        .atZone(ZoneId.systemDefault())
-                                        .toInstant()
-                                        .toEpochMilli();
-                    } else throw cell(r + 1, key);
-                    if (!value.toString().isBlank()) values.put(key, value);
-                }
-                result.add(values);
+            for (var name : ArchiveImportSchema.HOUSE_SHEETS) {
+                var sheet = book.getSheet(name);
+                if (sheet == null) throw failure("headers");
+                var columns = ArchiveImportSchema.columns(name);
+                result.addAll(readSheet(sheet, columns, columns, true));
             }
+            if (result.isEmpty()) throw failure("profiles_empty");
             return result;
         } catch (BusinessException ex) {
             throw ex;
         } catch (Exception ex) {
             throw failure("file");
         }
+    }
+
+    private static List<Map<String, Object>> readSheet(
+            Sheet sheet, List<String> columns, List<String> required, boolean profiles) {
+        var title = sheet.getRow(0);
+        if (title == null || title.getLastCellNum() > 80) throw failure("headers");
+        Map<Integer, String> keys = new LinkedHashMap<>();
+        var seen = new HashSet<String>();
+        for (int c = 0; c < title.getLastCellNum(); c++) {
+            var cell = title.getCell(c);
+            if (cell == null || cell.getCellType() != CellType.STRING) throw failure("headers");
+            String text = cell.getStringCellValue().trim();
+            String key =
+                    HEADERS.entrySet().stream()
+                            .filter(e -> e.getValue().equals(text)
+                                    || ("spacePath".equals(e.getKey()) && "完整空间路径".equals(text)))
+                            .map(Map.Entry::getKey)
+                            .findFirst()
+                            .orElse(null);
+            if (key == null || !columns.contains(key) || !seen.add(key))
+                throw failure("headers");
+            keys.put(c, key);
+        }
+        if (!seen.containsAll(required)) throw failure("headers");
+        int last = sheet.getLastRowNum();
+        while (last > 0 && blank(sheet.getRow(last), keys.size())) last--;
+        if (!profiles && last == 0) throw failure("limit");
+        var result = new ArrayList<Map<String, Object>>();
+        for (int r = 1; r <= last; r++) {
+            var row = sheet.getRow(r);
+            if (profiles && blank(row, keys.size())) continue;
+            if (blank(row, keys.size())) throw cell(r + 1, "spacePath");
+            for (int c = keys.size(); c < row.getLastCellNum(); c++) {
+                var extra = row.getCell(c);
+                if (extra != null
+                        && extra.getCellType() != CellType.BLANK
+                        && (extra.getCellType() != CellType.STRING
+                                || !extra.getStringCellValue().isBlank()))
+                    throw failure("headers");
+            }
+            var values = new LinkedHashMap<String, Object>();
+            for (var column : keys.entrySet()) {
+                var source = row.getCell(column.getKey());
+                String key = column.getValue();
+                if (source == null || source.getCellType() == CellType.BLANK) continue;
+                Object value;
+                if (source.getCellType() == CellType.FORMULA
+                        || source.getCellType() == CellType.ERROR) throw cell(r + 1, key);
+                if (source.getCellType() == CellType.STRING) {
+                    value = source.getStringCellValue().trim();
+                } else if (source.getCellType() == CellType.NUMERIC && NUMBERS.contains(key)) {
+                    value =
+                            new BigDecimal(
+                                    org.apache.poi.ss.util.NumberToTextConverter.toText(
+                                            source.getNumericCellValue()));
+                } else if (source.getCellType() == CellType.NUMERIC
+                        && DATES.contains(key)
+                        && DateUtil.isCellDateFormatted(source)) {
+                    value =
+                            source.getLocalDateTimeCellValue()
+                                    .atZone(ZoneId.systemDefault())
+                                    .toInstant()
+                                    .toEpochMilli();
+                } else throw cell(r + 1, key);
+                if (!value.toString().isBlank()) values.put(key, value);
+            }
+            if (profiles) {
+                if (String.valueOf(values.get("spacePath")).startsWith(ArchiveImportSchema.EXAMPLE))
+                    throw new BusinessException.NoStackTrace("error.property_excel_example", "error.property_excel_example",
+                            400, sheet.getSheetName(), r + 1);
+                values.put("_sheet", sheet.getSheetName());
+                values.put("_line", r + 1);
+            }
+            result.add(values);
+        }
+        return result;
     }
 
     private static boolean blank(Row row, int width) {

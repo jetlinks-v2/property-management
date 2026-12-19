@@ -44,7 +44,7 @@ public class PatrolRepairTransaction {
     public Mono<PatrolRepairTicket> create(PatrolRepairLinkEntity link, PatrolRepairSource.Anomaly source,
                                            PatrolRepairRequest input) {
         String projectId = source.projectId();
-        return contexts.current().flatMap(context -> directory.employee(context.userId()).flatMap(employee ->
+        return contexts.current().flatMap(context -> directory.employee(context.personId()).flatMap(employee ->
             directory.project(projectId).flatMap(project ->
                 configurations.enabled(input.categoryId(), "category", projectId, context).flatMap(category ->
                     configurations.categoryDepth(category, context, 1, null).flatMap(depth -> {

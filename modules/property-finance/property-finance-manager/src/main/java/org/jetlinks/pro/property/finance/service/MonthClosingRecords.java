@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -12,7 +13,6 @@ import org.hswebframework.web.api.crud.entity.*;
 import org.hswebframework.web.crud.query.QueryHelper;
 import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 
 import reactor.core.publisher.Flux;
@@ -33,7 +33,7 @@ public class MonthClosingRecords {
 
     public Mono<PagerResult<Detail>> query(String project, String month, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             if (month == null
@@ -65,7 +65,7 @@ public class MonthClosingRecords {
 
     public Mono<Detail> detail(String project, String id) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 require(project, tenant, id)
@@ -75,7 +75,7 @@ public class MonthClosingRecords {
     public Mono<PagerResult<MonthClosingMemberEntity>> members(
             String project, String id, QueryParamEntity input) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant ->
                                 require(project, tenant, id)

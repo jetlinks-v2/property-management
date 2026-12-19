@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -18,7 +19,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.property.base.archive.PropertySpaceInfo;
 import org.jetlinks.pro.property.finance.contract.*;
 import org.jetlinks.pro.property.finance.entity.*;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -160,7 +160,7 @@ public class ContractMirrorService {
     }
 
     private Mono<String> tenant() {
-        return TenantHolder.currentId().defaultIfEmpty("");
+        return PropertyPartition.ledger();
     }
 
     private Mono<ContractSyncStateEntity> state(

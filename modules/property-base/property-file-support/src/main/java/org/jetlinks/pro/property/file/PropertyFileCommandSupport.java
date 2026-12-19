@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.file;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.annotation.Authorize;
@@ -14,7 +15,6 @@ import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.jetlinks.pro.io.file.FileManager;
 import org.jetlinks.pro.property.base.command.AssertPropertyFilesCommand;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -39,10 +39,11 @@ public class PropertyFileCommandSupport {
         }
         return Authentication.currentReactive()
             .switchIfEmpty(Mono.error(new AccessDenyException()))
-            .then(TenantHolder.currentId().switchIfEmpty(Mono.error(new AccessDenyException())))
+            .then(PropertyPartition.current().switchIfEmpty(Mono.error(new AccessDenyException())))
             .flatMap(tenant -> Flux.fromIterable(command.getFileIds()).distinct()
-                .concatMap(id -> new TenantAssetsHolder(List.of(tenant), assets)
-                    .assertPermission0(AssetType.of("file"), List.of(id), CrudAssetPermission.read)
+                .concatMap(id -> (PropertyPartition.local(tenant) ? Mono.<Void>empty()
+                    : new TenantAssetsHolder(List.of(tenant), assets)
+                        .assertPermission0(AssetType.of("file"), List.of(id), CrudAssetPermission.read))
                     .then(AssetsHolder.assertPermission(AssetType.of("file"), id, CrudAssetPermission.read))
                     .then(files.getFile(id).switchIfEmpty(Mono.error(new NotFoundException()))))
                 .then(Mono.just(true)));

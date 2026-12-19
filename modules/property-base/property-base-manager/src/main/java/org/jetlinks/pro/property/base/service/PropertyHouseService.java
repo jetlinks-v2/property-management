@@ -22,7 +22,7 @@ import reactor.core.publisher.Mono;
 import java.math.BigDecimal;
 import java.util.*;
 
-/** 维护任意层级空间的房屋扩展；项目事务锁保护保存、导入及客户存在时的删除约束。 */
+/** 房间、车位和公区共用档案，写入字段由授权空间的实际分类决定。 */
 @Service
 @RequiredArgsConstructor
 public class PropertyHouseService {
@@ -39,14 +39,13 @@ public class PropertyHouseService {
                     "billingArea",
                     "buildingArea",
                     "insideArea",
-                    "deliveryDate",
                     "modifyTime");
     private final ArchiveScope scope;
     private final SaasArchiveDictionary dictionaries;
     private final ReactiveRepository<PropertyHouseEntity, String> houses;
     private final ReactiveRepository<PropertyCustomerRelationshipEntity, String> relationships;
 
-    /** 与空间管理列表同口径汇总所有可见层级，包括未完善和非末级资料。 */
+    /** 汇总所有可见层级，包括未完善和非末级资料。 */
     @Transactional(
             readOnly = true,
             isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -77,32 +76,56 @@ public class PropertyHouseService {
         return all(projectId, spaceId).map(rows -> ArchiveQuery.filter(rows, query, FIELDS));
     }
 
-    /** 取车位的直属父空间作为车库，父子都必须在授权范围内，不按组团层数或名称推断。 */
+    public Mono<PagerResult<HouseView>> queryArchive(
+            String projectId, String spaceId, QueryParamEntity query) {
+        return archiveSpaces(projectId, spaceId).map(rows -> ArchiveQuery.page(rows, query, FIELDS));
+    }
+
+    public Mono<List<HouseView>> exportArchive(String projectId, String spaceId, QueryParamEntity query) {
+        return archiveSpaces(projectId, spaceId).map(rows -> ArchiveQuery.filter(rows, query, FIELDS));
+    }
+
+    // 列表、导出与单条保存共用空间范围，Excel 导入按相同空间类型校验。
+    private Mono<List<HouseView>> archiveSpaces(String projectId, String spaceId) {
+        return scope.spaces(projectId, spaceId, CrudAssetPermission.read)
+                .flatMap(nodes -> loadViews(projectId, nodes.stream()
+                        .filter(PropertyHouseService::isArchiveSpace)
+                        .toList()));
+    }
+
+    /** 车位归属于最近的车场，可跨楼层查询，无需先完善档案。 */
     public Mono<List<PropertyParkingOption>> parkingOptions(String projectId, String garageId) {
         if (garageId != null && garageId.isBlank()) return Mono.error(error("invalid_query", 400));
-        return scope.spaces(projectId, garageId, CrudAssetPermission.read).flatMap(nodes -> {
-            var visible = new HashMap<String, PropertySpaceEntity>();
-            nodes.forEach(node -> visible.put(node.getId(), node));
-            var slots = nodes.stream()
-                    .filter(node -> Boolean.TRUE.equals(node.getLeaf()))
-                    .filter(node -> visible.containsKey(node.getParentId()))
-                    .filter(node -> garageId == null || garageId.equals(node.getParentId()))
-                    .map(PropertySpaceEntity::getId)
-                    .toList();
-            if (slots.isEmpty()) return Mono.just(List.of());
-            return houses.createQuery()
-                    .where("projectId", projectId)
-                    .and("deleted", false)
-                    .and("houseType", "parking")
-                    .in("id", slots)
-                    .fetch()
-                    .map(house -> visible.get(house.getId()))
-                    .map(slot -> garageId == null ? visible.get(slot.getParentId()) : slot)
-                    .distinct(PropertySpaceEntity::getId)
+        return scope.spaces(projectId, garageId, CrudAssetPermission.read).map(nodes -> {
+            var byId = new HashMap<String, PropertySpaceEntity>();
+            nodes.forEach(node -> byId.put(node.getId(), node));
+            if (garageId != null && !isGarage(byId.get(garageId))) return List.of();
+            return nodes.stream()
+                    .filter(node -> garageId == null ? isGarage(node)
+                            : isParkingSpace(node) && belongsToGarage(node, garageId, byId))
                     .map(node -> new PropertyParkingOption(node.getId(), node.getName(), node.getFullName()))
-                    .sort(Comparator.comparing(PropertyParkingOption::fullName).thenComparing(PropertyParkingOption::id))
-                    .collectList();
+                    .sorted(Comparator.comparing(PropertyParkingOption::fullName).thenComparing(PropertyParkingOption::id))
+                    .toList();
         });
+    }
+
+    private static boolean isGarage(PropertySpaceEntity node) {
+        return node != null && "space-parking-area".equals(node.getSpaceKind());
+    }
+
+    private static boolean isParkingSpace(PropertySpaceEntity node) {
+        return "space-parking-space".equals(node.getSpaceKind());
+    }
+
+    private static boolean belongsToGarage(PropertySpaceEntity slot, String garageId,
+                                           Map<String, PropertySpaceEntity> byId) {
+        var seen = new HashSet<String>();
+        var parent = byId.get(slot.getParentId());
+        while (parent != null && seen.add(parent.getId())) {
+            if (isGarage(parent)) return garageId.equals(parent.getId());
+            parent = byId.get(parent.getParentId());
+        }
+        return false;
     }
 
     public Mono<HouseView> detail(String projectId, String spaceId) {
@@ -128,38 +151,27 @@ public class PropertyHouseService {
 
     private Mono<List<HouseView>> all(String projectId, String spaceId) {
         return scope.spaces(projectId, spaceId, CrudAssetPermission.read)
-                .flatMap(
-                        nodes -> {
-                            var selected = nodes;
-                            if (selected.isEmpty()) return Mono.just(List.of());
-                            return houses.createQuery()
-                                    .in(
-                                            "id",
-                                            selected.stream()
-                                                    .map(PropertySpaceEntity::getId)
-                                                    .toList())
-                                    .fetch()
-                                    .collectMap(PropertyHouseEntity::getId)
-                                    .map(
-                                            byId ->
-                                                    selected.stream()
-                                                            .map(
-                                                                    node ->
-                                                                            view(
-                                                                                    projectId,
-                                                                                    node,
-                                                                                    byId.get(
-                                                                                            node
-                                                                                                    .getId())))
-                                                            .toList());
-                        });
+                .flatMap(nodes -> loadViews(projectId, nodes));
+    }
+
+    private Mono<List<HouseView>> loadViews(String projectId, List<PropertySpaceEntity> selected) {
+        if (selected.isEmpty()) return Mono.just(List.of());
+        return houses.createQuery()
+                .in("id", selected.stream().map(PropertySpaceEntity::getId).toList())
+                .fetch()
+                .collectMap(PropertyHouseEntity::getId)
+                .map(byId -> selected.stream()
+                        .map(node -> view(projectId, node, byId.get(node.getId())))
+                        .toList());
     }
 
     @Transactional
     public Mono<HouseView> save(String projectId, String spaceId, HouseWrite input) {
-        return scope.archiveName(projectId, CrudAssetPermission.save)
-                .then(scope.lock(projectId))
-                .then(scope.space(projectId, spaceId, CrudAssetPermission.save))
+        // 接口校验物业档案保存权限，空间仅用于确认归属，不修改平台空间本身。
+        return scope.lock(projectId)
+                .then(scope.space(projectId, spaceId, CrudAssetPermission.read)
+                        .filter(PropertyHouseService::isArchiveSpace)
+                        .switchIfEmpty(Mono.error(error("unsupported_space", 400))))
                 .flatMap(
                         node ->
                                 houses.findById(spaceId)
@@ -174,25 +186,75 @@ public class PropertyHouseService {
                                                                 old.orElse(null))));
     }
 
+    private static boolean isRoom(PropertySpaceEntity node) {
+        return "space-room".equals(node.getSpaceKind());
+    }
+
+    private static boolean isArchiveSpace(PropertySpaceEntity node) {
+        return isRoom(node) || isParkingSpace(node)
+                || "space-common-area".equals(node.getSpaceKind()) || "space-site".equals(node.getSpaceKind());
+    }
+
+    private Mono<HouseWrite> prepareImport(String projectId, HouseWrite row, Set<String> ids) {
+        if (row == null || row.spaceId() == null || !ids.add(row.spaceId()))
+            return Mono.error(error("import_duplicate", 400));
+        return scope.space(projectId, row.spaceId(), CrudAssetPermission.read)
+                .filter(PropertyHouseService::isArchiveSpace)
+                .switchIfEmpty(Mono.error(error("unsupported_space", 400)))
+                .flatMap(node -> {
+                    var input = archiveInput(node, row);
+                    validate(input);
+                    return houses.findById(row.spaceId()).map(Optional::of).defaultIfEmpty(Optional.empty())
+                            .flatMap(existing -> {
+                                var old = existing.orElse(null);
+                                if (old != null && !projectId.equals(old.getProjectId()))
+                                    return Mono.error(error("house_project_conflict", 409));
+                                if (old != null && !Boolean.TRUE.equals(old.getDeleted()))
+                                    return Mono.error(error("house_already_completed", 409));
+                                var prepared = new HouseWrite(old == null ? 0L : old.getVersion(),
+                                        input.houseType(), input.houseState(), input.billingArea(),
+                                        input.buildingArea(), input.insideArea(), null, input.remark(),
+                                        row.spaceId(), input.parkingNature(), input.commonUse());
+                                if (!isRoom(node)) return Mono.just(prepared);
+                                return dictionaries.validateSelection("house-type", input.houseType(), null)
+                                        .then(dictionaries.validateSelection("house-state", input.houseState(), null))
+                                        .thenReturn(prepared);
+                            });
+                });
+    }
+
     private Mono<HouseView> prepareHouse(
             String projectId, PropertySpaceEntity node, HouseWrite input, PropertyHouseEntity old) {
         PropertyDictionaryService.version(input.version());
-        validate(input);
+        var data = archiveInput(node, input);
+        validate(data);
         if (old != null && !projectId.equals(old.getProjectId()))
             return Mono.error(error("house_project_conflict", 409));
         if (input.version() != (old == null ? 0 : old.getVersion()))
             return Mono.error(error("version_conflict", 409));
         boolean existing = old != null && !Boolean.TRUE.equals(old.getDeleted());
-        return dictionaries
-                .validateSelection(
-                        "house-type", input.houseType(), existing ? old.getHouseType() : null)
-                .then(
-                        dictionaries.validateSelection(
-                                "house-state",
-                                input.houseState(),
-                                existing ? old.getHouseState() : null))
-                .then(scope.authenticated())
-                .flatMap(auth -> persistHouse(auth, projectId, node, input, old));
+        Mono<Void> selections = isRoom(node)
+                ? dictionaries.validateSelection("house-type", data.houseType(), existing ? old.getHouseType() : null)
+                        .then(dictionaries.validateSelection("house-state", data.houseState(),
+                                existing ? old.getHouseState() : null)).then()
+                : Mono.empty();
+        return selections.then(scope.authenticated())
+                .flatMap(auth -> persistHouse(auth, projectId, node, data, old));
+    }
+
+    private static HouseWrite archiveInput(PropertySpaceEntity node, HouseWrite input) {
+        if (isRoom(node)) {
+            return new HouseWrite(input.version(), input.houseType(), input.houseState(), input.billingArea(),
+                    input.buildingArea(), input.insideArea(), null, input.remark(), node.getId());
+        }
+        boolean parking = isParkingSpace(node);
+        String detail = parking ? input.parkingNature() : input.commonUse();
+        if (detail == null || detail.isBlank() || detail.strip().length() > (parking ? 64 : 128))
+            throw error(parking ? "parking_nature" : "common_use", 400);
+        // 房态列为非空，非房间使用“不适用”标识，避免被统计成空置或入住。
+        return new HouseWrite(input.version(), parking ? "parking" : "publicArea", "notApplicable",
+                input.billingArea(), null, null, null, input.remark(), node.getId(),
+                parking ? detail.strip() : null, parking ? null : detail.strip());
     }
 
     private Mono<HouseView> persistHouse(
@@ -211,6 +273,8 @@ public class PropertyHouseService {
         entity.setBuildingArea(input.buildingArea());
         entity.setInsideArea(input.insideArea());
         entity.setDeliveryDate(input.deliveryDate());
+        entity.setParkingNature(input.parkingNature());
+        entity.setCommonUse(input.commonUse());
         entity.setRemark(input.remark());
         PropertyDictionaryService.init(entity, auth);
         entity.setVersion(input.version() + 1);
@@ -236,6 +300,8 @@ public class PropertyHouseService {
         setNullable(update, "buildingArea", entity.getBuildingArea());
         setNullable(update, "insideArea", entity.getInsideArea());
         setNullable(update, "deliveryDate", entity.getDeliveryDate());
+        setNullable(update, "parkingNature", entity.getParkingNature());
+        setNullable(update, "commonUse", entity.getCommonUse());
         setNullable(update, "remark", entity.getRemark());
         return update.where("id", entity.getId())
                 .and("projectId", entity.getProjectId())
@@ -246,9 +312,8 @@ public class PropertyHouseService {
 
     @Transactional
     public Mono<Void> delete(String projectId, String spaceId, long version) {
-        return scope.archiveName(projectId, CrudAssetPermission.delete)
-                .then(scope.lock(projectId))
-                .then(requireCompleted(projectId, spaceId, CrudAssetPermission.delete))
+        return scope.lock(projectId)
+                .then(requireCompleted(projectId, spaceId, CrudAssetPermission.read))
                 .then(
                         relationships
                                 .createQuery()
@@ -283,135 +348,18 @@ public class PropertyHouseService {
     @Transactional
     public Mono<ImportResult> importRows(String projectId, List<HouseWrite> rows) {
         if (rows == null || rows.isEmpty()) return Mono.error(error("import_limit", 400));
-        return Mono.defer(
-                () -> {
-                    var ids = new HashSet<String>();
-                    return scope.archiveName(projectId, CrudAssetPermission.save)
-                            .then(scope.lock(projectId))
-                            // 预检阶段只有读取和加锁；整份文件通过后才订阅任何保存操作。
-                            .thenMany(
-                                    Flux.range(0, rows.size())
-                                            .concatMap(
-                                                    index ->
-                                                            ImportValidation.at(
-                                                                    index + 2,
-                                                                    () -> {
-                                                                        var row = rows.get(index);
-                                                                        if (row == null
-                                                                                || row.spaceId()
-                                                                                        == null
-                                                                                || !ids.add(
-                                                                                        row
-                                                                                                .spaceId()))
-                                                                            return Mono.error(
-                                                                                    error(
-                                                                                            "import_duplicate",
-                                                                                            400));
-                                                                        validate(row);
-                                                                        return scope.space(
-                                                                                        projectId,
-                                                                                        row
-                                                                                                .spaceId(),
-                                                                                        CrudAssetPermission
-                                                                                                .save)
-                                                                                .then(
-                                                                                        houses.findById(
-                                                                                                        row
-                                                                                                                .spaceId())
-                                                                                                .filter(
-                                                                                                        old ->
-                                                                                                                !projectId
-                                                                                                                        .equals(
-                                                                                                                                old
-                                                                                                                                        .getProjectId()))
-                                                                                                .hasElement())
-                                                                                .flatMap(
-                                                                                        conflict ->
-                                                                                                conflict
-                                                                                                        ? Mono
-                                                                                                                .error(
-                                                                                                                        error(
-                                                                                                                                "house_project_conflict",
-                                                                                                                                409))
-                                                                                                        : detail(
-                                                                                                                projectId,
-                                                                                                                row
-                                                                                                                        .spaceId()))
-                                                                                .flatMap(
-                                                                                        current -> {
-                                                                                            if (current
-                                                                                                    .getCompleted())
-                                                                                                return Mono
-                                                                                                        .error(
-                                                                                                                error(
-                                                                                                                        "house_already_completed",
-                                                                                                                        409));
-                                                                                            if (!projectId
-                                                                                                    .equals(
-                                                                                                            current
-                                                                                                                    .getProjectId()))
-                                                                                                return Mono
-                                                                                                        .error(
-                                                                                                                error(
-                                                                                                                        "house_project_conflict",
-                                                                                                                        409));
-                                                                                            var
-                                                                                                    input =
-                                                                                                            new HouseWrite(
-                                                                                                                    current
-                                                                                                                            .getVersion(),
-                                                                                                                    row
-                                                                                                                            .houseType(),
-                                                                                                                    row
-                                                                                                                            .houseState(),
-                                                                                                                    row
-                                                                                                                            .billingArea(),
-                                                                                                                    row
-                                                                                                                            .buildingArea(),
-                                                                                                                    row
-                                                                                                                            .insideArea(),
-                                                                                                                    row
-                                                                                                                            .deliveryDate(),
-                                                                                                                    row
-                                                                                                                            .remark(),
-                                                                                                                    row
-                                                                                                                            .spaceId());
-                                                                                            return dictionaries
-                                                                                                    .validateSelection(
-                                                                                                            "house-type",
-                                                                                                            input
-                                                                                                                    .houseType(),
-                                                                                                            null)
-                                                                                                    .then(
-                                                                                                            dictionaries
-                                                                                                                    .validateSelection(
-                                                                                                                            "house-state",
-                                                                                                                            input
-                                                                                                                                    .houseState(),
-                                                                                                                            null))
-                                                                                                    .thenReturn(
-                                                                                                            input);
-                                                                                        });
-                                                                    })))
-                            .collectList()
-                            .flatMapMany(
-                                    prepared ->
-                                            Flux.range(0, prepared.size())
-                                                    .concatMap(
-                                                            index ->
-                                                                    ImportValidation.at(
-                                                                            index + 2,
-                                                                            () ->
-                                                                                    save(
-                                                                                            projectId,
-                                                                                            prepared.get(
-                                                                                                            index)
-                                                                                                    .spaceId(),
-                                                                                            prepared
-                                                                                                    .get(
-                                                                                                            index)))))
-                            .then(Mono.just(new ImportResult(rows.size())));
-                });
+        return Mono.defer(() -> {
+            var ids = new HashSet<String>();
+            return scope.lock(projectId)
+                    .thenMany(Flux.range(0, rows.size())
+                            .concatMap(i -> ImportValidation.at(i + 2,
+                                    () -> prepareImport(projectId, rows.get(i), ids))))
+                    .collectList()
+                    .flatMapMany(prepared -> Flux.range(0, prepared.size())
+                            .concatMap(i -> ImportValidation.at(i + 2,
+                                    () -> save(projectId, prepared.get(i).spaceId(), prepared.get(i)))))
+                    .then(Mono.just(new ImportResult(rows.size())));
+        });
     }
 
     private static void setNullable(
@@ -427,8 +375,6 @@ public class PropertyHouseService {
         area(input.buildingArea(), false);
         area(input.insideArea(), false);
         if (input.remark() != null && input.remark().length() > 2000)
-            throw error("invalid_field", 400);
-        if (input.deliveryDate() != null && input.deliveryDate() < 0)
             throw error("invalid_field", 400);
     }
 
@@ -450,6 +396,8 @@ public class PropertyHouseService {
         if (completed) BeanUtils.copyProperties(entity, view);
         view.setId(node.getId());
         view.setSpaceId(node.getId());
+        view.setRoom(isRoom(node));
+        view.setSpaceKind(node.getSpaceKind());
         view.setProjectId(projectId);
         view.setName(node.getName());
         view.setFullName(node.getFullName());
@@ -470,6 +418,8 @@ public class PropertyHouseService {
         private java.util.List<PropertySpaceEntity.SpaceSegment> spaceSegments =
                 java.util.List.of();
         private Boolean completed;
+        private boolean room;
+        private String spaceKind;
     }
 
     public record HouseWrite(
@@ -481,7 +431,16 @@ public class PropertyHouseService {
             BigDecimal insideArea,
             Long deliveryDate,
             String remark,
-            String spaceId) {}
+            String spaceId,
+            String parkingNature,
+            String commonUse) {
+        public HouseWrite(Long version, String houseType, String houseState, BigDecimal billingArea,
+                          BigDecimal buildingArea, BigDecimal insideArea, Long deliveryDate,
+                          String remark, String spaceId) {
+            this(version, houseType, houseState, billingArea, buildingArea, insideArea, deliveryDate,
+                    remark, spaceId, null, null);
+        }
+    }
 
     public record ImportResult(int count) {}
 }

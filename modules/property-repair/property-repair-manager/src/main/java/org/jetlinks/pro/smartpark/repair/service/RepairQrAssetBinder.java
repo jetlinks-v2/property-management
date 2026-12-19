@@ -1,5 +1,6 @@
 package org.jetlinks.pro.smartpark.repair.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.AllArgsConstructor;
 import org.jetlinks.pro.assets.AssetBindManager;
 import org.jetlinks.pro.assets.AssetBindRequest;
@@ -16,10 +17,13 @@ public class RepairQrAssetBinder {
         return bind(assetType,assetId,grant.context(),grant.project.getId());
     }
     Mono<Void> bind(String assetType,String assetId,RepairContext ctx,String organizationId) {
-        return bindings.bindAssets(Flux.just(
-            request("tenant",ctx.tenantId(),assetType,assetId),
+        var targets = Flux.just(
             request("business_application",ctx.applicationId(),assetType,assetId),
-            request("org",organizationId,assetType,assetId)));
+            request("org",organizationId,assetType,assetId));
+        if (!PropertyPartition.local(ctx.tenantId())) {
+            targets = targets.startWith(request("tenant",ctx.tenantId(),assetType,assetId));
+        }
+        return bindings.bindAssets(targets);
     }
     private AssetBindRequest request(String type,String target,String assetType,String id) {
         return new AssetBindRequest(type,target,assetType,List.of(id),List.of(),true,null);

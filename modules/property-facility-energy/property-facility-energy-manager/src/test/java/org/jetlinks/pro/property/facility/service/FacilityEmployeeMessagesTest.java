@@ -26,6 +26,10 @@ class FacilityEmployeeMessagesTest {
   final FacilityEmployeeMessages service = new FacilityEmployeeMessages(store, directory, execution, records, faults, mock(TaskStore.class), policies, mail);
   final FaultEntity fault = new FaultEntity();
   @BeforeEach void setup() {
+    when(directory.projectEmployee(any(),anyString())).thenAnswer(call -> {
+      String id = call.getArgument(1);
+      return Mono.just(new PropertyEmployeeInfo(id, id, null, List.of("project"), id, List.of("login-" + id)));
+    });
     doCallRealMethod().when(store).insertMessage(any(),any());
     when(mail.deliver(any())).thenReturn(Mono.empty());
     when(policies.enabled(any(), anyString())).thenReturn(Mono.just(true));
@@ -35,7 +39,7 @@ class FacilityEmployeeMessagesTest {
     when(store.insert(any(NotificationEntity.class))).thenReturn(Mono.just(1));
   }
   @Test void revokedRecipientProducesVisibleFailureWithoutRollingBackBusinessAction() {
-    when(execution.asUser(eq(fault), eq("reviewer"), any())).thenReturn(Mono.error(new AccessDenyException()));
+    when(execution.asUser(eq(fault), eq("login-reviewer"), any())).thenReturn(Mono.error(new AccessDenyException()));
     StepVerifier.create(service.fault(fault, "resolve")).verifyComplete();
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
     assertEquals("failed", captured.getValue().getState()); assertEquals("recipient_permission_denied", captured.getValue().getFailureReason());
@@ -51,41 +55,43 @@ class FacilityEmployeeMessagesTest {
   }
   @Test @SuppressWarnings("unchecked") void missingBusinessPermissionCannotFallThroughAnEmptyPublisher() {
     var auth = mock(Authentication.class); when(auth.hasPermission(anyString(), anyString())).thenReturn(false);
-    when(execution.asUser(eq(fault), eq("worker"), any())).thenAnswer(call -> {
-      Supplier<Mono<Boolean>> work = call.getArgument(2); return Mono.defer(work).contextWrite(c -> c.put(Authentication.class, auth));
+    when(execution.asUser(eq(fault), eq("login-worker"), any())).thenAnswer(call -> {
+      Supplier<Mono<String>> work = call.getArgument(2); return Mono.defer(work).contextWrite(c -> c.put(Authentication.class, auth));
     });
     StepVerifier.create(service.fault(fault, "reject")).verifyComplete();
-    verifyNoInteractions(directory, records);
+    verifyNoInteractions(records);
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
     assertEquals("failed", captured.getValue().getState());
   }
   @Test @SuppressWarnings("unchecked") void acceptanceRequiresReviewPermissionAndCurrentProjectMembership() {
     var auth = mock(Authentication.class); when(auth.hasPermission(anyString(), anyString())).thenReturn(true);
-    when(execution.asUser(eq(fault), eq("reviewer"), any())).thenAnswer(call -> {
-      Supplier<Mono<Boolean>> work = call.getArgument(2); return Mono.defer(work).contextWrite(c -> c.put(Authentication.class, auth));
+    when(execution.asUser(eq(fault), eq("login-reviewer"), any())).thenAnswer(call -> {
+      Supplier<Mono<String>> work = call.getArgument(2); return Mono.defer(work).contextWrite(c -> c.put(Authentication.class, auth));
     });
-    when(directory.projectEmployee("project", "reviewer")).thenReturn(Mono.just(new PropertyEmployeeInfo("reviewer", "杜甫", null, List.of("project"))));
+    var person = mock(org.hswebframework.web.authorization.Dimension.class);
+    when(person.getId()).thenReturn("reviewer");
+    when(auth.getDimensions("person")).thenReturn(List.of(person));
     when(records.read(eq(faults), eq("fault"), any(), any())).thenReturn(Mono.just(fault));
     StepVerifier.create(service.fault(fault, "resolve")).verifyComplete();
-    verify(auth).hasPermission("facility-fault", "review"); verify(directory).projectEmployee("project", "reviewer");
+    verify(auth).hasPermission("facility-fault", "review"); verify(directory, times(2)).projectEmployee("project", "reviewer");
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
     assertEquals("generated", captured.getValue().getState()); assertEquals("维修待验收", captured.getValue().getTitle());
   }
   @Test void closingAnAssignedFaultNotifiesTheWorkerInsteadOfOnlyTheReviewer() {
     fault.setState("cancelled");
-    when(execution.asUser(eq(fault), anyString(), any())).thenReturn(Mono.just(true));
+    when(execution.asUser(eq(fault), anyString(), any())).thenAnswer(call -> Mono.just(call.<String>getArgument(1)));
     StepVerifier.create(service.fault(fault, "close")).verifyComplete();
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
-    assertEquals("worker", captured.getValue().getUserId());
+    assertEquals("login-worker", captured.getValue().getUserId());
     assertEquals("fault:closed", captured.getValue().getMessageType());
     assertEquals("generated", captured.getValue().getState());
   }
   @Test void closingAnUnassignedFaultNotifiesItsReviewer() {
     fault.setAssigneeId(null); fault.setState("cancelled");
-    when(execution.asUser(eq(fault), eq("reviewer"), any())).thenReturn(Mono.just(true));
+    when(execution.asUser(eq(fault), eq("login-reviewer"), any())).thenAnswer(call -> Mono.just(call.<String>getArgument(1)));
     StepVerifier.create(service.fault(fault, "close")).verifyComplete();
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
-    assertEquals("reviewer", captured.getValue().getUserId());
+    assertEquals("login-reviewer", captured.getValue().getUserId());
   }
 
   DeviceEntity device() {
@@ -98,10 +104,10 @@ class FacilityEmployeeMessagesTest {
   }
   @Test void deviceOwnerOnlyIsNotifiedWithoutEnumeratingTheProject() {
     var device = device(); device.setResponsibleUserId("worker");
-    when(execution.asUser(any(), eq("worker"), any())).thenReturn(Mono.just(true));
+    when(execution.asUser(any(), eq("login-worker"), any())).thenAnswer(call -> Mono.just(call.<String>getArgument(1)));
     StepVerifier.create(service.platformAlert(alert(), device)).verifyComplete();
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store).insert(captured.capture());
-    assertEquals("worker", captured.getValue().getUserId()); verify(directory, never()).projectEmployees(anyString());
+    assertEquals("login-worker", captured.getValue().getUserId()); verify(directory, never()).projectEmployees(anyString());
   }
   @Test void noOwnerBroadcastsOncePerCurrentProjectMemberAndKeepsDeniedAudit() {
     when(directory.projectEmployees("project")).thenReturn(Flux.just(
@@ -109,8 +115,8 @@ class FacilityEmployeeMessagesTest {
       new PropertyEmployeeInfo("manager", "项目主管", null, List.of("project")),
       new PropertyEmployeeInfo("worker", "李秀辉", null, List.of("project")),
       new PropertyEmployeeInfo("revoked", "已撤权成员", null, List.of("project"))));
-    when(execution.asUser(any(), anyString(), any())).thenAnswer(call -> "revoked".equals(call.getArgument(1))
-      ? Mono.error(new AccessDenyException()) : Mono.just(true));
+    when(execution.asUser(any(), anyString(), any())).thenAnswer(call -> "login-revoked".equals(call.getArgument(1))
+      ? Mono.error(new AccessDenyException()) : Mono.just(call.<String>getArgument(1)));
     StepVerifier.create(service.platformAlert(alert(), device())).verifyComplete();
     var captured = ArgumentCaptor.forClass(NotificationEntity.class); verify(store, times(3)).insert(captured.capture());
     assertEquals(2, captured.getAllValues().stream().filter(row -> "generated".equals(row.getState())).count());
@@ -119,14 +125,14 @@ class FacilityEmployeeMessagesTest {
   }
   @Test void invalidOwnerFallsBackToProjectButDatabaseFailureDoesNotTriggerBroadcast() {
     var device = device(); device.setResponsibleUserId("revoked");
-    when(execution.asUser(any(), eq("revoked"), any())).thenReturn(Mono.error(new AccessDenyException()));
+    when(execution.asUser(any(), eq("login-revoked"), any())).thenReturn(Mono.error(new AccessDenyException()));
     when(directory.projectEmployees("project")).thenReturn(Flux.just(new PropertyEmployeeInfo("manager", "项目主管", null, List.of("project"))));
-    when(execution.asUser(any(), eq("manager"), any())).thenReturn(Mono.just(true));
+    when(execution.asUser(any(), eq("login-manager"), any())).thenAnswer(call -> Mono.just(call.<String>getArgument(1)));
     StepVerifier.create(service.platformAlert(alert(), device)).verifyComplete();
     verify(store, times(2)).insert(any(NotificationEntity.class));
-    reset(directory); when(store.insert(any(NotificationEntity.class))).thenReturn(Mono.error(new IllegalStateException("database unavailable")));
+    clearInvocations(directory); when(store.insert(any(NotificationEntity.class))).thenReturn(Mono.error(new IllegalStateException("database unavailable")));
     StepVerifier.create(service.platformAlert(alert(), device)).expectError(IllegalStateException.class).verify();
-    verifyNoInteractions(directory);
+    verify(directory, never()).projectEmployees(anyString());
   }
   @Test void disabledPolicyDoesNotCreateOrSendAlertMessages() {
     when(policies.enabled(any(), eq("alert"))).thenReturn(Mono.just(false));

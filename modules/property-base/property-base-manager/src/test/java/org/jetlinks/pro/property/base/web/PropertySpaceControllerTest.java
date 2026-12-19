@@ -21,28 +21,4 @@ class PropertySpaceControllerTest {
             assertFalse(resources.hasPermission(new TestAuthentication("operator").addPermission("property-space", "save")));
         }
     }
-
-    @Test
-    void batchBindingRequiresSpaceSaveAndValidRootVersions() throws Exception {
-        var method = PropertySpaceController.class.getMethod(
-                "bindAll", PropertySpaceController.BatchBindingUpdate.class);
-        var definition = DefaultBasicAuthorizeDefinition.from(PropertySpaceController.class, method);
-        assertTrue(definition.getResources().hasPermission(new TestAuthentication("operator")
-                .addPermission("property-space", "save")));
-        assertFalse(definition.getResources().hasPermission(new TestAuthentication("viewer")
-                .addPermission("property-space", "query")));
-
-        try (var factory = Validation.buildDefaultValidatorFactory()) {
-            var validator = factory.getValidator();
-            var valid = new PropertySpaceController.BatchBindingUpdate("org", List.of(
-                    new PropertySpaceController.BindingItem("root-a", 0L)));
-            assertTrue(validator.validate(valid).isEmpty());
-            assertFalse(validator.validate(new PropertySpaceController.BatchBindingUpdate("org", List.of(
-                    new PropertySpaceController.BindingItem("root-a", 0L),
-                    new PropertySpaceController.BindingItem("root-b", 4L)))).isEmpty());
-            assertFalse(validator.validate(new PropertySpaceController.BatchBindingUpdate("org", List.of())).isEmpty());
-            assertFalse(validator.validate(new PropertySpaceController.BatchBindingUpdate("org", List.of(
-                    new PropertySpaceController.BindingItem("root-a", -1L)))).isEmpty());
-        }
-    }
 }

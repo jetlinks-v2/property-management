@@ -100,7 +100,7 @@ class CustomerPersistenceTest {
         binding.setVersion(0L);
         bindings.insert(binding).block(WAIT);
         for (String id : List.of("root", "one", "two")) {
-            var node = new PropertySpaceEntity();
+            var node = new PropertySpaceEntity(); node.setSpaceKind("root".equals(id) ? ArchiveScope.COMMUNITY : "space-room");
             node.setId(id);
             node.setName(id);
             node.setRootId("root");
@@ -129,7 +129,6 @@ class CustomerPersistenceTest {
             user.setName("来源姓名");
             user.setAccountType("user");
             user.setStatus((byte) 1);
-            user.setOwner(true);
             users.insert(user).block(WAIT);
         }
         dictionary
@@ -161,27 +160,24 @@ class CustomerPersistenceTest {
     }
 
     @Test
-    void nonLeafCustomerAssociationRequiresCompletedSpaceAndPreservesLeafFact() {
+    void communityCannotBeArchivedOrBoundAsARoom() {
         StepVerifier.create(service.create("root", person("alice", "root")).contextWrite(all()))
                 .expectErrorMatches(error -> error instanceof BusinessException e
                         && e.getMessage().equals("error.property_archive_house_incomplete"))
                 .verify(WAIT);
         assertEquals(0, customers.createQuery().count().block(WAIT));
-        for (var entry : Map.of("house-type", "residential", "house-state", "delivered").entrySet()) {
-            dictionary.createType(new PropertyDictionaryService.TypeRequest(
-                    entry.getKey(), entry.getKey(), true, null)).contextWrite(all()).block(WAIT);
-            dictionary.createItem(entry.getKey(), new PropertyDictionaryService.ItemRequest(
-                    entry.getValue(), entry.getValue(), true, null, null)).contextWrite(all()).block(WAIT);
-        }
-        houseService.save("root", "root", new PropertyHouseService.HouseWrite(
+        StepVerifier.create(houseService.save("root", "root", new PropertyHouseService.HouseWrite(
                 0L, "residential", "delivered", BigDecimal.TEN, null, null, null, null, "root"))
-                .contextWrite(all()).block(WAIT);
-        var customer = service.create("root", person("alice", "root")).contextWrite(all()).block(WAIT);
-        assertEquals("root", customer.getRelationships().get(0).getSpaceId());
+                .contextWrite(all()))
+                .expectErrorMatches(error -> error instanceof BusinessException e
+                        && e.getMessage().equals("error.property_archive_unsupported_space"))
+                .verify(WAIT);
         assertFalse(spaces.findById("root").block(WAIT).getLeaf());
-        var another = service.create("root", person("bob", "one")).contextWrite(all()).block(WAIT);
-        service.link("root", another.getId(), link("root")).contextWrite(all()).block(WAIT);
-        assertEquals(2, relationships.createQuery().where("spaceId", "root").count().block(WAIT));
+        var customer = service.create("root", person("alice", "one")).contextWrite(all()).block(WAIT);
+        assertEquals("one", customer.getRelationships().get(0).getSpaceId());
+        StepVerifier.create(service.link("root", customer.getId(), link("root")).contextWrite(all()))
+                .expectError(BusinessException.class).verify(WAIT);
+        assertEquals(0, relationships.createQuery().where("spaceId", "root").count().block(WAIT));
     }
 
     @Test
@@ -469,7 +465,7 @@ class CustomerPersistenceTest {
                 .expectErrorMatches(CustomerPersistenceTest::conflict)
                 .verify();
         assertFalse(relationships.findById(record.getId()).block(WAIT).getDeleted());
-        users.createUpdate().set("owner", false).where("id", "bob").execute().block(WAIT);
+        users.createUpdate().set("status", (byte) 0).where("id", "bob").execute().block(WAIT);
         StepVerifier.create(service.create("root", person("bob", "two")).contextWrite(all()))
                 .expectError()
                 .verify();
@@ -546,16 +542,21 @@ class CustomerPersistenceTest {
         when(holder.filter(any(Flux.class), any(), any(Function.class), any()))
                 .thenAnswer(
                         call -> {
+                            if ("organization".equals(call.<org.jetlinks.pro.assets.AssetType>getArgument(1).getId())) {
+                                return ((Flux<PlatformOrganization>) call.getArgument(0))
+                                        .filter(row -> "project".equals(row.getId()));
+                            }
                             Function<Object, String> id = call.getArgument(2);
                             return ((Flux<Object>) call.getArgument(0))
-                                    .filter(row -> allowedSpaces.contains(id.apply(row)));
+                                    .filter(row -> "root".equals(id.apply(row)) || allowedSpaces.contains(id.apply(row)));
                         });
         var user = new SimpleUser();
         user.setId("tester");
         user.setUsername("测试人员");
         var auth = new SimpleAuthentication();
         auth.setUser(user);
-        return Context.of(AssetsHolder.class, holder, Authentication.class, auth);
+        return Context.of(AssetsHolder.class, holder, Authentication.class, auth)
+                .putAll(org.jetlinks.pro.tenant.holder.TenantHolder.makeCurrent("tenant-a").readOnly());
     }
 
     @Import({

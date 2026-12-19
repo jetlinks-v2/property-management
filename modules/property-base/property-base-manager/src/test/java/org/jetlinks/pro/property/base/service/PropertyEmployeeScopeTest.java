@@ -1,45 +1,73 @@
 package org.jetlinks.pro.property.base.service;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
-import org.hswebframework.web.api.crud.entity.QueryParamEntity;
-import org.hswebframework.web.authorization.exception.AccessDenyException;
-import org.jetlinks.pro.property.base.command.PropertyEmployeeCommandSupport;
-import org.jetlinks.pro.property.base.command.QueryPropertyEmployeePageCommand;
-import org.jetlinks.pro.property.base.entity.PropertyUserEntity;
-import org.jetlinks.pro.property.base.entity.PropertyUserOrganizationEntity;
+import java.util.List;
+import java.util.Set;
+import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.Dimension;
+import org.hswebframework.web.authorization.simple.SimpleUser;
+import org.jetlinks.pro.property.base.command.*;
+import org.jetlinks.pro.property.base.user.PropertyEmployeeInfo;
 import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.test.StepVerifier;
 
 class PropertyEmployeeScopeTest {
-    private boolean hasEmployee(java.util.List<org.hswebframework.ezorm.core.param.Term> terms) {
-        return terms.stream().anyMatch(term -> "employee".equals(term.getColumn()) || hasEmployee(term.getTerms()));
+    private static SaasPersonSource.Reference ref(String id) {
+        var r = new SaasPersonSource.Reference();
+        r.setId(id);
+        return r;
     }
+
     @Test
-    @SuppressWarnings("unchecked")
-    void directoryDenialPropagatesBeforeAnyEmployeeOrOrganizationRead() {
-        ReactiveRepository<PropertyUserEntity, String> users = mock(ReactiveRepository.class);
-        ReactiveRepository<PropertyUserOrganizationEntity, String> orgs = mock(ReactiveRepository.class);
-        var scope = mock(PropertyUserScope.class);
-        when(scope.query(any())).thenAnswer(call -> {
-            QueryParamEntity query = call.getArgument(0);
-            assertTrue(query.isPaging());
-            assertEquals(200, query.getPageSize());
-            assertTrue(hasEmployee(query.getTerms()));
-            return Mono.error(new AccessDenyException.NoStackTrace());
-        });
-        var command = new QueryPropertyEmployeePageCommand();
-        var input = new QueryParamEntity();
-        input.setPageSize(1000);
-        command.setQuery(input);
-        StepVerifier.create(new PropertyEmployeeCommandSupport(users, orgs, scope, mock(ArchiveScope.class)).query(command))
-                .expectError(AccessDenyException.class).verify();
-        verify(scope).query(any());
-        verifyNoInteractions(users, orgs);
-        assertEquals(1000, input.getPageSize());
+    void onlyActiveInternalPeopleInDirectOrganizationsWithEnabledAccounts() {
+        var row = new SaasPersonSource.Detail();
+        row.setId("p");
+        row.setDeparted(false);
+        row.setOrganizations(List.of(ref("org"), ref("org"), ref("other")));
+        row.setTypes(List.of(ref("builtin:employee")));
+        var account = new SaasPersonSource.Account();
+        account.setId("u");
+        account.setStatus((byte) 1);
+        row.setAccounts(List.of(account));
+        var orgs = Set.of("org");
+        var result = SaasPersonSource.employee(row, orgs).orElseThrow();
+        assertEquals("p", result.id());
+        assertEquals(List.of("u"), result.userIds());
+        assertEquals(List.of("org"), result.organizationIds());
+        assertTrue(SaasPersonSource.employee(row, Set.of("parent")).isEmpty());
+        account.setStatus((byte) 0);
+        assertTrue(SaasPersonSource.employee(row, orgs).isEmpty());
+        account.setStatus((byte) 1);
+        row.setDeparted(true);
+        assertTrue(SaasPersonSource.employee(row, orgs).isEmpty());
+        row.setDeparted(false);
+        row.setTypes(List.of(ref("external")));
+        assertTrue(SaasPersonSource.employee(row, orgs).isEmpty());
+    }
+
+    @Test
+    void currentRequiresExactPersonAndLinkedLogin() {
+        var source = mock(SaasPersonSource.class);
+        var scope = mock(ArchiveScope.class);
+        var auth = mock(Authentication.class);
+        var user = new SimpleUser();
+        user.setId("login");
+        when(auth.getUser()).thenReturn(user);
+        var person = mock(Dimension.class);
+        when(person.getId()).thenReturn("p");
+        when(auth.getDimensions("person")).thenReturn(List.of(person));
+        when(scope.authenticated()).thenReturn(Mono.just(auth));
+        when(scope.employeeOrganizations("root")).thenReturn(Mono.just(Set.of("org")));
+        var staff = new PropertyEmployeeInfo("p","staff",null,List.of("org"),"name",List.of("login"));
+        when(source.employees(Set.of("org"),List.of("p"))).thenReturn(Flux.just(staff,staff));
+        var command = new GetCurrentPropertyEmployeeCommand();
+        command.setProjectId("root");
+        var employees = new PropertyEmployeeCommandSupport(source, scope);
+        assertEquals("p", employees.current(command).block().id());
+        user.setId("another");
+        assertTrue(employees.current(command).blockOptional().isEmpty());
     }
 }

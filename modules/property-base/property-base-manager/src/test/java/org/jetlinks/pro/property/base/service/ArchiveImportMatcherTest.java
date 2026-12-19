@@ -93,7 +93,6 @@ class ArchiveImportMatcherTest {
         u.setId(id);
         u.setName(name);
         u.setTelephone(phone);
-        u.setOwner(true);
         u.setStatus((byte) 1);
         u.setDeleted(false);
         return u;

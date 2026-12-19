@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.base.message;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import io.swagger.v3.oas.annotations.Operation;
 import lombok.RequiredArgsConstructor;
 import org.hswebframework.web.authorization.annotation.Authorize;
@@ -7,7 +8,6 @@ import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.jetlinks.pro.property.base.command.PropertyOwnerHouseCommandSupport;
 import org.jetlinks.pro.property.base.command.QueryCurrentPropertyHousesCommand;
 import org.jetlinks.pro.property.base.message.MessageModels.Banner;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -53,7 +53,7 @@ public class OwnerBannerController {
                 .switchIfEmpty(
                         Mono.error(
                                 new AccessDenyException()))
-                .then(TenantHolder.currentId())
+                .then(PropertyPartition.current())
                 .switchIfEmpty(
                         Mono.error(
                                 new AccessDenyException()))

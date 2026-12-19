@@ -39,7 +39,7 @@ class ArchiveExcelControllerTest {
 
     @BeforeEach
     void fixtures() {
-        when(scope.archiveName("project", CrudAssetPermission.save)).thenReturn(Mono.just("5G园区"));
+        when(scope.archiveName("project", CrudAssetPermission.read)).thenReturn(Mono.just("5G园区"));
         when(dictionary.items(anyString())).thenReturn(Mono.just(List.of()));
         when(dictionary.items("house-type"))
                 .thenReturn(Mono.just(List.of(item("house-type", "住宅", "residential"))));
@@ -56,12 +56,13 @@ class ArchiveExcelControllerTest {
     }
 
     @Test
-    void templateIsBackendXlsxWithProjectSpaceReferenceEvenWhenCompleted() throws Exception {
+    void templateHasThreeVisibleSheetsWithRequiredHeadersAndExamples() throws Exception {
         var house = new PropertyHouseService.HouseView();
+        house.setRoom(true);
         house.setSpaceId("00101");
         house.setName("101");
         house.setFullName("园区/1栋/101");
-        house.setCompleted(true);
+        house.setCompleted(false);
         when(houses.export(eq("project"), isNull(), any())).thenReturn(Mono.just(List.of(house)));
         byte[] bytes =
                 client.get()
@@ -80,33 +81,24 @@ class ArchiveExcelControllerTest {
         try (var workbook =
                 org.apache.poi.ss.usermodel.WorkbookFactory.create(
                         new ByteArrayInputStream(bytes))) {
-            assertEquals("导入数据", workbook.getSheetName(0));
-            assertEquals(0, workbook.getSheetAt(0).getLastRowNum());
-            var validations = workbook.getSheetAt(0).getDataValidations();
-            assertTrue(validations.stream().noneMatch(v -> v.getRegions()
-                    .getCellRangeAddresses()[0].getFirstColumn() == 0));
-            // 房屋路径手填，房屋类型/房态仍使用字典下拉。
-            assertTrue(validations.stream().anyMatch(v -> v.getRegions()
-                    .getCellRangeAddresses()[0].getFirstColumn() == 1));
-            assertTrue(validations.stream().anyMatch(v -> v.getRegions()
-                    .getCellRangeAddresses()[0].getFirstColumn() == 2));
-            assertEquals(2, workbook.getSheet("房屋参考").getRow(0).getLastCellNum());
-            assertEquals(1, workbook.getSheet("填写示例").getLastRowNum());
-            for (var sheet : List.of(workbook.getSheetAt(0), workbook.getSheet("填写示例"))) {
-                for (int column = 0; column < 8; column++) {
-                    var font =
-                            workbook.getFontAt(
-                                    sheet.getRow(0).getCell(column).getCellStyle().getFontIndex());
-                    assertEquals(
-                            column < 4
-                                    ? org.apache.poi.ss.usermodel.IndexedColors.RED.getIndex()
-                                    : org.apache.poi.ss.usermodel.IndexedColors.BLACK.getIndex(),
-                            font.getColor());
+            var names = List.of("房间", "公区", "车位");
+            for (int i = 0; i < names.size(); i++) {
+                var sheet = workbook.getSheetAt(i);
+                assertEquals(names.get(i), sheet.getSheetName());
+                assertEquals(1, sheet.getLastRowNum());
+                assertTrue(sheet.getRow(1).getCell(0).getStringCellValue().contains("示例"));
+                assertEquals(i == 0 ? 7 : 4, sheet.getRow(0).getLastCellNum());
+                assertEquals(i == 0 ? 3 : 1, sheet.getDataValidations().size());
+                assertTrue(sheet.getDataValidations().stream().anyMatch(v ->
+                        v.getRegions().getCellRangeAddresses()[0].getFirstColumn() == 0));
+                for (var cell : sheet.getRow(0)) {
+                    var font = workbook.getFontAt(cell.getCellStyle().getFontIndex());
+                    assertEquals(cell.getColumnIndex() < (i == 0 ? 4 : 3)
+                            ? org.apache.poi.ss.usermodel.IndexedColors.RED.getIndex()
+                            : org.apache.poi.ss.usermodel.IndexedColors.BLACK.getIndex(), font.getColor());
                 }
             }
-            assertEquals(
-                    "园区/1栋/101",
-                    workbook.getSheet("房屋参考").getRow(1).getCell(0).getStringCellValue());
+            for (int i = 3; i < workbook.getNumberOfSheets(); i++) assertTrue(workbook.isSheetVeryHidden(i));
         }
     }
 
@@ -120,7 +112,7 @@ class ArchiveExcelControllerTest {
         house.setHouseState("occupied");
         house.setBillingArea(new BigDecimal("123.45"));
         house.setCompleted(true);
-        when(houses.export(eq("project"), eq("building"), any()))
+        when(houses.exportArchive(eq("project"), eq("building"), any()))
                 .thenReturn(Mono.just(List.of(house)));
         byte[] bytes =
                 client.post()
@@ -146,7 +138,7 @@ class ArchiveExcelControllerTest {
                         formatter.formatCellValue(sheet.getRow(1).getCell(cell.getColumnIndex())));
             }
             assertEquals(List.of("完整房屋路径（只读）", "房屋类型", "房态", "计费面积（㎡）",
-                            "建筑面积（㎡）", "套内面积（㎡）", "交房日期", "备注", "房屋资料状态"),
+                            "建筑面积（㎡）", "套内面积（㎡）", "备注", "车位性质", "公区用途", "房屋资料状态"),
                     new ArrayList<>(values.keySet()));
             assertEquals("园区/1栋/101", values.get("完整房屋路径（只读）"));
             assertEquals("住宅", values.get("房屋类型"));
@@ -161,12 +153,21 @@ class ArchiveExcelControllerTest {
         var house = new PropertyHouseService.HouseView();
         house.setSpaceId("00101");
         house.setFullName("园区/1栋/101");
-        when(houses.export(eq("project"), isNull(), any())).thenReturn(Mono.just(List.of(house)));
+        house.setRoom(true);
+        var common = new PropertyHouseService.HouseView();
+        common.setSpaceId("garden");
+        common.setFullName("园区/草坪");
+        common.setSpaceKind("space-site");
+        var parking = new PropertyHouseService.HouseView();
+        parking.setSpaceId("park");
+        parking.setFullName("园区/A001");
+        parking.setSpaceKind("space-parking-space");
+        when(houses.export(eq("project"), isNull(), any())).thenReturn(Mono.just(List.of(house, common, parking)));
         var document =
                 new ArchiveExcel.Document(
                         "房屋.xlsx",
                         new ArchiveExcel.SheetData(
-                                "导入数据",
+                                "房间",
                                 org.jetlinks.pro.property.base.excel.ArchiveImportSchema.columns(
                                         "house"),
                                 List.of(
@@ -179,7 +180,13 @@ class ArchiveExcelControllerTest {
                                                 "自住",
                                                 "billingArea",
                                                 new BigDecimal("123.45")))),
-                        List.of());
+                        List.of(
+                                new ArchiveExcel.SheetData("公区",
+                                        org.jetlinks.pro.property.base.excel.ArchiveImportSchema.columns("公区"),
+                                        List.of(Map.of("spacePath", "园区/草坪", "commonUse", "绿化", "billingArea", "30"))),
+                                new ArchiveExcel.SheetData("车位",
+                                        org.jetlinks.pro.property.base.excel.ArchiveImportSchema.columns("车位"),
+                                        List.of(Map.of("spacePath", "园区/A001", "parkingNature", "产权", "billingArea", "15")))));
         var buffer =
                 org.springframework.core.io.buffer.DataBufferUtils.join(
                                 ArchiveExcel.write(document))
@@ -202,7 +209,11 @@ class ArchiveExcelControllerTest {
                             assertEquals(
                                     0,
                                     new BigDecimal("123.45").compareTo(rows.get(0).billingArea()));
-                            return Mono.just(new PropertyHouseService.ImportResult(1));
+                            assertEquals("garden", rows.get(1).spaceId());
+                            assertEquals("绿化", rows.get(1).commonUse());
+                            assertEquals("park", rows.get(2).spaceId());
+                            assertEquals("产权", rows.get(2).parkingNature());
+                            return Mono.just(new PropertyHouseService.ImportResult(3));
                         });
         client.post()
                 .uri("/property/house/_import?projectId=project")
@@ -213,7 +224,7 @@ class ArchiveExcelControllerTest {
                 .isOk()
                 .expectBody()
                 .jsonPath("$.count")
-                .isEqualTo(1);
+                .isEqualTo(3);
         verify(houses).importRows(eq("project"), anyList());
         client.post()
                 .uri("/property/house/_import?projectId=project")

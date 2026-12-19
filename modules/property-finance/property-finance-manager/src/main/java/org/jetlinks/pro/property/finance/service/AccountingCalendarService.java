@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -16,7 +17,6 @@ import org.jetlinks.pro.property.finance.calculation.AccountingCalendarRules;
 import org.jetlinks.pro.property.finance.entity.AccountingCalendarOperationEntity;
 import org.jetlinks.pro.property.finance.entity.AccountingPeriodEntity;
 import org.jetlinks.pro.property.finance.entity.FinancialPeriodControlEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,7 +41,7 @@ public class AccountingCalendarService {
 
     public Mono<List<AccountingPeriodEntity>> year(String project, int year) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             validateYear(year);
@@ -51,7 +51,7 @@ public class AccountingCalendarService {
 
     public Mono<AccountingPeriodEntity> period(String project, String month) {
         return scope.project(project, CrudAssetPermission.read)
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(PropertyPartition.ledger())
                 .flatMap(
                         tenant -> {
                             if (month == null

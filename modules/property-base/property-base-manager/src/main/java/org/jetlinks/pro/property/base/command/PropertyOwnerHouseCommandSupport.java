@@ -1,12 +1,11 @@
 package org.jetlinks.pro.property.base.command;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import lombok.RequiredArgsConstructor;
 
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
-import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.annotation.Authorize;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.core.annotation.command.CommandHandler;
 import org.jetlinks.pro.annotation.command.CommandService;
 import org.jetlinks.pro.assets.AssetManager;
@@ -15,7 +14,6 @@ import org.jetlinks.pro.property.base.archive.*;
 import org.jetlinks.pro.property.base.entity.*;
 import org.jetlinks.pro.property.base.service.ArchiveScope;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 
 import reactor.core.publisher.Flux;
@@ -29,27 +27,17 @@ import java.util.*;
 @RequiredArgsConstructor
 @CommandService(id = QueryCurrentPropertyHousesCommand.SERVICE_ID, name = "物业本人房屋服务")
 public class PropertyOwnerHouseCommandSupport {
-    private final ReactiveRepository<PropertyUserEntity, String> users;
     private final ReactiveRepository<PropertyCustomerEntity, String> customers;
     private final ReactiveRepository<PropertyCustomerRelationshipEntity, String> relationships;
     private final ReactiveRepository<PropertyHouseEntity, String> houses;
     private final ReactiveRepository<PropertySpaceEntity, String> spaces;
-    private final ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
-    private final ReactiveRepository<PropertyOrganizationEntity, String> organizations;
+    private final org.jetlinks.pro.property.base.service.SaasProjectSource source;
     private final AssetManager assetManager;
 
     @CommandHandler(name = "查询本人有效房屋")
     public Mono<List<PropertyOwnerHouse>> current(QueryCurrentPropertyHousesCommand command) {
-        return Authentication.currentReactive()
-                .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new))
-                .flatMap(
-                        auth ->
-                                users.createQuery()
-                                        .where("id", auth.getUser().getId())
-                                        .and("deleted", false)
-                                        .and("status", 1)
-                                        .fetchOne()
-                                        .flatMap(user -> currentCustomers(user.getId(), command)))
+        return PropertyPartition.authenticated()
+                .flatMap(auth -> currentCustomers(auth.getUser().getId(), command))
                 .defaultIfEmpty(List.of());
     }
 
@@ -67,7 +55,7 @@ public class PropertyOwnerHouseCommandSupport {
                                 return Mono.error(ArchiveScope.error("too_many", 400));
                             if (rows.isEmpty()) return Mono.just(List.of());
                             var projectIds = rows.stream().map(PropertyCustomerEntity::getProjectId).distinct().toList();
-                            return TenantHolder.currentId()
+                            return PropertyPartition.current()
                                     .switchIfEmpty(Mono.error(new AccessDenyException()))
                                     .flatMap(tenant -> projects(projectIds, tenant))
                                     .flatMap(projects -> links(rows, projects, command));
@@ -75,27 +63,17 @@ public class PropertyOwnerHouseCommandSupport {
     }
 
     private Mono<Map<String, PropertySpaceEntity>> projects(List<String> ids, String tenant) {
-        return bindings.createQuery().in("id", ids).and("deleted", false)
-                .notNull("organizationId").fetch().collectList()
-                .flatMap(linked -> {
-                    if (linked.isEmpty()) return Mono.just(Map.of());
-                    var organizationIds = linked.stream()
-                            .map(PropertySpaceBindingEntity::getOrganizationId).distinct().toList();
-                    return new TenantAssetsHolder(List.of(tenant), assetManager)
-                            .filter(organizations.createQuery().in("id", organizationIds)
-                                            .and("deleted", false).fetch(),
-                                    ArchiveScope.ORGANIZATION, PropertyOrganizationEntity::getId,
-                                    false, CrudAssetPermission.read)
-                            .map(PropertyOrganizationEntity::getId)
-                            .collect(java.util.stream.Collectors.toSet())
-                            .flatMap(allowed -> {
-                                var roots = linked.stream().filter(row -> allowed.contains(row.getOrganizationId()))
-                                        .map(PropertySpaceBindingEntity::getId).toList();
-                                if (roots.isEmpty()) return Mono.just(Map.of());
-                                return spaces.createQuery().in("id", roots)
-                                        .isNull("parentId").and("deleted", false).fetch()
-                                        .collectMap(PropertySpaceEntity::getId);
-                            });
+        return (PropertyPartition.local(tenant) ? Flux.fromIterable(ids) : source.links(ids)
+                .filter(link -> ids.contains(link.spaceId()))
+                .as(links -> new TenantAssetsHolder(List.of(tenant), assetManager)
+                        .filter(links, ArchiveScope.ORGANIZATION,
+                        link -> link.organizationId(), false, CrudAssetPermission.read))
+                .map(link -> link.spaceId())).distinct().collectList()
+                .flatMap(roots -> {
+                    if (roots.isEmpty()) return Mono.just(Map.of());
+                    return spaces.createQuery().in("id", roots).isNull("parentId")
+                            .and("spaceKind", ArchiveScope.COMMUNITY).and("deleted", false).fetch()
+                            .collectMap(PropertySpaceEntity::getId);
                 });
     }
 

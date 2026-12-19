@@ -1,5 +1,7 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.tenant.holder.TenantHolder;
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 
 import com.alibaba.fastjson.JSON;
@@ -15,7 +17,6 @@ import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.core.trace.MonoTracer;
 import org.jetlinks.pro.property.finance.entity.FinancialPeriodControlEntity;
 import org.jetlinks.pro.property.finance.entity.HouseSettingEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.NoTransactionException;
 import org.springframework.transaction.reactive.TransactionSynchronizationManager;
@@ -42,8 +43,7 @@ public class FinancialPeriodGate {
                                 .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new)))
                 .flatMap(
                         auth ->
-                                TenantHolder.currentId()
-                                        .defaultIfEmpty("")
+                                PropertyPartition.ledger()
                                         .flatMap(tenant -> lock(project, tenant, auth)))
                 .as(MonoTracer.create("property.finance.period.lock"));
     }
@@ -52,7 +52,7 @@ public class FinancialPeriodGate {
     Mono<FinancialPeriodControlEntity> lockForBillingTask(
             HouseSettingEntity persistedSetting, Authentication actor) {
         return requireTransaction()
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(taskLedger())
                 .flatMap(
                         tenant -> {
                             if (!tenant.equals(persistedSetting.getTenantId()))
@@ -66,13 +66,23 @@ public class FinancialPeriodGate {
     Mono<FinancialPeriodControlEntity> lockForReceivableTask(
             org.jetlinks.pro.property.finance.entity.ReceivableEntity bill, Authentication actor) {
         return requireTransaction()
-                .then(TenantHolder.currentId().defaultIfEmpty(""))
+                .then(taskLedger())
                 .flatMap(
                         tenant -> {
                             if (bill.getTenantId() == null || !tenant.equals(bill.getTenantId()))
                                 return Mono.error(error("task_tenant_invalid", 409));
                             return lock(bill.getProjectId(), tenant, actor);
                         });
+    }
+
+    // 定时出账没有登录用户。仅限核对持久化归属的系统任务，交互入口始终校验应用。
+    static Mono<String> taskLedger() {
+        return TenantHolder.currentId()
+                .flatMap(id -> id.isBlank() || PropertyPartition.local(id)
+                        ? Mono.<String>error(error("task_tenant_invalid", 409)) : Mono.just(id))
+                .switchIfEmpty(Mono.deferContextual(ctx ->
+                        PropertyPartition.standalone() && !ctx.hasKey(Authentication.class)
+                                ? Mono.just("") : Mono.error(error("task_tenant_invalid", 409))));
     }
 
     private Mono<Void> requireTransaction() {

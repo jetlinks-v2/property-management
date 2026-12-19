@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import static org.jetlinks.pro.property.finance.service.FinanceScope.error;
 import com.alibaba.fastjson.JSON;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +24,6 @@ import org.jetlinks.pro.property.finance.payment.FinanceDocumentNumbers;
 import org.jetlinks.pro.property.finance.setting.SettingRules;
 import org.jetlinks.pro.property.finance.sharedcharge.SharedChargeMode;
 import org.jetlinks.pro.property.finance.standard.StandardSnapshots;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.*;
@@ -72,7 +72,7 @@ public class MeterBillingService {
       catch (RuntimeException invalid) { return Mono.error(error("meter_period_invalid", 400)); }
       if (due.isBefore(receivable)) return Mono.error(error("meter_period_invalid", 400));
       return identity(input).flatMap(e -> scope.project(e.projectId(), input.isConfirm() ? CrudAssetPermission.save : CrudAssetPermission.read)
-        .then(TenantHolder.currentId().switchIfEmpty(Mono.error(error("permission_denied", 403))))
+        .then(PropertyPartition.ledger().switchIfEmpty(Mono.error(error("permission_denied", 403))))
         .flatMap(tenant -> {
           String key = MeterBillingRules.key(tenant, e.projectId(), e.cloudDeviceId(), e.month());
           // The per-project period lock is acquired before checking uniqueness, so concurrent confirmations return one bill.

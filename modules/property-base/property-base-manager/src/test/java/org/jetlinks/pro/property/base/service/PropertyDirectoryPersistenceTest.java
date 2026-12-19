@@ -27,6 +27,7 @@ import org.jetlinks.pro.property.base.web.PropertySpaceController.DirectoryOptio
 import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.jetlinks.pro.tenant.assets.TenantAssetsHolder;
 import org.junit.jupiter.api.BeforeEach;
+import org.jetlinks.pro.assets.crud.CrudAssetPermission;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -59,6 +60,7 @@ class PropertyDirectoryPersistenceTest {
     @Autowired AssetManager assets;
     @Autowired ReactiveRepository<PropertySpaceEntity, String> spaces;
     @Autowired ReactiveRepository<PropertySpaceBindingEntity, String> bindings;
+    @Autowired SaasPersonSource persons;
     @Autowired ReactiveRepository<PropertyUserEntity, String> users;
     @Autowired ReactiveRepository<PropertyUserOrganizationEntity, String> memberships;
     @Autowired ArchiveScope scope;
@@ -90,6 +92,52 @@ class PropertyDirectoryPersistenceTest {
     }
 
     @Test
+    void projectReadCoversOnlyItsOwnSpacesAndDoesNotGrantWrites() {
+        add("park", "reader", "tenant-a", null, false);
+        add("other", "other", "tenant-a", null, false);
+        var snapshot = SpaceSnapshot.from(List.of(
+                SpaceSnapshotTest.node("root-park", null, "小区"),
+                SpaceSnapshotTest.node("tower", "root-park", "楼栋"),
+                SpaceSnapshotTest.node("room", "tower", "101"),
+                SpaceSnapshotTest.node("parking", "root-park", "车场"),
+                SpaceSnapshotTest.node("removed", "tower", "已删除"),
+                SpaceSnapshotTest.node("root-other", null, "其他小区"),
+                SpaceSnapshotTest.node("foreign", "root-other", "其他房间")));
+        snapshot.get("removed").setDeleted(true);
+        for (var id : List.of("tower", "room", "parking", "removed", "foreign")) {
+            spaces.insert(snapshot.get(id)).block(OrganizationPersistenceTest.TIMEOUT);
+            cloudAssets.put(id, new DefaultAsset(id, id, ArchiveScope.SPACE)
+                    .withOption("creatorId", "other").withOption("tenantId", "tenant-a"));
+        }
+        var service = new PropertySpaceService(scope, spaces, null);
+        for (var tree : List.of(service.tree("root-park"), service.archiveTree())) {
+            StepVerifier.create(tree.contextWrite(tenantAccess())).assertNext(roots -> {
+                assertEquals(1, roots.size());
+                var root = roots.get(0);
+                assertEquals("root-park", root.getId());
+                assertEquals(Set.of("parking", "tower"), root.getChildren().stream()
+                        .map(child -> child.getId()).collect(java.util.stream.Collectors.toSet()));
+                var tower = root.getChildren().stream().filter(child -> "tower".equals(child.getId()))
+                        .findFirst().orElseThrow();
+                assertEquals(List.of("room"), tower.getChildren().stream().map(child -> child.getId()).toList());
+            }).verifyComplete();
+        }
+        StepVerifier.create(scope.spaces("root-park", "tower", CrudAssetPermission.read).contextWrite(tenantAccess()))
+                .assertNext(rows -> assertEquals(Set.of("room", "tower"), rows.stream()
+                        .map(row -> row.getId()).collect(java.util.stream.Collectors.toSet()))).verifyComplete();
+        StepVerifier.create(scope.space("root-park", "room", CrudAssetPermission.read).contextWrite(tenantAccess()))
+                .expectNextMatches(row -> "101".equals(row.getName())).verifyComplete();
+        StepVerifier.create(scope.space("root-park", "foreign", CrudAssetPermission.read).contextWrite(tenantAccess()))
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        StepVerifier.create(service.tree("root-other").contextWrite(tenantAccess()))
+                .expectError(AccessDenyException.class).verify();
+        for (var action : List.of(CrudAssetPermission.save, CrudAssetPermission.delete)) {
+            StepVerifier.create(scope.space("root-park", "room", action).contextWrite(tenantAccess()))
+                    .expectError(AccessDenyException.class).verify();
+        }
+    }
+
+    @Test
     void commandReadsOwnMirrorAndIntersectsAssetAndTenantWithoutCloudTable() {
         add("allowed", "reader", "tenant-a", OrganizationType.project, false);
         add("foreign-tenant", "reader", "tenant-b", OrganizationType.project, false);
@@ -102,7 +150,7 @@ class PropertyDirectoryPersistenceTest {
         assertEquals(0L, count);
 
         StepVerifier.create(command().map(PropertyOrganizationInfo::getId).collectList()
-                .contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
+                .contextWrite(tenantAccess()))
             .assertNext(ids -> {
                 assertEquals(2, ids.size());
                 assertEquals(Set.of("root-allowed", "root-external"), Set.copyOf(ids));
@@ -110,13 +158,13 @@ class PropertyDirectoryPersistenceTest {
         // 归属在下一次命令即时生效，不在报修中维护第二套项目镜像或缓存授权列表。
         cloudAssets.put("allowed", asset("allowed", "reader", "tenant-b"));
         cloudAssets.put("external", asset("external", "reader", "tenant-b"));
-        StepVerifier.create(command().contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
+        StepVerifier.create(command().contextWrite(tenantAccess()))
             .verifyComplete();
     }
 
     @Test
     void emptyAndDeniedProjectsStayEmptyAndMissingContextIsRejected() {
-        StepVerifier.create(command().contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
+        StepVerifier.create(command().contextWrite(tenantAccess()))
             .verifyComplete();
         add("forbidden", "someone-else", "tenant-a", OrganizationType.project, false);
         var request = new QueryPropertySpacesCommand(); request.setProjectId("root-forbidden");
@@ -161,24 +209,35 @@ class PropertyDirectoryPersistenceTest {
         assertEquals(0L, absent);
         var query = new QueryParamEntity(); query.setPageSize(1); query.setPageIndex(1);
         query.orderBy("id");
-        var page = userService.query(query).contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
-        assertEquals(3, page.getTotal());
+        var page = userService.query(query).contextWrite(tenantAccess()).block(OrganizationPersistenceTest.TIMEOUT);
+        assertEquals(2, page.getTotal());
         assertEquals("c-allowed", page.getData().get(0).getId());
-        assertEquals(3, userService.counts(new QueryParamEntity()).contextWrite(access())
-            .block(OrganizationPersistenceTest.TIMEOUT).all());
         var command = new QueryPropertyUsersCommand();
         StepVerifier.create(CommandSupportManagerProviders.getCommandSupport(QueryPropertyUsersCommand.SERVICE_ID)
             .flatMapMany(support -> support.execute(command)).map(user -> user.getId()).collectList()
-            .contextWrite(access()).contextWrite(TenantHolder.makeCurrent("tenant-a")))
+            .contextWrite(tenantAccess()))
             .assertNext(ids -> assertEquals(Set.of("b-allowed", "c-allowed"), Set.copyOf(ids)))
             .verifyComplete();
         var denied = QueryParamEntity.newQuery().where("id", "a-forbidden").getParam();
-        assertEquals(0, userService.query(denied).contextWrite(access())
+        assertEquals(0, userService.query(denied).contextWrite(tenantAccess())
             .block(OrganizationPersistenceTest.TIMEOUT).getTotal());
         when(assets.getAssets(any(AssetType.class), anyCollection()))
             .thenReturn(Flux.error(new IllegalStateException("asset service unavailable")));
-        StepVerifier.create(userService.query(new QueryParamEntity()).contextWrite(access()))
+        StepVerifier.create(userService.query(new QueryParamEntity()).contextWrite(tenantAccess()))
             .expectErrorMessage("asset service unavailable").verify();
+    }
+
+    private String standalone;
+
+    @org.junit.jupiter.api.BeforeEach
+    void useStandalone() {
+        standalone = System.setProperty("property.standalone", "true");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void restoreMode() {
+        if (standalone == null) System.clearProperty("property.standalone");
+        else System.setProperty("property.standalone", standalone);
     }
 
     @Test
@@ -194,6 +253,12 @@ class PropertyDirectoryPersistenceTest {
         assertTrue(activation.context().contains("business_application"), activation.context().toString());
         var request = new QueryPropertyUsersCommand();
         request.setIds(List.of("allowed", "forbidden"));
+        System.setProperty("property.standalone", "false");
+        StepVerifier.create(directory.users(request).contextWrite(activation.write()).contextWrite(ordinary))
+                .expectError(AccessDenyException.class).verify();
+        StepVerifier.create(scope.projects().contextWrite(activation.write()).contextWrite(ordinary))
+                .expectError(AccessDenyException.class).verify();
+        System.setProperty("property.standalone", "true");
         // IGNORE 仅表示应用没有额外收窄 user，原创建人资产权限仍然生效。
         StepVerifier.create(directory.users(request).map(user -> user.getId()).collectList()
                 .contextWrite(activation.write()).contextWrite(ordinary))
@@ -246,7 +311,7 @@ class PropertyDirectoryPersistenceTest {
     @Test
     void projectDirectoryUsesBoundSpaceAndIntersectsOrganizationAndUserAccessBeforePaging() {
         var controller = new PropertySpaceController(mock(PropertySpaceService.class), scope,
-            mock(SpaceSyncService.class), new PropertyEmployeeCommandSupport(users, memberships, userScope, scope));
+            mock(SpaceSyncService.class), new PropertyEmployeeCommandSupport(persons, scope));
         add("park", "reader", "tenant-a", null, false);
         add("other", "reader", "tenant-a", null, false);
         for (var id : List.of("engineering", "restricted")) {
@@ -255,47 +320,30 @@ class PropertyDirectoryPersistenceTest {
             organizations.insert(org).block(OrganizationPersistenceTest.TIMEOUT);
             cloudAssets.put(id, asset(id, id.equals("restricted") ? "other" : "reader", "tenant-a"));
         }
-        member("staff-a", "park", "reader");
-        member("staff-b", "engineering", "reader");
-        member("staff-c", "engineering", "other");
-        member("staff-d", "restricted", "reader");
-        member("staff-e", "other", "reader");
-        member("staff-f", "engineering", "reader");
-        member("staff-g", "engineering", "reader");
-        users.createUpdate().set("status", (byte) 0).where("id", "staff-f").execute().block(OrganizationPersistenceTest.TIMEOUT);
-        users.createUpdate().set("employee", false).where("id", "staff-g").execute().block(OrganizationPersistenceTest.TIMEOUT);
-
-        var orgs = controller.projectOrganizations("root-park").contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+        var orgs = controller.projectOrganizations("root-park").contextWrite(tenantAccess()).block(OrganizationPersistenceTest.TIMEOUT);
         assertEquals(Set.of(new DirectoryOption("park", "park"), new DirectoryOption("engineering", "engineering")),
             Set.copyOf(orgs));
         var page = controller.projectEmployees("root-park", null, 1, 1)
-            .contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+            .contextWrite(tenantAccess()).block(OrganizationPersistenceTest.TIMEOUT);
         assertEquals(2, page.getTotal());
         assertEquals(1, page.getPageIndex());
         assertEquals(1, page.getPageSize());
         assertEquals(List.of(new DirectoryOption("staff-b", "staff-b")), page.getData());
         var filtered = controller.projectEmployees("root-park", " ff-a ", 0, 20)
-            .contextWrite(access()).block(OrganizationPersistenceTest.TIMEOUT);
+            .contextWrite(tenantAccess()).block(OrganizationPersistenceTest.TIMEOUT);
         assertEquals(List.of(new DirectoryOption("staff-a", "staff-a")), filtered.getData());
-        StepVerifier.create(controller.projectEmployees("park", null, 0, 20).contextWrite(access()))
+        StepVerifier.create(controller.projectEmployees("park", null, 0, 20).contextWrite(tenantAccess()))
             .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
         cloudAssets.put("park", asset("park", "other", "tenant-a"));
-        StepVerifier.create(controller.projectOrganizations("root-park").contextWrite(access()))
+        StepVerifier.create(controller.projectOrganizations("root-park").contextWrite(tenantAccess()))
             .expectError(AccessDenyException.class).verify();
-        StepVerifier.create(controller.projectEmployees("root-park", null, 0, 20).contextWrite(access()))
+        StepVerifier.create(controller.projectEmployees("root-park", null, 0, 20).contextWrite(tenantAccess()))
             .expectError(AccessDenyException.class).verify();
-    }
-
-    private void member(String id, String org, String creator) {
-        addUser(id, creator, "tenant-a");
-        var link = new PropertyUserOrganizationEntity();
-        link.setId(id + "-" + org); link.setUserId(id); link.setOrgId(org);
-        memberships.insert(link).block(OrganizationPersistenceTest.TIMEOUT);
     }
 
     private void addUser(String id, String creator, String tenant) {
         var row = new PropertyUserEntity(); row.setId(id); row.setName(id); row.setUsername(id);
-        row.setStatus((byte) 1); row.setAccountType("user"); row.setOwner(false); row.setEmployee(true);
+        row.setStatus((byte) 1); row.setAccountType("user");
         row.setVersion(0L); row.setDeleted(false);
         users.save(row).block(OrganizationPersistenceTest.TIMEOUT);
         cloudAssets.put(id, new DefaultAsset(id, id, AssetType.of("user"))
@@ -305,6 +353,10 @@ class PropertyDirectoryPersistenceTest {
     private Flux<PropertyOrganizationInfo> command() {
         return CommandSupportManagerProviders.getCommandSupport(QueryPropertyProjectsCommand.SERVICE_ID)
             .flatMapMany(support -> support.execute(new QueryPropertyProjectsCommand()));
+    }
+
+    private Context tenantAccess() {
+        return access().putAll(TenantHolder.makeCurrent("tenant-a").readOnly());
     }
 
     private Context access() {
@@ -345,10 +397,21 @@ class PropertyDirectoryPersistenceTest {
     }
 
     @Import({OrganizationPersistenceTest.Config.class, PropertyDirectoryCommandSupport.class, PropertyUserScope.class,
-        PropertyUserService.class, UserOrganizationTerm.class})
+        PropertyUserService.class, PropertyEmployeeCommandSupport.class, UserOrganizationTerm.class})
     static class Config {
         // 外部 SaaS 用户命令用真实 Holder 和 Cloud 资产夹具求值；本测试库仍无 s_user。
         // 统一条件注入及 SDK 响应边界另由 SaasUserSourceTest 验证。
+        @Bean SaasPersonSource persons() {
+            return new SaasPersonSource() {
+                @Override public Flux<org.jetlinks.pro.property.base.user.PropertyEmployeeInfo> employees(
+                        Set<String> orgs, java.util.Collection<String> ids) {
+                    assertEquals(Set.of("park"), orgs);
+                    return Flux.just("staff-a", "staff-b").map(id ->
+                        new org.jetlinks.pro.property.base.user.PropertyEmployeeInfo(id, id, null,
+                            List.of("park"), "login", List.of("login-" + id)));
+                }
+            };
+        }
         @Bean SaasUserSource userSource() {
             return new SaasUserSource() {
                 @Override protected Mono<org.hswebframework.web.api.crud.entity.PagerResult<org.jetlinks.sdk.server.auth.UserInfo>> authorizedPage(QueryParamEntity query) {

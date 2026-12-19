@@ -1,7 +1,7 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.hswebframework.web.authorization.Authentication;
-import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.hswebframework.web.exception.BusinessException;
 import org.jetlinks.pro.assets.AssetType;
 import org.jetlinks.pro.assets.AssetsHolder;
@@ -27,13 +27,13 @@ public class FinanceScope {
     private static final AssetType ORGANIZATION = AssetType.of("organization");
 
     public Mono<Authentication> authenticated() {
-        return Authentication.currentReactive()
-                .switchIfEmpty(Mono.error(UnAuthorizedException.NoStackTrace::new));
+        return PropertyPartition.authenticated();
     }
 
     /** 与平台租户列监听器使用同一个租户解析入口，涵盖已选租户和登录身份。 */
     public Mono<String> currentTenant() {
-        return org.jetlinks.pro.tenant.Tenant.currentReactive().map(org.jetlinks.pro.tenant.Tenant::getId);
+        return PropertyPartition.ledger(org.jetlinks.pro.tenant.Tenant.currentReactive()
+                .map(org.jetlinks.pro.tenant.Tenant::getId));
     }
 
     /** 审计姓名保存操作当时的显示名；账号仅作缺失姓名时的兜底，授权始终使用用户 ID。 */

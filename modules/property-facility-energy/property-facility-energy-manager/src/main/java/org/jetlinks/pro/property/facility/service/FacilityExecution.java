@@ -1,5 +1,6 @@
 package org.jetlinks.pro.property.facility.service;
 
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import java.util.Objects;
 import java.util.function.Supplier;
 import lombok.RequiredArgsConstructor;
@@ -9,7 +10,6 @@ import org.jetlinks.pro.assets.*;
 import org.jetlinks.pro.assets.scope.*;
 import org.jetlinks.pro.authorize.BusinessApplicationDimension;
 import org.jetlinks.pro.property.facility.entity.FacilityEntity;
-import org.jetlinks.pro.tenant.holder.TenantHolder;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -56,7 +56,7 @@ public class FacilityExecution {
         )
       )
       .contextWrite(
-        TenantHolder.makeCurrent(Objects.toString(row.getTenantId()))
+        PropertyPartition.restore(Objects.toString(row.getTenantId()))
       );
   }
 
@@ -94,7 +94,7 @@ public class FacilityExecution {
         )
       )
       .contextWrite(
-        TenantHolder.makeCurrent(Objects.toString(row.getTenantId()))
+        PropertyPartition.restore(Objects.toString(row.getTenantId()))
       );
   }
 }

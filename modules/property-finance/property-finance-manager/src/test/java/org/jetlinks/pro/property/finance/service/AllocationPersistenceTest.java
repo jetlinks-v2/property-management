@@ -81,7 +81,7 @@ class AllocationPersistenceTest {
         u.setUsername("操作员");
         var a = new SimpleAuthentication();
         a.setUser(u);
-        return Context.of(Authentication.class, a);
+        return FinanceTestApplication.member(a);
     }
 
     AllocationInput input(long start, int count, int per) {

@@ -62,7 +62,12 @@ class RepairNotificationLanguageTest {
 
     private static void requestLanguageSurvivesAsyncWork(Locale locale) {
         var order = order();
-        order.setAssignedUserId("worker");
+        order.setAssignedUserId("person-worker");
+        var directory = mock(RepairDirectory.class);
+        var worker = new org.jetlinks.pro.property.base.user.PropertyUserInfo();
+        worker.setId("person-worker");
+        worker.setUserIds(java.util.List.of("worker"));
+        when(directory.employeesFor(order)).thenReturn(reactor.core.publisher.Flux.just(worker));
         var orders = mock(RepairOrderService.class);
         var store = mock(RepairNotificationStore.class);
         var roles = mock(RepairRoleService.class);
@@ -75,11 +80,12 @@ class RepairNotificationLanguageTest {
             return Mono.just(1);
         });
         var service = new RepairNotificationService(store, orders, mock(RepairConfigurationService.class),
-            mock(RepairReviewService.class), mock(RepairDirectory.class), roles, mock(org.jetlinks.pro.property.base.message.PropertyInbox.class));
+            mock(RepairReviewService.class), directory, roles, mock(org.jetlinks.pro.property.base.message.PropertyInbox.class));
         StepVerifier.create(service.record(process("dispatch")).contextWrite(LocaleUtils.useLocale(locale)))
             .verifyComplete();
         var entry = snapshot.get();
         assertNotNull(entry);
+        assertEquals("worker", entry.getUserId());
         boolean chinese = "zh".equals(locale.getLanguage());
         assertEquals(chinese ? "[业务项目]工单BS-EXAMPLE：已分派，请接单"
             : "[业务项目] Order BS-EXAMPLE: Assigned. Please accept the order", entry.getMessage());
@@ -106,7 +112,8 @@ class RepairNotificationLanguageTest {
         doReturn(query).when(reviews).createQuery();
         when(query.fetch()).thenReturn(Flux.just(pending));
         var reviewer = new PropertyUserInfo();
-        reviewer.setId("reviewer");
+        reviewer.setId("person-reviewer");
+        reviewer.setUserIds(java.util.List.of("reviewer"));
         var directory = mock(RepairDirectory.class);
         when(directory.employeesFor(order)).thenReturn(Flux.just(reviewer));
         var roles = mock(RepairRoleService.class);

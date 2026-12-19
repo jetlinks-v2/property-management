@@ -1,19 +1,19 @@
 package org.jetlinks.pro.property.base.service;
 
 import org.hswebframework.web.exception.BusinessException;
-import org.jetlinks.pro.property.base.entity.PropertyOrganizationEntity;
+import org.jetlinks.pro.property.base.entity.PlatformOrganization;
 import org.jetlinks.sdk.server.auth.OrganizationInfo;
 
 import java.util.*;
 
-/** 在写入前校验完整树；重复、环和缺失父级均拒绝，避免把部分响应视为全量。 */
+/** 校验平台树。权限裁剪后可以从可见子节点开始。 */
 final class OrganizationSnapshot {
     static final int MAX_NODES = 20_000;
 
     private OrganizationSnapshot() {}
 
-    static Map<String, PropertyOrganizationEntity> from(List<OrganizationInfo> roots) {
-        var result = new LinkedHashMap<String, PropertyOrganizationEntity>();
+    static Map<String, PlatformOrganization> from(List<OrganizationInfo> roots) {
+        var result = new LinkedHashMap<String, PlatformOrganization>();
         for (var root : roots) flatten(root, null, result, 0);
         for (var node : result.values()) {
             var seen = new HashSet<String>();
@@ -21,7 +21,6 @@ final class OrganizationSnapshot {
             while (current != null) {
                 if (!seen.add(current.getId()) || seen.size() > 128) throw invalid();
                 String parent = current.getParentId();
-                if (parent != null && !result.containsKey(parent)) throw invalid();
                 current = result.get(parent);
             }
         }
@@ -31,7 +30,7 @@ final class OrganizationSnapshot {
     private static void flatten(
             OrganizationInfo source,
             String enclosingParent,
-            Map<String, PropertyOrganizationEntity> result,
+            Map<String, PlatformOrganization> result,
             int depth) {
         if (source == null
                 || depth > 128
@@ -47,7 +46,7 @@ final class OrganizationSnapshot {
                         ? null
                         : source.getParentId();
         if (enclosingParent != null && !enclosingParent.equals(parent)) throw invalid();
-        var entity = new PropertyOrganizationEntity();
+        var entity = new PlatformOrganization();
         entity.setId(source.getId());
         entity.setName(source.getName());
         entity.setParentId(parent);
@@ -58,14 +57,6 @@ final class OrganizationSnapshot {
             for (var child : source.getChildren())
                 flatten(child, entity.getId(), result, depth + 1);
         }
-    }
-
-    static boolean changed(PropertyOrganizationEntity before, PropertyOrganizationEntity after) {
-        return Boolean.TRUE.equals(before.getDeleted())
-                || !Objects.equals(before.getName(), after.getName())
-                || !Objects.equals(before.getCode(), after.getCode())
-                || !Objects.equals(before.getParentId(), after.getParentId())
-                || !Objects.equals(before.getSortIndex(), after.getSortIndex());
     }
 
     static BusinessException invalid() {

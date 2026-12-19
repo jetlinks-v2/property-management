@@ -1,5 +1,7 @@
 package org.jetlinks.pro.property.finance.service;
 
+import org.jetlinks.pro.tenant.holder.TenantHolder;
+import org.jetlinks.pro.property.base.scope.PropertyPartition;
 import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.authorization.exception.UnAuthorizedException;
@@ -16,6 +18,51 @@ import java.util.Map;
 import java.util.Set;
 
 class OwnerApplicationScopeTest {
+    private String previousMode;
+
+    @org.junit.jupiter.api.BeforeEach
+    void standaloneMode() {
+        previousMode = System.setProperty("property.standalone", "true");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void resetMode() {
+        if (previousMode == null) System.clearProperty("property.standalone");
+        else System.setProperty("property.standalone", previousMode);
+    }
+
+    @Test
+    void financeChecksPartitionBeforeAcceptingApplication() {
+        var member = auth("charge-a", "property-finance-owner", Set.of("query"));
+        var application = context(member, "charge-a");
+        var finance = new FinanceScope();
+        StepVerifier.create(finance.authenticated().contextWrite(application)).expectNext(member).verifyComplete();
+        StepVerifier.create(PropertyPartition.ledger().contextWrite(application)).expectNext("").verifyComplete();
+        StepVerifier.create(PropertyPartition.ledger().contextWrite(application)
+                .contextWrite(TenantHolder.makeCurrent("tenant-b"))).expectNext("tenant-b").verifyComplete();
+        StepVerifier.create(finance.authenticated().contextWrite(context(member, "charge-b")))
+                .expectError(AccessDenyException.class).verify();
+        System.setProperty("property.standalone", "false");
+        StepVerifier.create(finance.authenticated().contextWrite(application)).expectError(AccessDenyException.class).verify();
+        StepVerifier.create(scope.current().contextWrite(application)).expectError(AccessDenyException.class).verify();
+        StepVerifier.create(PropertyPartition.ledger().contextWrite(application)).expectError(AccessDenyException.class).verify();
+        StepVerifier.create(finance.authenticated().contextWrite(application)
+                .contextWrite(TenantHolder.makeCurrent("tenant-b"))).expectNext(member).verifyComplete();
+    }
+
+    @Test
+    void scheduledLedgerOnlyAllowsAnonymousEmptyTenantInStandaloneMode() {
+        StepVerifier.create(FinancialPeriodGate.taskLedger()).expectNext("").verifyComplete();
+        StepVerifier.create(FinancialPeriodGate.taskLedger().contextWrite(context(
+                auth("charge-a", "property-finance-owner", Set.of("query")), "charge-a")))
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        System.setProperty("property.standalone", "false");
+        StepVerifier.create(FinancialPeriodGate.taskLedger())
+                .expectError(org.hswebframework.web.exception.BusinessException.class).verify();
+        StepVerifier.create(FinancialPeriodGate.taskLedger().contextWrite(TenantHolder.makeCurrent("tenant-a")))
+                .expectNext("tenant-a").verifyComplete();
+    }
+
     final OwnerApplicationScope scope = new OwnerApplicationScope();
 
     private SimpleAuthentication auth(String application, String permission, Set<String> actions) {
