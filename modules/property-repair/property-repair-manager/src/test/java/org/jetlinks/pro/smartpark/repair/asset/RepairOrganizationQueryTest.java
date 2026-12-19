@@ -157,7 +157,7 @@ class RepairOrganizationQueryTest {
         column(table, organizationColumn, organizationProperty);
         var closure = new RDBTableMetadata("s_dimension_closure");
         schema.addTable(closure);
-        for (var name : List.of("type", "ancestor_id", "descendant_id")) column(closure, name, name);
+        for (var name : List.of("type", "ancestor_id", "descendant_type", "descendant_id")) column(closure, name, name);
         var builder = new SimpleDirectAssetsTermFragmentBuilder(assetType, tableName, Map.of("org", organizationProperty));
         RDBColumnMetadata id = table.getColumnNow("id");
         SqlFragments fragments = builder.createFragments(id.getFullName(), id, term);
@@ -165,7 +165,7 @@ class RepairOrganizationQueryTest {
         try (var connection = DriverManager.getConnection("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE")) {
             try (var statement = connection.createStatement()) {
                 statement.execute("create table " + tableName + "(id varchar primary key, " + organizationColumn + " varchar)");
-                statement.execute("create table s_dimension_closure(type varchar, ancestor_id varchar, descendant_id varchar)");
+                statement.execute("create table s_dimension_closure(type varchar, ancestor_id varchar, descendant_type varchar, descendant_id varchar)");
                 statement.execute("insert into " + tableName + " values ('own','own-org'),('descendant','child-org'),('parent','parent-org'),('ignored','ignored-org'),('forbidden','foreign-org')");
             }
             String sql = "select id from " + tableName + " where " + String.join(" ", fragments.getSql());

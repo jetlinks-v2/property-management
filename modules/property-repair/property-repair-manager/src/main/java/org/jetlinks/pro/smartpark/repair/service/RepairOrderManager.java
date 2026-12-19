@@ -111,6 +111,7 @@ public class RepairOrderManager {
    // 停用流程不等于分类停用；旧版缺少有效流程时仍进入回访，不直接归档。
    boolean callback=!RepairFlowConfiguration.enabled(flow)||Boolean.TRUE.equals(flow.get("callbackRequired"));
    int before=order.getStatus();int after=RepairFlowRules.nextStatus(order,action,ctx.userId(),request,callback);
+   if ("dispatch".equals(action) || "grab".equals(action)) RepairFlowConfiguration.requireEnabled(flow);
    Mono<Void> preparation=switch(action){
     case "dispatch" -> assign(order,ctx,request);
     case "accept" -> candidates.accept(order,ctx);
