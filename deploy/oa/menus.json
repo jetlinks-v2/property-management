@@ -1,0 +1,1197 @@
+[
+  {
+    "id": "collaborative-office",
+    "code": "collaborative-office",
+    "name": "协同办公",
+    "url": "/oa",
+    "owner": "app",
+    "sortIndex": 9,
+    "icon": "ApartmentOutlined",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "appName": "property-management"
+    },
+    "permissions": [],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "协同办公",
+        "zh_CN": "协同办公",
+        "en": "Collaborative office",
+        "en_US": "Collaborative office"
+      }
+    },
+    "parentId": "-1",
+    "assetTypes": []
+  },
+  {
+    "id": "oa-home",
+    "code": "oa/home",
+    "name": "办公工作台",
+    "url": "/oa/home",
+    "owner": "app",
+    "sortIndex": 1,
+    "icon": "HomeOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/home"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "办公工作台",
+        "zh_CN": "办公工作台",
+        "en": "Office Dashboard",
+        "en_US": "Office Dashboard"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-center",
+    "code": "oa/center",
+    "name": "审批中心",
+    "url": "/oa/center",
+    "owner": "app",
+    "sortIndex": 2,
+    "icon": "AuditOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "appName": "property-management"
+    },
+    "permissions": [],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "审批中心",
+        "zh_CN": "审批中心",
+        "en": "Approval center",
+        "en_US": "Approval center"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-apply",
+    "code": "oa/apply",
+    "name": "发起申请",
+    "url": "/oa/apply",
+    "owner": "app",
+    "sortIndex": 1,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/apply"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "apply",
+        "name": "发起申请",
+        "i18nMessages": {
+          "zh": "发起申请",
+          "zh_CN": "发起申请",
+          "en": "Apply",
+          "en_US": "Apply"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "apply"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "发起申请",
+        "zh_CN": "发起申请",
+        "en": "Apply",
+        "en_US": "Apply"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-review",
+    "code": "oa/review",
+    "name": "我的审批",
+    "url": "/oa/review",
+    "owner": "app",
+    "sortIndex": 2,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/review"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "review",
+        "name": "我的审批",
+        "i18nMessages": {
+          "zh": "我的审批",
+          "zh_CN": "我的审批",
+          "en": "My reviews",
+          "en_US": "My reviews"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "review"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "我的审批",
+        "zh_CN": "我的审批",
+        "en": "My reviews",
+        "en_US": "My reviews"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-submitted",
+    "code": "oa/submitted",
+    "name": "我发起的",
+    "url": "/oa/submitted",
+    "owner": "app",
+    "sortIndex": 3,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/submitted"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "apply",
+        "name": "我发起的",
+        "i18nMessages": {
+          "zh": "我发起的",
+          "zh_CN": "我发起的",
+          "en": "Submitted",
+          "en_US": "Submitted"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "apply"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "我发起的",
+        "zh_CN": "我发起的",
+        "en": "Submitted",
+        "en_US": "Submitted"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-copies",
+    "code": "oa/copies",
+    "name": "抄送我的",
+    "url": "/oa/copies",
+    "owner": "app",
+    "sortIndex": 4,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/copies"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "抄送我的",
+        "zh_CN": "抄送我的",
+        "en": "Copies",
+        "en_US": "Copies"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-drafts",
+    "code": "oa/drafts",
+    "name": "草稿箱",
+    "url": "/oa/drafts",
+    "owner": "app",
+    "sortIndex": 5,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/drafts"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "apply",
+        "name": "草稿箱",
+        "i18nMessages": {
+          "zh": "草稿箱",
+          "zh_CN": "草稿箱",
+          "en": "Drafts",
+          "en_US": "Drafts"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "apply"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "草稿箱",
+        "zh_CN": "草稿箱",
+        "en": "Drafts",
+        "en_US": "Drafts"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-all",
+    "code": "oa/all",
+    "name": "全部审批",
+    "url": "/oa/all",
+    "owner": "app",
+    "sortIndex": 6,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-center",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/all"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "all",
+        "name": "全部审批",
+        "i18nMessages": {
+          "zh": "全部审批",
+          "zh_CN": "全部审批",
+          "en": "All requests",
+          "en_US": "All requests"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "all"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "全部审批",
+        "zh_CN": "全部审批",
+        "en": "All requests",
+        "en_US": "All requests"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-staff",
+    "code": "oa/staff",
+    "name": "人事管理",
+    "url": "/oa/staff",
+    "owner": "app",
+    "sortIndex": 3,
+    "icon": "TeamOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/staff"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "staff",
+        "name": "员工花名册",
+        "i18nMessages": {
+          "zh": "员工花名册",
+          "zh_CN": "员工花名册",
+          "en": "Employees",
+          "en_US": "Employees"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "staff"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "人事管理",
+        "zh_CN": "人事管理",
+        "en": "HR Management",
+        "en_US": "HR Management"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-time",
+    "code": "oa/time",
+    "name": "考勤管理",
+    "url": "/oa/time",
+    "owner": "app",
+    "sortIndex": 4,
+    "icon": "ClockCircleOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "appName": "property-management"
+    },
+    "permissions": [],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "考勤管理",
+        "zh_CN": "考勤管理",
+        "en": "Attendance",
+        "en_US": "Attendance"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-attendance",
+    "code": "oa/attendance",
+    "name": "考勤概览",
+    "url": "/oa/attendance",
+    "owner": "app",
+    "sortIndex": 1,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/attendance"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "考勤概览",
+        "zh_CN": "考勤概览",
+        "en": "Summary",
+        "en_US": "Summary"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-groups",
+    "code": "oa/groups",
+    "name": "考勤组管理",
+    "url": "/oa/groups",
+    "owner": "app",
+    "sortIndex": 2,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/groups"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "考勤组管理",
+        "i18nMessages": {
+          "zh": "考勤组管理",
+          "zh_CN": "考勤组管理",
+          "en": "Groups",
+          "en_US": "Groups"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "考勤组管理",
+        "zh_CN": "考勤组管理",
+        "en": "Groups",
+        "en_US": "Groups"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-shifts",
+    "code": "oa/shifts",
+    "name": "班次管理",
+    "url": "/oa/shifts",
+    "owner": "app",
+    "sortIndex": 3,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/shifts"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "班次管理",
+        "i18nMessages": {
+          "zh": "班次管理",
+          "zh_CN": "班次管理",
+          "en": "Shifts",
+          "en_US": "Shifts"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "班次管理",
+        "zh_CN": "班次管理",
+        "en": "Shifts",
+        "en_US": "Shifts"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-roster",
+    "code": "oa/roster",
+    "name": "排班管理",
+    "url": "/oa/roster",
+    "owner": "app",
+    "sortIndex": 4,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/roster"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "排班管理",
+        "i18nMessages": {
+          "zh": "排班管理",
+          "zh_CN": "排班管理",
+          "en": "Schedules",
+          "en_US": "Schedules"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "排班管理",
+        "zh_CN": "排班管理",
+        "en": "Schedules",
+        "en_US": "Schedules"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-adjust",
+    "code": "oa/adjust",
+    "name": "调班管理",
+    "url": "/oa/adjust",
+    "owner": "app",
+    "sortIndex": 5,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/adjust"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "调班管理",
+        "i18nMessages": {
+          "zh": "调班管理",
+          "zh_CN": "调班管理",
+          "en": "Adjustments",
+          "en_US": "Adjustments"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "调班管理",
+        "zh_CN": "调班管理",
+        "en": "Adjustments",
+        "en_US": "Adjustments"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-punches",
+    "code": "oa/punches",
+    "name": "打卡记录",
+    "url": "/oa/punches",
+    "owner": "app",
+    "sortIndex": 6,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/punches"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "打卡记录",
+        "i18nMessages": {
+          "zh": "打卡记录",
+          "zh_CN": "打卡记录",
+          "en": "Punches",
+          "en_US": "Punches"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "打卡记录",
+        "zh_CN": "打卡记录",
+        "en": "Punches",
+        "en_US": "Punches"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-exceptions",
+    "code": "oa/exceptions",
+    "name": "异常处理",
+    "url": "/oa/exceptions",
+    "owner": "app",
+    "sortIndex": 7,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/exceptions"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "schedule",
+        "name": "异常处理",
+        "i18nMessages": {
+          "zh": "异常处理",
+          "zh_CN": "异常处理",
+          "en": "Exceptions",
+          "en_US": "Exceptions"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "schedule"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "异常处理",
+        "zh_CN": "异常处理",
+        "en": "Exceptions",
+        "en_US": "Exceptions"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-requests",
+    "code": "oa/requests",
+    "name": "考勤申请",
+    "url": "/oa/requests",
+    "owner": "app",
+    "sortIndex": 8,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-time",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/requests"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "apply",
+        "name": "考勤申请",
+        "i18nMessages": {
+          "zh": "考勤申请",
+          "zh_CN": "考勤申请",
+          "en": "Requests",
+          "en_US": "Requests"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "apply"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "考勤申请",
+        "zh_CN": "考勤申请",
+        "en": "Requests",
+        "en_US": "Requests"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-reports",
+    "code": "oa/reports",
+    "name": "统计报表",
+    "url": "/oa/reports",
+    "owner": "app",
+    "sortIndex": 5,
+    "icon": "BarChartOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "appName": "property-management"
+    },
+    "permissions": [],
+    "buttons": [],
+    "i18nMessages": {
+      "name": {
+        "zh": "统计报表",
+        "zh_CN": "统计报表",
+        "en": "Reports",
+        "en_US": "Reports"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-reports-approvals",
+    "code": "oa/reports/approvals",
+    "name": "审批统计",
+    "url": "/oa/reports/approvals",
+    "owner": "app",
+    "sortIndex": 1,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-reports",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/reports/approvals"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "reports",
+        "name": "审批统计",
+        "i18nMessages": {
+          "zh": "审批统计",
+          "zh_CN": "审批统计",
+          "en": "Approvals",
+          "en_US": "Approvals"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "reports"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "审批统计",
+        "zh_CN": "审批统计",
+        "en": "Approvals",
+        "en_US": "Approvals"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-reports-staff",
+    "code": "oa/reports/staff",
+    "name": "人事统计",
+    "url": "/oa/reports/staff",
+    "owner": "app",
+    "sortIndex": 2,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-reports",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/reports/staff"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "reports",
+        "name": "人事统计",
+        "i18nMessages": {
+          "zh": "人事统计",
+          "zh_CN": "人事统计",
+          "en": "Staff",
+          "en_US": "Staff"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "reports"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "人事统计",
+        "zh_CN": "人事统计",
+        "en": "Staff",
+        "en_US": "Staff"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-reports-attendance",
+    "code": "oa/reports/attendance",
+    "name": "考勤统计",
+    "url": "/oa/reports/attendance",
+    "owner": "app",
+    "sortIndex": 3,
+    "icon": "FileTextOutlined",
+    "parentId": "oa-reports",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/reports/attendance"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "reports",
+        "name": "考勤统计",
+        "i18nMessages": {
+          "zh": "考勤统计",
+          "zh_CN": "考勤统计",
+          "en": "Attendance",
+          "en_US": "Attendance"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "reports"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "考勤统计",
+        "zh_CN": "考勤统计",
+        "en": "Attendance",
+        "en_US": "Attendance"
+      }
+    },
+    "assetTypes": []
+  },
+  {
+    "id": "oa-flows",
+    "code": "oa/flows",
+    "name": "OA配置",
+    "url": "/oa/flows",
+    "owner": "app",
+    "sortIndex": 6,
+    "icon": "BranchesOutlined",
+    "parentId": "collaborative-office",
+    "status": 1,
+    "runtime": true,
+    "accessSupport": "support",
+    "options": {
+      "show": true,
+      "meta": {
+        "componentCode": "oa/flows"
+      },
+      "appName": "property-management"
+    },
+    "permissions": [
+      {
+        "permission": "property-oa",
+        "actions": [
+          "query"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "id": "flow",
+        "name": "流程管理",
+        "i18nMessages": {
+          "zh": "流程管理",
+          "zh_CN": "流程管理",
+          "en": "Workflows",
+          "en_US": "Workflows"
+        },
+        "permissions": [
+          {
+            "permission": "property-oa",
+            "actions": [
+              "flow"
+            ]
+          }
+        ]
+      }
+    ],
+    "i18nMessages": {
+      "name": {
+        "zh": "OA配置",
+        "zh_CN": "OA配置",
+        "en": "OA Settings",
+        "en_US": "OA Settings"
+      }
+    },
+    "assetTypes": []
+  }
+]

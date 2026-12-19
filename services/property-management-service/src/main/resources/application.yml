@@ -164,6 +164,10 @@ logging:
     path: ./data/logs
 springdoc:
   group-configs:
+  - group: property-oa
+    display-name: 协同办公
+    packages-to-scan:
+    - org.jetlinks.pro.property.oa
   - group: property-base-service
     display-name: 基础档案
     packages-to-scan:
